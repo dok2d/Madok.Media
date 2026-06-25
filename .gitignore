@@ -1,0 +1,25 @@
+# Binaries
+/streaming-media-service
+*.exe
+
+# Build artifacts
+/dist/
+/build/
+
+# IDE
+.idea/
+.vscode/
+*.swp
+*.swo
+
+# OS
+.DS_Store
+Thumbs.db
+
+# Environment (optional overrides)
+.env
+.env.local
+
+# Temp files
+*.tmp
+*.log

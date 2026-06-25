@@ -1,0 +1,52 @@
+{
+	email admin@example.com
+	auto_https off
+}
+
+:443 {
+	# TLS
+	tls internal
+
+	# Security headers
+	header {
+		X-Content-Type-Options    nosniff
+		X-Frame-Options           DENY
+		Referrer-Policy           strict-origin-when-cross-origin
+		Permissions-Policy        camera=(), microphone=(), geolocation()
+		Cross-Origin-Opener-Policy   same-origin
+		Cross-Origin-Embedder-Policy require-corp
+		Cross-Origin-Resource-Policy same-origin
+	}
+
+	# HSTS (after first cert is obtained)
+	Strict-Transport-Security "max-age=31536000; includeSubDomains"
+
+	# Rate limiting
+	rate_limit /api/v1/auth/* {
+		period  1m
+		burst   5
+		field   header X-Forwarded-For
+	}
+
+	rate_limit /api/v1/* {
+		period  1m
+		burst   100
+		field   header X-Forwarded-For
+	}
+
+	# Proxy to Go app
+	@internal {
+		path /healthz /readyz /api/v1/openapi.json /api/v1/docs /static/* /favicon.ico
+		not path /api/v1/streaming/audio/* /api/v1/streaming/video/*
+	}
+
+	reverse_proxy @internal app:8080
+
+	# Streaming endpoints — disable request body limits, allow large payloads
+	reverse_proxy /api/v1/streaming/audio/* app:8080
+	reverse_proxy /api/v1/streaming/video/* app:8080
+	reverse_proxy /video/raw/* app:8080
+	reverse_proxy /video/hls/* app:8080
+
+	rewrite /api/v1/docs /api/v1/openapi.json
+}

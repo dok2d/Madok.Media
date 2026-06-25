@@ -1,0 +1,72 @@
+services:
+  proxy:
+    image: caddy:2.8.4-alpine
+    restart: unless-stopped
+    ports:
+      - "80:80"
+      - "443:443"
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy_data:/data
+      - caddy_config:/config
+    networks:
+      - public
+      - internal
+    depends_on:
+      - app
+
+  app:
+    build:
+      context: ..
+      dockerfile: containers/Containerfile
+    restart: unless-stopped
+    environment:
+      LISTEN_ADDR: ":8080"
+      DATABASE_URL: "postgres://${DB_USER:-appuser}:${DB_PASS:-apppass}@db:5432/${DB_NAME:-streaming_media}?sslmode=disable"
+      LOG_LEVEL: ${LOG_LEVEL:-info}
+      MEDIA_AUDIO_ROOT: "/opt/media/audio"
+      MEDIA_VIDEO_ROOT: "/opt/media/video"
+      SCAN_INTERVAL: "${SCAN_INTERVAL:-1h}"
+      SESSION_COOKIE_SECRET: "${SESSION_COOKIE_SECRET:-change-me-in-production}"
+      TLS_TRUSTED_PROXIES: "${TLS_TRUSTED_PROXIES:-172.16.0.0/12,10.0.0.0/8,192.168.0.0/16}"
+    volumes:
+      - /opt/media/audio:/opt/media/audio:ro
+      - /opt/media/video:/opt/media/video:ro
+      - cache_covers:/var/cache/covers
+      - tmp_hls:/tmp/hls
+    networks:
+      - internal
+    depends_on:
+      - db
+
+  db:
+    image: postgres:16-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: "${DB_USER:-appuser}"
+      POSTGRES_PASSWORD: "${DB_PASS:-apppass}"
+      POSTGRES_DB: "${DB_NAME:-streaming_media}"
+    volumes:
+      - pg_data:/var/lib/postgresql/data
+      - ./init.sql:/docker-entrypoint-initdb.d/init.sql:ro
+    networks:
+      - internal
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${DB_USER:-appuser} -d ${DB_NAME:-streaming_media}"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+networks:
+  public:
+    driver: bridge
+  internal:
+    driver: bridge
+    internal: true
+
+volumes:
+  caddy_data:
+  caddy_config:
+  pg_data:
+  cache_covers:
+  tmp_hls:

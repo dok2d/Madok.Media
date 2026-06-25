@@ -14,12 +14,12 @@
 - **БД**: PostgreSQL (фиксированная версия в Containerfile).
 - **Драйвер БД**: `pgx` / `pgxpool`.
 - **Миграции**: `golang-migrate` (либо `goose` — выбрать одно и придерживаться).
-- **HTTP-роутер**: выбрать один (`chi` / `echo` / `gin`) и не менять между этапами.
-- **OpenAPI**: code-first через `swaggo/swag` (либо аналог, выбрать и зафиксировать).
-- **Логгер**: structured JSON (`slog` из стандартной библиотеки либо `zap` / `zerolog`).
+- **HTTP-роутер**: `github.com/go-chi/chi/v5` (зафиксировано на этапе 00).
+- **OpenAPI**: code-first через `swaggo/swag` v1.16.2 (зафиксировано на этапе 00).
+- **Логгер**: `slog` из стандартной библиотеки Go 1.21+ (зафиксировано на этапе 00).
 - **Контейнеризация**: podman.
 - **Reverse proxy**: Caddy или nginx (выбрать).
-- **Frontend SPA**: Svelte или SolidJS (на выбор; React/Vue допустимы, но обосновать).
+- **Frontend SPA**: Svelte (выбрано на этапе 00 как лёгкий фреймворк с минимальным рантаймом).
 - **CLI-зависимости в контейнере приложения**: ffmpeg, taglib, essentia (`essentia_streaming_extractor_music`).
 
 ## Жёсткие правила
