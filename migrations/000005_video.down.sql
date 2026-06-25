@@ -1,0 +1,6 @@
+DROP TABLE IF EXISTS video_chapters;
+DROP TABLE IF EXISTS video_tracks;
+DROP TABLE IF EXISTS episodes;
+DROP TABLE IF EXISTS seasons;
+DROP TABLE IF EXISTS series;
+DROP TABLE IF EXISTS movies;

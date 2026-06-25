@@ -1,0 +1,55 @@
+.PHONY: build run test clean migrate-up migrate-down docker-build docker-up docker-down lint
+
+APP_NAME := streaming-media-service
+BUILD_DIR := /tmp/build
+
+build: ## Build the application binary
+	@mkdir -p $(BUILD_DIR)
+	CGO_ENABLED=1 go build -o $(BUILD_DIR)/$(APP_NAME) ./cmd/server
+
+run: build ## Run the application locally
+	./$(BUILD_DIR)/$(APP_NAME)
+
+test: ## Run all unit tests
+	go test -race -count=1 ./...
+
+test-integration: ## Run integration tests (requires podman with PostgreSQL)
+	go test -tags=integration -race -count=1 ./...
+
+clean: ## Remove build artifacts
+	rm -rf $(BUILD_DIR)/*.exe *.exe
+
+lint: ## Run golangci-lint
+	golangci-lint run ./...
+
+# ── Database migration helpers ────────────────────────────────────────
+MIGRATIONS_PATH ?= ./migrations
+DATABASE_URL    ?= postgres://appuser:apppass@localhost:5432/streaming_media?sslmode=disable
+
+migrate-up: ## Apply pending migrations
+# Note: migrate-up/down use `go run` for standalone CLI invocation.
+# In production, migrations are applied automatically on app startup via db.New().
+migrate-up: ## Apply pending migrations (standalone — no app needed)
+	GOTOOLCHAIN=local MIGRATIONS_PATH=$(MIGRATIONS_PATH) DATABASE_URL=$(DATABASE_URL) \
+		go run github.com/golang-migrate/migrate/v4/cmd/migrate@v4.18.1 -path $(MIGRATIONS_PATH) -database "$(DATABASE_URL)" up
+
+migrate-down: ## Rollback one migration step (standalone)
+	GOTOOLCHAIN=local MIGRATIONS_PATH=$(MIGRATIONS_PATH) DATABASE_URL=$(DATABASE_URL) \
+		go run github.com/golang-migrate/migrate/v4/cmd/migrate@v4.18.1 -path $(MIGRATIONS_PATH) -database "$(DATABASE_URL)" down 1
+
+migrate-force: ## Force migration version (emergency only)
+	@echo "WARNING: This can corrupt your database schema!"
+	@read -p "Type 'YES' to confirm: " ans && [ "$$ans" = "YES" ] || exit 1
+	MIGRATIONS_PATH=$(MIGRATIONS_PATH) DATABASE_URL=$(DATABASE_URL) \
+		go run github.com/golang-migrate/migrate/v4/cmd/migrate@v4.18.1 -path $(MIGRATIONS_PATH) -database "$(DATABASE_URL)" force $1
+
+# ── Docker / Podman helpers ───────────────────────────────────────────
+docker-build: ## Build podman image
+	podman build --tag streaming-media-service:latest -f containers/Containerfile ..
+
+docker-up: docker-build ## Start all services via compose
+	podman-compose -f containers/compose.yml up -d
+
+docker-down: ## Stop and remove all services
+	podman-compose -f containers/compose.yml down -v
+

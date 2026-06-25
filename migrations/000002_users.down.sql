@@ -1,0 +1,4 @@
+DROP TABLE IF EXISTS user_settings;
+DROP TABLE IF EXISTS invites;
+DROP TABLE IF EXISTS sessions;
+DROP TABLE IF EXISTS users;
