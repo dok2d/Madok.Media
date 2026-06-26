@@ -42,7 +42,7 @@
 | 00 | Инфраструктура: контейнеры, базовая структура Go, health | `prompts/00-infrastructure.md` | ☑ |
 | 01 | База данных: схема, миграции, индексы, FTS | `prompts/01-database.md` | ☑ |
 | 02 | Авторизация: учётки, сессии, invite-линки, rate limit | `prompts/02-auth.md` | ☐ |
-| 03 | Сканер медиа: обход, `.empty`, парсер сериалов, инкрементальность | `prompts/03-scanner.md` | ☐ |
+| 03 | Сканер медиа: обход, `.empty`, парсер сериалов, инкрементальность | `prompts/03-scanner.md` | ☑ |
 | 04 | Метаданные: tag-write, BPM, внешние API, обложки | `prompts/04-metadata-enrichment.md` | ☐ |
 | 05 | Базовый REST API + OpenAPI + поиск через PG FTS | `prompts/05-api-core.md` | ☐ |
 | 06 | Стриминг: аудио (Range), видео (raw + HLS), session-bound URLs | `prompts/06-streaming.md` | ☐ |

@@ -2,40 +2,52 @@ package config
 
 import (
 	"os"
+	"runtime"
+	"strconv"
 	"time"
 )
 
 // Config holds all application configuration parameters.
 type Config struct {
-	ListenAddr       string        `mapstructure:"listen_addr"`
-	DatabaseURL      string        `mapstructure:"database_url"`
-	LogLevel         string        `mapstructure:"log_level"`
-	MediaAudioRoot   string        `mapstructure:"media_audio_root"`
-	MediaVideoRoot   string        `mapstructure:"media_video_root"`
-	ScanInterval     time.Duration `mapstructure:"scan_interval"`
-	SessionCookieSecret string    `mapstructure:"session_cookie_secret"`
-	TLSTrustedProxies []string     `mapstructure:"tls_trusted_proxies"`
+	ListenAddr          string        `mapstructure:"listen_addr"`
+	DatabaseURL         string        `mapstructure:"database_url"`
+	LogLevel            string        `mapstructure:"log_level"`
+	MediaAudioRoot      string        `mapstructure:"media_audio_root"`
+	MediaVideoRoot      string        `mapstructure:"media_video_root"`
+	ScanInterval        time.Duration `mapstructure:"scan_interval"`
+	ScanWorkers         int           `mapstructure:"scan_workers"`
+	InotifyEnabled      bool          `mapstructure:"inotify_enabled"`
+	SessionCookieSecret string        `mapstructure:"session_cookie_secret"`
+	TLSTrustedProxies   []string      `mapstructure:"tls_trusted_proxies"`
 }
 
 func Load() *Config {
+	scanWorkers, _ := strconv.Atoi(os.Getenv("SCAN_WORKERS"))
+	if scanWorkers <= 0 {
+		scanWorkers = runtime.NumCPU()
+	}
+
 	c := &Config{
-		ListenAddr:       envOr("LISTEN_ADDR", ":8080"),
-		DatabaseURL:      envOr("DATABASE_URL", "postgres://appuser:apppass@db:5432/streaming_media?sslmode=disable"),
-		LogLevel:         envOr("LOG_LEVEL", "info"),
-		MediaAudioRoot:   envOr("MEDIA_AUDIO_ROOT", "/opt/media/audio"),
-		MediaVideoRoot:   envOr("MEDIA_VIDEO_ROOT", "/opt/media/video"),
-		ScanInterval:     parseDuration(envOr("SCAN_INTERVAL", "1h")),
+		ListenAddr:          envOr("LISTEN_ADDR", ":8080"),
+		DatabaseURL:         envOr("DATABASE_URL", "postgres://appuser:apppass@db:5432/streaming_media?sslmode=disable"),
+		LogLevel:            envOr("LOG_LEVEL", "info"),
+		MediaAudioRoot:      envOr("MEDIA_AUDIO_ROOT", "/opt/media/audio"),
+		MediaVideoRoot:      envOr("MEDIA_VIDEO_ROOT", "/opt/media/video"),
+		ScanInterval:        parseDuration(envOr("SCAN_INTERVAL", "1h")),
+		ScanWorkers:         scanWorkers,
+		InotifyEnabled:      os.Getenv("INOTIFY_ENABLED") == "true",
 		SessionCookieSecret: envOr("SESSION_COOKIE_SECRET", ""),
-		TLSTrustedProxies: splitCSV(envOr("TLS_TRUSTED_PROXIES", "")),
+		TLSTrustedProxies:   splitCSV(envOr("TLS_TRUSTED_PROXIES", "")),
 	}
 	return c
 }
 
 func envOr(key, fallback string) string {
-	if v, ok := os.LookupEnv(key); ok && v != "" {
-		return v
+	v := os.Getenv(key)
+	if v == "" {
+		return fallback
 	}
-	return fallback
+	return v
 }
 
 func parseDuration(s string) time.Duration {
