@@ -1,0 +1,195 @@
+package streaming
+
+import (
+	"context"
+	"fmt"
+	"log/slog"
+	"net/http"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"regexp"
+	"sync"
+	"time"
+
+	"github.com/go-chi/chi/v5"
+)
+
+var segmentName = regexp.MustCompile(`^seg\d+\.ts$`)
+
+type hlsSession struct {
+	dir        string
+	cancel     context.CancelFunc
+	lastAccess time.Time
+}
+
+// HLSManager runs one ffmpeg HLS packager per media id on tmpfs and garbage
+// collects idle session directories.
+type HLSManager struct {
+	baseDir string
+	log     *slog.Logger
+	idle    time.Duration
+
+	mu       sync.Mutex
+	sessions map[string]*hlsSession
+}
+
+func NewHLSManager(baseDir string, log *slog.Logger, idle time.Duration) *HLSManager {
+	if idle <= 0 {
+		idle = 5 * time.Minute
+	}
+	return &HLSManager{baseDir: baseDir, log: log, idle: idle, sessions: make(map[string]*hlsSession)}
+}
+
+// ensure starts (once) the HLS packaging for id and waits for the playlist.
+func (m *HLSManager) ensure(id, srcPath string) (string, error) {
+	m.mu.Lock()
+	if sess, ok := m.sessions[id]; ok {
+		sess.lastAccess = time.Now()
+		dir := sess.dir
+		m.mu.Unlock()
+		return dir, m.waitForPlaylist(dir)
+	}
+
+	dir := filepath.Join(m.baseDir, id)
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		m.mu.Unlock()
+		return "", fmt.Errorf("create hls dir: %w", err)
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	cmd := exec.CommandContext(ctx, "ffmpeg", "-y", "-i", srcPath,
+		"-c:v", "copy", "-c:a", "aac",
+		"-f", "hls", "-hls_time", "6", "-hls_list_size", "0",
+		"-hls_flags", "independent_segments",
+		"-hls_segment_filename", filepath.Join(dir, "seg%d.ts"),
+		filepath.Join(dir, "index.m3u8"))
+	if err := cmd.Start(); err != nil {
+		cancel()
+		m.mu.Unlock()
+		return "", fmt.Errorf("start ffmpeg hls: %w", err)
+	}
+	go func() { _ = cmd.Wait() }()
+	m.sessions[id] = &hlsSession{dir: dir, cancel: cancel, lastAccess: time.Now()}
+	m.mu.Unlock()
+
+	return dir, m.waitForPlaylist(dir)
+}
+
+// waitForPlaylist blocks until index.m3u8 has at least one segment referenced.
+func (m *HLSManager) waitForPlaylist(dir string) error {
+	playlist := filepath.Join(dir, "index.m3u8")
+	deadline := time.Now().Add(15 * time.Second)
+	for time.Now().Before(deadline) {
+		if data, err := os.ReadFile(playlist); err == nil && hasSegment(data) {
+			return nil
+		}
+		time.Sleep(150 * time.Millisecond)
+	}
+	return fmt.Errorf("hls playlist not ready in time")
+}
+
+func hasSegment(playlist []byte) bool {
+	return regexp.MustCompile(`seg\d+\.ts`).Match(playlist)
+}
+
+func (m *HLSManager) touch(id string) {
+	m.mu.Lock()
+	if sess, ok := m.sessions[id]; ok {
+		sess.lastAccess = time.Now()
+	}
+	m.mu.Unlock()
+}
+
+func (m *HLSManager) remove(id string) {
+	m.mu.Lock()
+	sess, ok := m.sessions[id]
+	if ok {
+		delete(m.sessions, id)
+	}
+	m.mu.Unlock()
+	if ok {
+		sess.cancel()
+		_ = os.RemoveAll(sess.dir)
+	}
+}
+
+// gcLoop removes session directories idle longer than the timeout.
+func (m *HLSManager) gcLoop(ctx context.Context) {
+	ticker := time.NewTicker(time.Minute)
+	defer ticker.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-ticker.C:
+			m.collect()
+		}
+	}
+}
+
+func (m *HLSManager) collect() {
+	now := time.Now()
+	var stale []*hlsSession
+	m.mu.Lock()
+	for id, sess := range m.sessions {
+		if now.Sub(sess.lastAccess) > m.idle {
+			stale = append(stale, sess)
+			delete(m.sessions, id)
+		}
+	}
+	m.mu.Unlock()
+	for _, sess := range stale {
+		sess.cancel()
+		_ = os.RemoveAll(sess.dir)
+		m.log.Info("hls session garbage-collected", "dir", sess.dir)
+	}
+}
+
+// ── Handlers ───────────────────────────────────────────────────────
+
+func (s *Store) hlsIndex(w http.ResponseWriter, r *http.Request) {
+	id, ok := s.resolveID(r, "video", "token")
+	if !ok {
+		writeErr(w, http.StatusUnauthorized, "unauthorized", "invalid token or session")
+		return
+	}
+	path, _, err := s.videoPath(r.Context(), id)
+	if err != nil {
+		writeErr(w, http.StatusNotFound, "not_found", "video not found")
+		return
+	}
+	dir, err := s.hls.ensure(id, path)
+	if err != nil {
+		writeErr(w, http.StatusInternalServerError, "hls_error", err.Error())
+		return
+	}
+	w.Header().Set("Content-Type", "application/vnd.apple.mpegurl")
+	w.Header().Set("Cache-Control", "no-cache")
+	http.ServeFile(w, r, filepath.Join(dir, "index.m3u8"))
+}
+
+func (s *Store) hlsSegment(w http.ResponseWriter, r *http.Request) {
+	id, ok := s.resolveID(r, "video", "token")
+	if !ok {
+		writeErr(w, http.StatusUnauthorized, "unauthorized", "invalid token or session")
+		return
+	}
+	seg := chi.URLParam(r, "segment")
+	if !segmentName.MatchString(seg) {
+		writeErr(w, http.StatusBadRequest, "bad_segment", "invalid segment name")
+		return
+	}
+	s.hls.touch(id)
+	w.Header().Set("Content-Type", "video/mp2t")
+	http.ServeFile(w, r, filepath.Join(s.hls.baseDir, id, seg))
+}
+
+func (s *Store) hlsDelete(w http.ResponseWriter, r *http.Request) {
+	id, ok := s.resolveID(r, "video", "token")
+	if !ok {
+		writeErr(w, http.StatusUnauthorized, "unauthorized", "invalid token or session")
+		return
+	}
+	s.hls.remove(id)
+	writeJSON(w, http.StatusOK, map[string]string{"status": "deleted"})
+}

@@ -37,6 +37,11 @@ type Config struct {
 	TMDBAPIKey       string        `mapstructure:"tmdb_api_key"`
 	MetadataInterval time.Duration `mapstructure:"metadata_interval"`
 	MetadataEnabled  bool          `mapstructure:"metadata_enabled"`
+
+	// Streaming (stage 06).
+	HLSDir         string        `mapstructure:"hls_dir"`
+	ThumbnailsDir  string        `mapstructure:"thumbnails_dir"`
+	HLSIdleTimeout time.Duration `mapstructure:"hls_idle_timeout"`
 }
 
 func Load() *Config {
@@ -71,6 +76,10 @@ func Load() *Config {
 		TMDBAPIKey:       envOr("TMDB_API_KEY", ""),
 		MetadataInterval: parseDuration(envOr("METADATA_INTERVAL", "6h")),
 		MetadataEnabled:  os.Getenv("METADATA_ENABLED") == "true",
+
+		HLSDir:         envOr("HLS_DIR", "/tmp/hls"),
+		ThumbnailsDir:  envOr("THUMBNAILS_DIR", "/var/cache/thumbnails"),
+		HLSIdleTimeout: parseDuration(envOr("HLS_IDLE_TIMEOUT", "5m")),
 	}
 	return c
 }

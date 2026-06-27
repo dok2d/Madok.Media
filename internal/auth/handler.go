@@ -189,6 +189,25 @@ func (h *Handler) requireAuth(next http.Handler) http.Handler {
 	})
 }
 
+// Authenticate resolves the user from a session cookie or bearer token without
+// writing a response. Returns the user id and true on success. Used by streaming
+// handlers that also accept signed URLs.
+func (h *Handler) Authenticate(r *http.Request) (string, bool) {
+	token := extractToken(r)
+	if token == "" {
+		return "", false
+	}
+	sess, err := h.sessionStore.Get(r.Context(), token)
+	if err != nil {
+		return "", false
+	}
+	user, err := h.userStore.GetByID(r.Context(), sess.UserID)
+	if err != nil || !user.IsActive {
+		return "", false
+	}
+	return user.ID, true
+}
+
 // RequireAuth is the exported session-authentication middleware, for other
 // packages (e.g. the scanner admin routes) to protect their endpoints.
 func (h *Handler) RequireAuth(next http.Handler) http.Handler { return h.requireAuth(next) }

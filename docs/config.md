@@ -21,6 +21,9 @@
 | `COVERS_DIR` | `/var/cache/covers` | Каталог кэша обложек (multi-size). |
 | `TAGWRITE_BACKUP_DIR` | *(пусто)* | Если задан — оригинал файла копируется сюда перед записью тегов. |
 | `TMDB_API_KEY` | *(пусто)* | Ключ TMDB для обогащения фильмов. Если пусто — источник отключён. |
+| `HLS_DIR` | `/tmp/hls` | Каталог HLS-сегментов (рекомендуется tmpfs). |
+| `HLS_IDLE_TIMEOUT` | `5m` | Простой HLS-сессии до сборки мусора сегментов (Go duration). |
+| `THUMBNAILS_DIR` | `/var/cache/thumbnails` | Каталог кэша sprite-sheet превью видео. |
 | `SESSION_TTL` | `720h` | Срок жизни сессии (Go duration). По умолчанию 30 дней. |
 | `SESSION_COOKIE_SECRET` | *(пусто)* | Секрет для подписи сессионных cookie. Обязателен в production. |
 | `TLS_TRUSTED_PROXIES` | `172.16.0.0/12,10.0.0.0/8,192.168.0.0/16` | CIDR-список IP прокси, которым доверяем заголовки `X-Forwarded-*`. Разделены запятыми. |

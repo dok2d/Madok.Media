@@ -24,6 +24,7 @@ import (
 	ratemw "github.com/dok/streaming-media-service/internal/middleware"
 	"github.com/dok/streaming-media-service/internal/openapi"
 	"github.com/dok/streaming-media-service/internal/scanner"
+	"github.com/dok/streaming-media-service/internal/streaming"
 	"github.com/go-chi/chi/v5"
 )
 
@@ -108,12 +109,22 @@ func main() {
 	// Auth, users, invites, admin (stage 02).
 	authHandler.Routes(router)
 
+	// Background context for long-running workers; cancelled on shutdown.
+	cleanupCtx, stopCleanup := context.WithCancel(context.Background())
+	defer stopCleanup()
+
 	// Catalog read API + search (stage 05) — all endpoints require a session.
 	catalogStore := catalog.NewStore(appDB.Pool(), log)
 	router.Group(func(cr chi.Router) {
 		cr.Use(authHandler.RequireAuth)
 		catalogStore.Routes(cr)
 	})
+
+	// Streaming (stage 06) — token/session-protected media delivery.
+	streamStore := streaming.NewStore(appDB.Pool(), log, authHandler, cfg.SessionCookieSecret,
+		cfg.HLSDir, cfg.ThumbnailsDir, cfg.HLSIdleTimeout)
+	streamStore.Routes(router)
+	streamStore.StartGC(cleanupCtx)
 
 	// Covers (stage 04) — public, cacheable image endpoint.
 	coverStore, err := metadata.NewCoverStore(cfg.CoversDir)
@@ -122,10 +133,6 @@ func main() {
 	} else {
 		coverStore.Routes(router)
 	}
-
-	// Background context for long-running workers; cancelled on shutdown.
-	cleanupCtx, stopCleanup := context.WithCancel(context.Background())
-	defer stopCleanup()
 
 	// Background metadata enrichment + BPM analysis (stage 04).
 	if cfg.MetadataEnabled && coverStore != nil {

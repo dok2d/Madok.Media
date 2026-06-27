@@ -1,0 +1,159 @@
+package streaming
+
+import (
+	"context"
+	"fmt"
+	"net/http"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
+
+	"github.com/go-chi/chi/v5"
+)
+
+const (
+	thumbCols   = 10
+	thumbRows   = 10
+	thumbCount  = thumbCols * thumbRows
+	thumbWidth  = 160
+	thumbHeight = 90
+)
+
+// ThumbStore generates and caches sprite-sheet thumbnails for scrubbing preview.
+type ThumbStore struct {
+	dir string
+}
+
+func NewThumbStore(dir string) *ThumbStore {
+	if dir == "" {
+		dir = "/var/cache/thumbnails"
+	}
+	_ = os.MkdirAll(dir, 0o755)
+	return &ThumbStore{dir: dir}
+}
+
+func (t *ThumbStore) spritePath(mtype, id string) string {
+	return filepath.Join(t.dir, mtype, id+".jpg")
+}
+
+// ensureSprite generates the sprite sheet if it does not exist yet.
+func (t *ThumbStore) ensureSprite(ctx context.Context, mtype, id, srcPath string, duration float64) (string, error) {
+	out := t.spritePath(mtype, id)
+	if _, err := os.Stat(out); err == nil {
+		return out, nil
+	}
+	if err := os.MkdirAll(filepath.Dir(out), 0o755); err != nil {
+		return "", err
+	}
+	fps := 1.0
+	if duration > 0 {
+		fps = float64(thumbCount) / duration
+	}
+	vf := fmt.Sprintf("fps=%.6f,scale=%d:%d,tile=%dx%d", fps, thumbWidth, thumbHeight, thumbCols, thumbRows)
+	cmd := exec.CommandContext(ctx, "ffmpeg", "-y", "-i", srcPath,
+		"-vf", vf, "-frames:v", "1", "-an", out)
+	if combined, err := cmd.CombinedOutput(); err != nil {
+		return "", fmt.Errorf("ffmpeg sprite: %w [%s]", err, string(combined))
+	}
+	return out, nil
+}
+
+// thumb dispatches {name} which is "<id>.jpg" (sprite) or "<id>.vtt" (cues).
+func (s *Store) thumb(w http.ResponseWriter, r *http.Request) {
+	name := chi.URLParam(r, "name")
+	switch {
+	case strings.HasSuffix(name, ".jpg"):
+		s.thumbSprite(w, r, strings.TrimSuffix(name, ".jpg"))
+	case strings.HasSuffix(name, ".vtt"):
+		s.thumbVTT(w, r, strings.TrimSuffix(name, ".vtt"))
+	default:
+		writeErr(w, http.StatusNotFound, "not_found", "unknown thumbnail resource")
+	}
+}
+
+func (s *Store) thumbSprite(w http.ResponseWriter, r *http.Request, mid string) {
+	if _, ok := s.auth.Authenticate(r); !ok {
+		writeErr(w, http.StatusUnauthorized, "unauthorized", "session required")
+		return
+	}
+	mtype := chi.URLParam(r, "media_type")
+	path, dur, err := s.videoPathAndDuration(r.Context(), mtype, mid)
+	if err != nil {
+		writeErr(w, http.StatusNotFound, "not_found", "video not found")
+		return
+	}
+	sprite, err := s.thumbs.ensureSprite(r.Context(), mtype, mid, path, dur)
+	if err != nil {
+		writeErr(w, http.StatusInternalServerError, "thumb_error", err.Error())
+		return
+	}
+	w.Header().Set("Content-Type", "image/jpeg")
+	w.Header().Set("Cache-Control", "private, max-age=86400")
+	http.ServeFile(w, r, sprite)
+}
+
+func (s *Store) thumbVTT(w http.ResponseWriter, r *http.Request, mid string) {
+	if _, ok := s.auth.Authenticate(r); !ok {
+		writeErr(w, http.StatusUnauthorized, "unauthorized", "session required")
+		return
+	}
+	mtype := chi.URLParam(r, "media_type")
+	_, dur, err := s.videoPathAndDuration(r.Context(), mtype, mid)
+	if err != nil {
+		writeErr(w, http.StatusNotFound, "not_found", "video not found")
+		return
+	}
+	w.Header().Set("Content-Type", "text/vtt; charset=utf-8")
+	w.Header().Set("Cache-Control", "private, max-age=86400")
+	_, _ = w.Write([]byte(buildThumbVTT(mtype, mid, dur)))
+}
+
+func buildThumbVTT(mtype, id string, duration float64) string {
+	if duration <= 0 {
+		duration = float64(thumbCount) // 1s per frame fallback
+	}
+	step := duration / float64(thumbCount)
+	sprite := fmt.Sprintf("/api/v1/video/thumbnails/%s/%s.jpg", mtype, id)
+
+	var b strings.Builder
+	b.WriteString("WEBVTT\n\n")
+	for i := 0; i < thumbCount; i++ {
+		start := float64(i) * step
+		end := float64(i+1) * step
+		x := (i % thumbCols) * thumbWidth
+		y := (i / thumbCols) * thumbHeight
+		fmt.Fprintf(&b, "%s --> %s\n%s#xywh=%d,%d,%d,%d\n\n",
+			vttTime(start), vttTime(end), sprite, x, y, thumbWidth, thumbHeight)
+	}
+	return b.String()
+}
+
+func vttTime(sec float64) string {
+	total := int(sec * 1000)
+	ms := total % 1000
+	total /= 1000
+	ss := total % 60
+	total /= 60
+	mm := total % 60
+	hh := total / 60
+	return fmt.Sprintf("%02d:%02d:%02d.%03d", hh, mm, ss, ms)
+}
+
+func (s *Store) videoPathAndDuration(ctx context.Context, mtype, id string) (string, float64, error) {
+	table := "movies"
+	if mtype == "episode" {
+		table = "episodes"
+	}
+	var path string
+	var dur *float64
+	err := s.pool.QueryRow(ctx, `SELECT path, duration_seconds FROM `+table+` WHERE id=$1 AND deleted_at IS NULL`, id).Scan(&path, &dur)
+	if err != nil {
+		return "", 0, err
+	}
+	d := 0.0
+	if dur != nil {
+		d = *dur
+	}
+	return filepath.FromSlash(path), d, nil
+}

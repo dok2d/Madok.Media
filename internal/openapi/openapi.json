@@ -152,6 +152,37 @@
     "/api/v1/sections/random": {
       "get": { "tags": ["sections"], "summary": "Random selection", "security": [{"cookieAuth":[]},{"bearerAuth":[]}], "parameters": [{"name":"type","in":"query","schema":{"type":"string","enum":["music","video"]}},{"name":"limit","in":"query","schema":{"type":"integer"}}], "responses": {"200":{"description":"OK"},"401":{"description":"Unauthorized"}} }
     },
+    "/api/v1/audio/play-url/{id}": {
+      "get": { "tags": ["streaming"], "summary": "Get a short-lived signed audio stream URL", "security": [{"cookieAuth":[]},{"bearerAuth":[]}], "parameters": [{"name":"id","in":"path","required":true,"schema":{"type":"string"}}], "responses": {"200":{"description":"OK"},"401":{"description":"Unauthorized"}} }
+    },
+    "/api/v1/audio/stream/{token}": {
+      "get": { "tags": ["streaming"], "summary": "Stream audio (HTTP Range). token = signed token or track id with session", "parameters": [{"name":"token","in":"path","required":true,"schema":{"type":"string"}},{"name":"Range","in":"header","schema":{"type":"string"}}], "responses": {"200":{"description":"Full content"},"206":{"description":"Partial content"},"401":{"description":"Unauthorized"},"404":{"description":"Not found"}} }
+    },
+    "/api/v1/video/play-url/{media_type}/{id}": {
+      "get": { "tags": ["streaming"], "summary": "Get signed raw + HLS video URLs", "security": [{"cookieAuth":[]},{"bearerAuth":[]}], "parameters": [{"name":"media_type","in":"path","required":true,"schema":{"type":"string","enum":["movie","episode"]}},{"name":"id","in":"path","required":true,"schema":{"type":"string"}}], "responses": {"200":{"description":"OK"},"401":{"description":"Unauthorized"}} }
+    },
+    "/api/v1/video/raw/{token}": {
+      "get": { "tags": ["streaming"], "summary": "Stream video as-is (HTTP Range)", "parameters": [{"name":"token","in":"path","required":true,"schema":{"type":"string"}}], "responses": {"206":{"description":"Partial content"},"200":{"description":"OK"},"401":{"description":"Unauthorized"}} }
+    },
+    "/api/v1/video/hls/{token}/index.m3u8": {
+      "get": { "tags": ["streaming"], "summary": "HLS playlist (ffmpeg on-the-fly)", "parameters": [{"name":"token","in":"path","required":true,"schema":{"type":"string"}}], "responses": {"200":{"description":"m3u8 playlist"},"401":{"description":"Unauthorized"}} }
+    },
+    "/api/v1/video/hls/{token}/{segment}": {
+      "get": { "tags": ["streaming"], "summary": "HLS segment", "parameters": [{"name":"token","in":"path","required":true,"schema":{"type":"string"}},{"name":"segment","in":"path","required":true,"schema":{"type":"string"}}], "responses": {"200":{"description":"MPEG-TS segment"},"401":{"description":"Unauthorized"}} },
+      "delete": { "tags": ["streaming"], "summary": "Delete HLS session (immediate cleanup)", "parameters": [{"name":"token","in":"path","required":true,"schema":{"type":"string"}}], "responses": {"200":{"description":"Deleted"}} }
+    },
+    "/api/v1/video/subtitles/{media_type}/{media_id}": {
+      "get": { "tags": ["streaming"], "summary": "List embedded + external subtitle tracks", "security": [{"cookieAuth":[]},{"bearerAuth":[]}], "parameters": [{"name":"media_type","in":"path","required":true,"schema":{"type":"string"}},{"name":"media_id","in":"path","required":true,"schema":{"type":"string"}}], "responses": {"200":{"description":"OK"},"401":{"description":"Unauthorized"}} }
+    },
+    "/api/v1/video/subtitles/{media_type}/{media_id}/{track}": {
+      "get": { "tags": ["streaming"], "summary": "Subtitle track as WebVTT (converted on the fly)", "security": [{"cookieAuth":[]},{"bearerAuth":[]}], "parameters": [{"name":"media_type","in":"path","required":true,"schema":{"type":"string"}},{"name":"media_id","in":"path","required":true,"schema":{"type":"string"}},{"name":"track","in":"path","required":true,"schema":{"type":"string"}}], "responses": {"200":{"description":"WebVTT"},"401":{"description":"Unauthorized"}} }
+    },
+    "/api/v1/video/chapters/{media_type}/{media_id}": {
+      "get": { "tags": ["streaming"], "summary": "Chapter markers", "security": [{"cookieAuth":[]},{"bearerAuth":[]}], "parameters": [{"name":"media_type","in":"path","required":true,"schema":{"type":"string"}},{"name":"media_id","in":"path","required":true,"schema":{"type":"string"}}], "responses": {"200":{"description":"OK"},"401":{"description":"Unauthorized"}} }
+    },
+    "/api/v1/video/thumbnails/{media_type}/{name}": {
+      "get": { "tags": ["streaming"], "summary": "Sprite sheet (<id>.jpg) or scrubbing cues (<id>.vtt)", "security": [{"cookieAuth":[]},{"bearerAuth":[]}], "parameters": [{"name":"media_type","in":"path","required":true,"schema":{"type":"string"}},{"name":"name","in":"path","required":true,"schema":{"type":"string"}}], "responses": {"200":{"description":"JPEG or WebVTT"},"401":{"description":"Unauthorized"}} }
+    },
     "/api/v1/covers/{id}": {
       "get": {
         "tags": ["covers"],
