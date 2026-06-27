@@ -106,6 +106,75 @@ func TestParseSeriesPath(t *testing.T) {
 	}
 }
 
+func TestParseSeriesPathUnderscoreNormalization(t *testing.T) {
+	// SPEC §16.1 example uses underscores in the series directory name.
+	info, ok := ParseSeriesPath("/opt/media/video/Adventure_Time/s03/10.mp4", "/opt/media/video")
+	if !ok {
+		t.Fatal("expected Adventure_Time/s03/10.mp4 to parse as a series episode")
+	}
+	if info.Title != "Adventure Time" {
+		t.Errorf("title = %q, want %q", info.Title, "Adventure Time")
+	}
+	if info.SeasonNum != 3 || info.EpisodeNum != 10 {
+		t.Errorf("season/episode = %d/%d, want 3/10", info.SeasonNum, info.EpisodeNum)
+	}
+}
+
+func TestMovieTitleFromPath(t *testing.T) {
+	tests := []struct {
+		path      string
+		root      string
+		wantTitle string
+		wantYear  int
+	}{
+		{"/opt/media/video/Blade Runner (1982)/movie.mkv", "/opt/media/video", "Blade Runner", 1982},
+		{"/opt/media/video/The_Matrix_(1999)/film.mp4", "/opt/media/video", "The Matrix", 1999},
+		{"/opt/media/video/Some Movie/x.mkv", "/opt/media/video", "Some Movie", 0},
+		{"/opt/media/video/loose.mkv", "/opt/media/video", "loose", 0}, // directly under root → filename
+	}
+	for _, tt := range tests {
+		t.Run(tt.path, func(t *testing.T) {
+			gotTitle, gotYear := MovieTitleFromPath(tt.path, tt.root)
+			if gotTitle != tt.wantTitle || gotYear != tt.wantYear {
+				t.Errorf("MovieTitleFromPath(%q) = (%q,%d), want (%q,%d)", tt.path, gotTitle, gotYear, tt.wantTitle, tt.wantYear)
+			}
+		})
+	}
+}
+
+func TestWalkWithEmptyFilterSkipsSubtree(t *testing.T) {
+	root := t.TempDir()
+
+	// normal/track.flac — should be found
+	os.MkdirAll(filepath.Join(root, "normal"), 0755)
+	os.WriteFile(filepath.Join(root, "normal", "track.flac"), []byte("a"), 0644)
+
+	// skipme/.empty + skipme/deep/song.mp3 — entire subtree must be skipped
+	os.MkdirAll(filepath.Join(root, "skipme", "deep"), 0755)
+	os.WriteFile(filepath.Join(root, "skipme", ".empty"), []byte{}, 0644)
+	os.WriteFile(filepath.Join(root, "skipme", "deep", "song.mp3"), []byte("b"), 0644)
+
+	files, err := walkWithEmptyFilter(root)
+	if err != nil {
+		t.Fatalf("walk: %v", err)
+	}
+
+	for _, f := range files {
+		if filepath.Base(f.Path) == "song.mp3" {
+			t.Errorf("file under a .empty subtree was not skipped: %s", f.Path)
+		}
+	}
+	var foundNormal bool
+	for _, f := range files {
+		if filepath.Base(f.Path) == "track.flac" {
+			foundNormal = true
+		}
+	}
+	if !foundNormal {
+		t.Error("expected track.flac under normal/ to be discovered")
+	}
+}
+
 // ──────────────── Audio path parser tests ────────────────
 
 func TestParseAudioPath(t *testing.T) {

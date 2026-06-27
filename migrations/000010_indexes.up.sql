@@ -58,5 +58,6 @@ CREATE INDEX IF NOT EXISTS idx_listening_events_context    ON listening_events(c
 
 -- ── External API cache ────────────────────────────────────────────────────
 CREATE INDEX IF NOT EXISTS idx_external_cache_source_query_hash   ON external_api_cache(source, query_hash);
-CREATE INDEX IF NOT EXISTS idx_external_cache_expires             ON external_api_cache(expires_at) WHERE expires_at > now();
+-- Plain (immutable) index on expires_at to support cache GC sweeps.
+CREATE INDEX IF NOT EXISTS idx_external_cache_expires             ON external_api_cache(expires_at);
 

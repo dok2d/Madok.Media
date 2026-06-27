@@ -8,7 +8,7 @@ build: ## Build the application binary
 	CGO_ENABLED=1 go build -o $(BUILD_DIR)/$(APP_NAME) ./cmd/server
 
 run: build ## Run the application locally
-	./$(BUILD_DIR)/$(APP_NAME)
+	$(BUILD_DIR)/$(APP_NAME)
 
 test: ## Run all unit tests
 	go test -race -count=1 ./...
@@ -17,7 +17,7 @@ test-integration: ## Run integration tests (requires podman with PostgreSQL)
 	go test -tags=integration -race -count=1 ./...
 
 clean: ## Remove build artifacts
-	rm -rf $(BUILD_DIR)/*.exe *.exe
+	rm -rf $(BUILD_DIR) $(APP_NAME) server *.exe
 
 lint: ## Run golangci-lint
 	golangci-lint run ./...

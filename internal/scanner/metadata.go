@@ -23,11 +23,11 @@ type AudioMetadata struct {
 	Lyrics  string
 
 	DurationSeconds float64
-	Bitrate         int       // kbps average
-	Format          string    // FLAC, MP3, OGG, AAC, OPUS, WAV...
-	BPM             *int      // embedded BPM/TBPM tag if present
-	ReplayGainTrk   *float64  // REPLAYGAIN_TRACK_GAIN in dB
-	ReplayGainAlb   *float64  // REPLAYGAIN_ALBUM_GAIN in dB
+	Bitrate         int      // kbps average
+	Format          string   // FLAC, MP3, OGG, AAC, OPUS, WAV...
+	BPM             *int     // embedded BPM/TBPM tag if present
+	ReplayGainTrk   *float64 // REPLAYGAIN_TRACK_GAIN in dB
+	ReplayGainAlb   *float64 // REPLAYGAIN_ALBUM_GAIN in dB
 }
 
 // VideoInfo extracted from a video file via ffprobe.
@@ -67,18 +67,18 @@ type Chapter struct {
 // ──────────────── Probe structures ────────────────
 
 type probeResult struct {
-	Format   formatInfo     `json:"format"`
-	Streams  []streamInfo   `json:"streams"`
-	Chapters []chapterItem  `json:"chapters"`
+	Format   formatInfo    `json:"format"`
+	Streams  []streamInfo  `json:"streams"`
+	Chapters []chapterItem `json:"chapters"`
 }
 
 type formatInfo struct {
-	Name      string            `json:"format_name"`
-	Duration  string            `json:"duration"`
-	Size      string            `json:"size"`
-	BitRate   string            `json:"bit_rate"`
-	TimeBase  string            `json:"time_base,omitempty"`
-	Tags      map[string]string `json:"tags,omitempty"`
+	Name     string            `json:"format_name"`
+	Duration string            `json:"duration"`
+	Size     string            `json:"size"`
+	BitRate  string            `json:"bit_rate"`
+	TimeBase string            `json:"time_base,omitempty"`
+	Tags     map[string]string `json:"tags,omitempty"`
 }
 
 type streamInfo struct {
@@ -97,17 +97,17 @@ type streamInfo struct {
 }
 
 type disposition struct {
-	Default        int `json:"default"`
-	Dubbed         int `json:"dubbed"`
-	Original       int `json:"original"`
-	Comment        int `json:"comment"`
-	Lyrics         int `json:"lyrics"`
-	Karaoke        int `json:"karaoke"`
-	Forced         int `json:"forced"`
+	Default         int `json:"default"`
+	Dubbed          int `json:"dubbed"`
+	Original        int `json:"original"`
+	Comment         int `json:"comment"`
+	Lyrics          int `json:"lyrics"`
+	Karaoke         int `json:"karaoke"`
+	Forced          int `json:"forced"`
 	HearingImpaired int `json:"hearing_impaired"`
-	VisualImpaired int `json:"visual_impaired"`
-	CleanEffects   int `json:"clean_effects"`
-	AttachedPic    int `json:"attached_pic"`
+	VisualImpaired  int `json:"visual_impaired"`
+	CleanEffects    int `json:"clean_effects"`
+	AttachedPic     int `json:"attached_pic"`
 }
 
 // chapterItem is a single chapter entry from ffprobe JSON.
@@ -325,10 +325,11 @@ func ExtractVideoInfo(path string) (*VideoInfo, error) {
 		if ch.TimeBase != "" {
 			chTBNum, chTBDen = parseTimeBase(ch.TimeBase)
 		}
-		startSec := float64(ch.Start) / float64(chTBNum) * float64(chTBDen)
+		// time_base is num/den seconds per tick → seconds = ticks * num / den.
+		startSec := float64(ch.Start) * float64(chTBNum) / float64(chTBDen)
 		var endSec float64
 		if ch.End > 0 {
-			endSec = float64(ch.End) / float64(chTBNum) * float64(chTBDen)
+			endSec = float64(ch.End) * float64(chTBNum) / float64(chTBDen)
 		}
 		chap := Chapter{
 			StartSeconds: startSec,

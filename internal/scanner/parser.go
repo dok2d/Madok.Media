@@ -4,6 +4,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"strconv"
 	"strings"
 )
 
@@ -23,14 +24,18 @@ var seasonRegex = regexp.MustCompile(`^s(\d{1,2})$`)
 var episodeRegex = regexp.MustCompile(`^(\d{1,3})(?:\.\w+)?$`) // e.g. "10", "10.mkv", "042.mp4"
 
 type SeriesInfo struct {
-	Title        string
-	SeasonNum    int
-	EpisodeNum   int
-	EpisodeTitle string // from embedded tag — caller sets this after probe
+	Title      string
+	SeasonNum  int
+	EpisodeNum int
 }
 
+// movieDirRegex matches a "Movie Title (Year)" directory name.
+var movieDirRegex = regexp.MustCompile(`^(.*?)\s*\((\d{4})\)\s*$`)
+
 // ParseSeriesPath attempts to parse a series path like:
-//   /opt/media/video/Adventure Time/s03/10.mp4 → Title="Adventure Time", Season=3, Episode=10
+//
+//	/opt/media/video/Adventure Time/s03/10.mp4 → Title="Adventure Time", Season=3, Episode=10
+//
 // Returns false if the path doesn't match the expected pattern.
 func ParseSeriesPath(baseDir, mediaRoot string) (*SeriesInfo, bool) {
 	rel := strings.TrimPrefix(baseDir, mediaRoot+"/")
@@ -44,7 +49,10 @@ func ParseSeriesPath(baseDir, mediaRoot string) (*SeriesInfo, bool) {
 	}
 
 	titleParts := parts[:len(parts)-2]
-	title := strings.Join(titleParts, " ")
+	// Normalise the series name: directory separators and underscores → spaces
+	// (so "Adventure_Time" → "Adventure Time").
+	title := strings.ReplaceAll(strings.Join(titleParts, " "), "_", " ")
+	title = strings.TrimSpace(title)
 
 	dirName := parts[len(parts)-2]
 	fileName := parts[len(parts)-1]
@@ -70,10 +78,32 @@ func ParseSeriesPath(baseDir, mediaRoot string) (*SeriesInfo, bool) {
 	}
 
 	return &SeriesInfo{
-		Title:        title,
-		SeasonNum:    seasonNum,
-		EpisodeNum:   epNum,
+		Title:      title,
+		SeasonNum:  seasonNum,
+		EpisodeNum: epNum,
 	}, true
+}
+
+// MovieTitleFromPath derives a movie title (and optional year) from the
+// containing directory, expected to be "Movie Title (Year)" (SPEC §16.1).
+// Falls back to the filename when the movie sits directly under the video root.
+func MovieTitleFromPath(filePath, videoRoot string) (title string, year int) {
+	dir := filepath.Dir(filePath)
+	if filepath.Clean(dir) == filepath.Clean(videoRoot) {
+		return filenameWithoutExt(filePath), 0
+	}
+	name := strings.ReplaceAll(filepath.Base(dir), "_", " ")
+	if m := movieDirRegex.FindStringSubmatch(name); m != nil {
+		y, _ := strconv.Atoi(m[2])
+		return strings.TrimSpace(m[1]), y
+	}
+	return strings.TrimSpace(name), 0
+}
+
+// filenameWithoutExt returns the base filename with its extension removed.
+func filenameWithoutExt(p string) string {
+	b := filepath.Base(p)
+	return strings.TrimSuffix(b, filepath.Ext(b))
 }
 
 // ParseAudioPath parses a file path into artist/album components.

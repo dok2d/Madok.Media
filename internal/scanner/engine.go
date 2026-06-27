@@ -3,7 +3,6 @@ package scanner
 import (
 	"context"
 	"fmt"
-	"io/fs"
 	"log/slog"
 	"os"
 	"path/filepath"
@@ -17,15 +16,15 @@ import (
 // ──────────────── Configuration ────────────────
 
 type mediaRoot struct {
-	Name  string
-	Path  string
+	Name string
+	Path string
 }
 
 type Config struct {
 	AudioRoot string
 	VideoRoot string
 	Workers   int           // goroutines for parallel file processing; 0 = runtime.NumCPU()
-	Interval  time.Duration // period between full scans (note: field name corrected from Inteval)
+	Interval  time.Duration // period between scans
 }
 
 func (c *Config) validate() error {
@@ -47,24 +46,24 @@ func (c *Config) validate() error {
 type FileAction int
 
 const (
-	ActionNew       FileAction = iota // brand-new file on disk
-	ActionUpdated                     // mtime changed, re-indexed
-	ActionSkipped                     // unchanged since last scan
-	ActionRenamed                     // matched deleted entry by hash_head
-	ActionFailed                      // couldn't read tags/ffprobe data
+	ActionNew     FileAction = iota // brand-new file on disk
+	ActionUpdated                   // mtime changed, re-indexed
+	ActionSkipped                   // unchanged since last scan
+	ActionRenamed                   // matched deleted entry by hash_head
+	ActionFailed                    // couldn't read tags/ffprobe data
 )
 
 // FileInfo holds metadata about a single scanned file.
 type FileInfo struct {
-	Path     string
-	Size     int64
-	MTime    time.Time
-	HashHead []byte      // SHA-256 of first ~1 MB, used for rename detection
-	Action   FileAction
-	Error    string              // non-empty if ActionFailed
-	AudioTags *AudioMetadata     // populated for audio files
-	VideoInfo *VideoInfo         // populated for video files
-	Series   *SeriesInfo        // set when path matches series pattern
+	Path      string
+	Size      int64
+	MTime     time.Time
+	HashHead  []byte // SHA-256 of first ~1 MB, used for rename detection
+	Action    FileAction
+	Error     string         // non-empty if ActionFailed
+	AudioTags *AudioMetadata // populated for audio files
+	VideoInfo *VideoInfo     // populated for video files
+	Series    *SeriesInfo    // set when path matches series pattern
 }
 
 // ──────────────── Engine ────────────────
@@ -83,6 +82,9 @@ type Engine struct {
 	lastFullAt  time.Time
 	lastIncAt   time.Time
 	failedCount int
+	scanCancel  context.CancelFunc // cancels the active scan (for Stop endpoint)
+
+	watcherDebounce time.Duration // quiet period before an inotify event is acted on
 
 	done chan struct{}
 }
@@ -93,11 +95,65 @@ func NewEngine(cfg Config, pool *pgxpool.Pool, log *slog.Logger) (*Engine, error
 		return nil, fmt.Errorf("scanner config: %w", err)
 	}
 	return &Engine{
-		cfg:  cfg,
-		pool: pool,
-		log:  log,
-		done: make(chan struct{}),
+		cfg:             cfg,
+		pool:            pool,
+		log:             log,
+		watcherDebounce: 2 * time.Second,
+		done:            make(chan struct{}),
 	}, nil
+}
+
+// ScanPath indexes a single media file (used by the inotify watcher). It is a
+// no-op for non-media files, files under a `.empty` subtree, or paths that no
+// longer exist.
+func (e *Engine) ScanPath(ctx context.Context, path string) error {
+	if !isAudioFile(path) && !isVideoFile(path) {
+		return nil
+	}
+	if e.underEmptyMarker(path) {
+		return nil
+	}
+	info, err := os.Stat(path)
+	if err != nil || info.IsDir() {
+		return nil
+	}
+	fi := &FileInfo{Path: path, Size: info.Size(), MTime: info.ModTime()}
+	return e.processFile(ctx, fi, true)
+}
+
+// markPathDeleted soft-deletes whatever row currently holds the given path.
+// A subsequent ScanPath of a moved file matches the soft-deleted row by
+// hash_head and is treated as a rename.
+func (e *Engine) markPathDeleted(ctx context.Context, path string) error {
+	dbPath := filepath.ToSlash(path)
+	for _, table := range []string{"tracks", "movies", "episodes"} {
+		if _, err := e.pool.Exec(ctx,
+			fmt.Sprintf(`UPDATE %s SET deleted_at=now(), updated_at=now() WHERE path=$1 AND deleted_at IS NULL`, table),
+			dbPath); err != nil {
+			return fmt.Errorf("mark deleted in %s: %w", table, err)
+		}
+	}
+	return nil
+}
+
+// underEmptyMarker reports whether any ancestor directory (up to the media root)
+// contains a `.empty` marker.
+func (e *Engine) underEmptyMarker(path string) bool {
+	dir := filepath.Dir(path)
+	for dir != "." && dir != string(filepath.Separator) {
+		if isDirEmpty(dir) {
+			return true
+		}
+		if dir == e.cfg.AudioRoot || dir == e.cfg.VideoRoot {
+			break
+		}
+		parent := filepath.Dir(dir)
+		if parent == dir {
+			break
+		}
+		dir = parent
+	}
+	return false
 }
 
 // Start begins periodic scanning in a background goroutine.
@@ -107,9 +163,22 @@ func (e *Engine) Start(ctx context.Context) {
 	e.log.Info("scanner engine started")
 }
 
-// Stop signals the engine to finish its current work and exit.
+// Stop signals the engine to finish and exit (called on service shutdown).
 func (e *Engine) Stop() {
+	e.StopScan()
 	close(e.done)
+}
+
+// StopScan cancels an in-progress scan without shutting the engine down.
+func (e *Engine) StopScan() bool {
+	e.mu.Lock()
+	cancel := e.scanCancel
+	e.mu.Unlock()
+	if cancel != nil {
+		cancel()
+		return true
+	}
+	return false
 }
 
 // IsRunning returns whether a scan is currently active.
@@ -148,8 +217,15 @@ func (e *Engine) runLoop(ctx context.Context) {
 	ticker := time.NewTicker(e.cfg.Interval)
 	defer ticker.Stop()
 
-	// Initial scan on startup
-	if err := e.runScan(ctx, false); err != nil {
+	// On startup: full scan if the catalog is empty, otherwise incremental
+	// (SPEC §3 task 10). A previously-interrupted scan (scan_state.is_running)
+	// also resumes as incremental, which re-uses the mtime/size skip logic.
+	incremental := !e.isCatalogEmpty(ctx)
+	if root, resuming := e.loadResumedState(ctx); resuming {
+		e.log.Info("resuming interrupted scan", "root", root)
+		incremental = true
+	}
+	if err := e.runScan(ctx, incremental); err != nil {
 		e.log.Error("initial scan failed", "error", err)
 	}
 
@@ -168,22 +244,64 @@ func (e *Engine) runLoop(ctx context.Context) {
 	}
 }
 
-// RunOnce triggers a manual full scan. Used by admin endpoint POST /scan/start.
-func (e *Engine) RunOnce(ctx context.Context) error {
-	return e.runScan(ctx, false)
+// RunOnce triggers a manual scan. incremental=false forces a full re-index.
+func (e *Engine) RunOnce(ctx context.Context, incremental bool) error {
+	return e.runScan(ctx, incremental)
+}
+
+// isCatalogEmpty reports whether there is no indexed media yet.
+func (e *Engine) isCatalogEmpty(ctx context.Context) bool {
+	var exists bool
+	err := e.pool.QueryRow(ctx, `
+		SELECT EXISTS(SELECT 1 FROM tracks)
+		    OR EXISTS(SELECT 1 FROM movies)
+		    OR EXISTS(SELECT 1 FROM episodes)`).Scan(&exists)
+	if err != nil {
+		e.log.Warn("could not determine catalog emptiness, assuming full scan", "error", err)
+		return true
+	}
+	return !exists
 }
 
 // ──────────────── Core scanning logic ────────────────
 
-func (e *Engine) runScan(ctx context.Context, incremental bool) error {
+func (e *Engine) runScan(parentCtx context.Context, incremental bool) error {
+	// Per-scan cancellable context so the Stop endpoint can interrupt cleanly.
+	ctx, cancel := context.WithCancel(parentCtx)
+	defer cancel()
+
+	e.mu.Lock()
+	if e.isRunning {
+		e.mu.Unlock()
+		return fmt.Errorf("scan already in progress")
+	}
+	e.isRunning = true
+	e.progress = 0
+	e.failedCount = 0
+	e.scanCancel = cancel
+	e.mu.Unlock()
+
+	defer func() {
+		e.mu.Lock()
+		e.isRunning = false
+		e.currentRoot = ""
+		e.progress = 100.0
+		e.scanCancel = nil
+		e.mu.Unlock()
+		_ = e.persistScanState(parentCtx, "", false, 100.0)
+	}()
+
+	e.log.Info("scan started", "incremental", incremental)
+
 	rootDirs := []mediaRoot{
 		{Name: "audio", Path: e.cfg.AudioRoot},
 		{Name: "video", Path: e.cfg.VideoRoot},
 	}
 
-	var allFiles int64
-
 	for _, root := range rootDirs {
+		if root.Path == "" {
+			continue
+		}
 		if _, err := os.Stat(root.Path); os.IsNotExist(err) {
 			e.log.Warn("media root does not exist, skipping", "root", root.Name)
 			continue
@@ -195,19 +313,23 @@ func (e *Engine) runScan(ctx context.Context, incremental bool) error {
 		}
 
 		e.mu.Lock()
-		e.isRunning = true
 		e.currentRoot = root.Name
 		e.progress = 0
-		e.failedCount = 0
 		e.mu.Unlock()
+		_ = e.persistScanState(ctx, root.Name, true, 0)
+
+		// Mark files that vanished from disk as deleted BEFORE processing, so a
+		// moved file (seen as new below) can match its now-soft-deleted row by
+		// hash_head and be treated as a rename rather than a fresh insert.
+		e.removeDeletedFiles(ctx, root.Name)
 
 		total := len(files)
 		e.log.Info("scanning directory", "root", root.Name, "file_count", total)
 
 		var processed int64
-		mu := sync.Mutex{}
+		var pmu sync.Mutex
 
-		pool := newWorkerPool(e.cfg.Workers, func(fi *FileInfo) error {
+		pool := newWorkerPool(ctx, e.cfg.Workers, func(fi *FileInfo) {
 			defer func() {
 				if r := recover(); r != nil {
 					e.log.Error("worker panic", "file", fi.Path, "recovered", r)
@@ -215,55 +337,50 @@ func (e *Engine) runScan(ctx context.Context, incremental bool) error {
 			}()
 
 			err := e.processFile(ctx, fi, incremental)
-			if err != nil && (fi.Action == ActionNew || fi.Action == ActionUpdated) {
+			if err != nil && fi.Action != ActionFailed {
 				fi.Error = err.Error()
 				fi.Action = ActionFailed
+				e.log.Warn("file processing error", "file", fi.Path, "error", err)
 			}
 
-			mu.Lock()
+			pmu.Lock()
 			processed++
-			mu.Unlock()
+			cur := processed
+			pmu.Unlock()
 
 			e.mu.Lock()
-			e.progress = (float32(processed) / float32(total)) * 100.0
+			if total > 0 {
+				e.progress = (float32(cur) / float32(total)) * 100.0
+			}
 			if fi.Action == ActionFailed {
 				e.failedCount++
 			}
 			e.mu.Unlock()
-
-			return err
 		})
 
 		for _, f := range files {
-			select {
-			case <-ctx.Done():
-				pool.stop()
-				return ctx.Err()
-			default:
+			if !pool.submit(ctx, f) {
+				break // context cancelled
 			}
-			pool.submit(f)
 		}
-
 		pool.wait()
 
-		e.removeDeletedFiles(ctx, root.Name)
-
-		switch root.Name {
-		case "audio":
-			e.lastFullAt = time.Now()
-		case "video":
-			e.lastIncAt = time.Now()
+		if ctx.Err() != nil {
+			e.log.Info("scan cancelled", "root", root.Name)
+			return ctx.Err()
 		}
 
-		allFiles += processed
-
-		e.log.Info("scan complete for root", "root", root.Name, "files_processed", allFiles)
+		_ = e.persistScanState(ctx, root.Name, true, 100.0)
+		e.log.Info("scan complete for root", "root", root.Name, "files_processed", processed)
 	}
 
+	// Record completion time once per run, keyed on the scan kind.
 	e.mu.Lock()
-	e.isRunning = false
-	e.currentRoot = ""
-	e.progress = 100.0
+	if incremental {
+		e.lastIncAt = time.Now()
+	} else {
+		e.lastFullAt = time.Now()
+	}
 	e.mu.Unlock()
 
 	return nil
@@ -271,83 +388,74 @@ func (e *Engine) runScan(ctx context.Context, incremental bool) error {
 
 // ──────────────── Directory walking (custom, .empty-aware) ────────────────
 
-type walkEntry struct {
-	Path string
-	IsDir bool
-}
-
+// walkWithEmptyFilter walks rootPath manually (filepath.WalkDir is unsuitable
+// per SPEC §4.1) and skips any directory subtree that contains a `.empty`
+// marker, checking BEFORE reading the directory's contents.
 func walkWithEmptyFilter(rootPath string) ([]*FileInfo, error) {
-	var entries []walkEntry
+	var files []*FileInfo
 
-	err := filepath.WalkDir(rootPath, func(path string, d fs.DirEntry, err error) error {
+	var walk func(dir string) error
+	walk = func(dir string) error {
+		if isDirEmpty(dir) {
+			return nil // `.empty` marker → skip the whole subtree
+		}
+		entries, err := os.ReadDir(dir)
 		if err != nil {
-			return err
+			return fmt.Errorf("read dir %s: %w", dir, err)
 		}
-
-		// Check parent dirs for `.empty` markers
-		dir := filepath.Dir(path)
-		for dir != rootPath && dir != "." && dir != "/" {
-			if isDirEmpty(dir) {
-				return filepath.SkipDir
+		for _, ent := range entries {
+			full := filepath.Join(dir, ent.Name())
+			if ent.IsDir() {
+				if err := walk(full); err != nil {
+					return err
+				}
+				continue
 			}
-			parent := filepath.Dir(dir)
-			if parent == dir { // reached filesystem root
-				break
-			}
-			dir = parent
-		}
-
-		entry := walkEntry{Path: path, IsDir: d.IsDir()}
-		entries = append(entries, entry)
-
-		if d.IsDir() {
-			return nil // continue walking subdirs
-		}
-		return nil
-	})
-
-	if err != nil {
-		return nil, fmt.Errorf("walk %s: %w", rootPath, err)
-	}
-
-	files := make([]*FileInfo, 0, len(entries))
-	for _, e := range entries {
-		if !e.IsDir {
-			info, statErr := os.Stat(e.Path)
-			if statErr != nil {
-				continue // race condition — file disappeared between walk and stat
+			info, err := ent.Info()
+			if err != nil {
+				continue // file vanished between readdir and stat
 			}
 			files = append(files, &FileInfo{
-				Path:  e.Path,
+				Path:  full,
 				Size:  info.Size(),
 				MTime: info.ModTime(),
 			})
 		}
+		return nil
 	}
 
+	if err := walk(rootPath); err != nil {
+		return nil, err
+	}
 	return files, nil
 }
 
 // ──────────────── Worker pool ────────────────
 
 type workerPool struct {
-	jobs   chan *FileInfo
-	wg     sync.WaitGroup
-	stopCh chan struct{}
+	jobs chan *FileInfo
+	wg   sync.WaitGroup
 }
 
-func newWorkerPool(n int, handler func(*FileInfo) error) *workerPool {
-	wp := &workerPool{
-		jobs:   make(chan *FileInfo, n*4),
-		stopCh: make(chan struct{}),
-	}
+// newWorkerPool starts n workers that drain the jobs channel until it is closed
+// or the context is cancelled (so a Stop request unwinds promptly).
+func newWorkerPool(ctx context.Context, n int, handler func(*FileInfo)) *workerPool {
+	wp := &workerPool{jobs: make(chan *FileInfo, n*4)}
 
 	for i := 0; i < n; i++ {
 		wp.wg.Add(1)
 		go func() {
 			defer wp.wg.Done()
-			for fi := range wp.jobs {
-				handler(fi)
+			for {
+				select {
+				case <-ctx.Done():
+					return
+				case fi, ok := <-wp.jobs:
+					if !ok {
+						return
+					}
+					handler(fi)
+				}
 			}
 		}()
 	}
@@ -355,20 +463,18 @@ func newWorkerPool(n int, handler func(*FileInfo) error) *workerPool {
 	return wp
 }
 
-func (wp *workerPool) submit(f *FileInfo) {
+// submit enqueues a file; returns false if the context was cancelled.
+func (wp *workerPool) submit(ctx context.Context, f *FileInfo) bool {
 	select {
+	case <-ctx.Done():
+		return false
 	case wp.jobs <- f:
-	default:
-		// buffer full — block until space available
-		wp.jobs <- f
+		return true
 	}
 }
 
+// wait closes the queue and blocks until all workers have exited.
 func (wp *workerPool) wait() {
 	close(wp.jobs)
 	wp.wg.Wait()
-}
-
-func (wp *workerPool) stop() {
-	close(wp.stopCh)
 }

@@ -1,0 +1,109 @@
+package auth
+
+import (
+	"context"
+	"crypto/rand"
+	"encoding/base64"
+	"fmt"
+	"log/slog"
+	"time"
+
+	"github.com/jackc/pgx/v5/pgxpool"
+)
+
+// SessionStore handles session CRUD operations.
+type SessionStore struct {
+	pool *pgxpool.Pool
+	log  *slog.Logger
+	ttl  time.Duration
+}
+
+// NewSessionStore creates a new session store.
+func NewSessionStore(pool *pgxpool.Pool, log *slog.Logger, ttl time.Duration) *SessionStore {
+	if ttl <= 0 {
+		ttl = 30 * 24 * time.Hour // default: 30 days
+	}
+	return &SessionStore{pool: pool, log: log, ttl: ttl}
+}
+
+// generateToken creates a cryptographically secure random token (32 bytes → base64url).
+func generateToken() (string, error) {
+	b := make([]byte, 32)
+	if _, err := rand.Read(b); err != nil {
+		return "", fmt.Errorf("generate random token: %w", err)
+	}
+	return base64.URLEncoding.EncodeToString(b), nil
+}
+
+// Create creates a new session for the given user and returns its ID (token).
+func (s *SessionStore) Create(ctx context.Context, userID string, userAgent, ipAddr string) (string, error) {
+	token, err := generateToken()
+	if err != nil {
+		return "", err
+	}
+
+	expiresAt := time.Now().Add(s.ttl)
+
+	query := `INSERT INTO sessions (id, user_id, expires_at, last_seen_at, user_agent, ip) VALUES ($1, $2, $3, $4, $5, $6)`
+
+	_, err = s.pool.Exec(
+		ctx, query,
+		token, userID, expiresAt, time.Now(), userAgent, []byte(ipAddr),
+	)
+	if err != nil {
+		return "", fmt.Errorf("create session: %w", err)
+	}
+
+	s.log.Info("session created", "user_id", userID, "expires_at", expiresAt.Format(time.RFC3339))
+	return token, nil
+}
+
+// Get retrieves a session by its token. Returns an error if not found or expired.
+func (s *SessionStore) Get(ctx context.Context, token string) (*Session, error) {
+	var sess Session
+	err := s.pool.QueryRow(
+		ctx,
+		`SELECT id, user_id, expires_at, created_at, last_seen_at FROM sessions WHERE id = $1`,
+		token,
+	).Scan(&sess.ID, &sess.UserID, &sess.ExpiresAt, &sess.CreatedAt, &sess.LastSeen)
+	if err != nil {
+		return nil, fmt.Errorf("get session: %w", err)
+	}
+
+	if time.Until(sess.ExpiresAt) <= 0 {
+		return nil, fmt.Errorf("session expired")
+	}
+
+	_, _ = s.pool.Exec(ctx, `UPDATE sessions SET last_seen_at = now() WHERE id = $1`, token)
+
+	return &sess, nil
+}
+
+// Delete removes a session from the database.
+func (s *SessionStore) Delete(ctx context.Context, token string) error {
+	result, err := s.pool.Exec(ctx, `DELETE FROM sessions WHERE id = $1`, token)
+	if err != nil {
+		return fmt.Errorf("delete session: %w", err)
+	}
+	if result.RowsAffected() == 0 {
+		return fmt.Errorf("session not found")
+	}
+	s.log.Info("session deleted", "token", token[:8]+"...")
+	return nil
+}
+
+// CleanupExpired deletes all sessions that have passed their expiration time.
+func (s *SessionStore) CleanupExpired(ctx context.Context) (int64, error) {
+	result, err := s.pool.Exec(
+		ctx,
+		`DELETE FROM sessions WHERE expires_at < now()`,
+	)
+	if err != nil {
+		return 0, fmt.Errorf("cleanup expired sessions: %w", err)
+	}
+	deleted := result.RowsAffected()
+	if deleted > 0 {
+		s.log.Info("cleaned up expired sessions", "count", deleted)
+	}
+	return deleted, nil
+}

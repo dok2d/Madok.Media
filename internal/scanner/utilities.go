@@ -3,6 +3,7 @@ package scanner
 import (
 	"path/filepath"
 	"strings"
+	"unicode"
 )
 
 // ──────────────── File classification ────────────────
@@ -28,23 +29,24 @@ func isVideoFile(path string) bool {
 	return videoExtensions[strings.ToLower(filepath.Ext(path))]
 }
 
-// sanitize removes or replaces characters that could break SQL queries.
-// In practice we use prepared statements everywhere so this is mainly for display/caching.
+// sanitize normalises metadata text: it collapses control/whitespace characters
+// to spaces but PRESERVES all printable Unicode (Cyrillic, CJK, etc.) — a media
+// library must keep non-Latin titles intact. SQL safety comes from prepared
+// statements everywhere, not from stripping characters.
 func sanitize(s string) string {
 	if s == "" {
 		return ""
 	}
-	// Strip control characters except tab/newline
 	var b strings.Builder
 	b.Grow(len(s))
 	for _, r := range s {
 		switch {
-		case r >= ' ' && r < 0x7f:
-			b.WriteRune(r)
 		case r == '\t' || r == '\n' || r == '\r':
 			b.WriteRune(' ') // normalize whitespace
+		case unicode.IsControl(r):
+			// drop other control characters
 		default:
-			_ = r // skip non-printable unicode (shouldn't happen in well-formed text)
+			b.WriteRune(r)
 		}
 	}
 	return strings.TrimSpace(b.String())

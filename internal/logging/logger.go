@@ -5,6 +5,8 @@ import (
 	"net/http"
 	"os"
 	"time"
+
+	chimw "github.com/go-chi/chi/v5/middleware"
 )
 
 // New creates a structured JSON logger writing to stdout.
@@ -37,14 +39,17 @@ func Middleware(logger *slog.Logger) func(http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			start := time.Now()
 
+			// Surface the request id (set by chi's RequestID middleware) both in
+			// the response header and in every request log line.
+			requestID := chimw.GetReqID(r.Context())
+			if requestID != "" {
+				w.Header().Set("X-Request-Id", requestID)
+			}
+
 			srw := &statusResponseWriter{w, 200}
 			next.ServeHTTP(srw, r)
 
 			duration := time.Since(start)
-			requestID := r.Context().Value("request.id")
-			if requestID == nil {
-				requestID = ""
-			}
 
 			logger.Info("request",
 				"method", r.Method,

@@ -1,14 +1,15 @@
 -- Listening events: detailed playback history for analytics and future recommender (v2)
 -- Partitioned monthly on started_at for performance control.
 CREATE TABLE IF NOT EXISTS listening_events (
-    id              UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    id              UUID DEFAULT gen_random_uuid(),
     user_id         UUID NOT NULL REFERENCES users(id),
     track_id        UUID NOT NULL REFERENCES tracks(id),
     started_at      TIMESTAMPTZ NOT NULL DEFAULT now(),
     played_seconds  REAL NOT NULL DEFAULT 0.0,
     completed       BOOLEAN NOT NULL DEFAULT false,
     context_type    TEXT CHECK (context_type IN ('playlist', 'album', 'artist', 'shuffle', 'search', 'smart', 'recommend')),
-    context_id      UUID                              -- FK to playlist/album/etc., depends on context_type
+    context_id      UUID,
+    PRIMARY KEY (id, started_at)
 ) PARTITION BY RANGE (started_at);
 
 -- Pre-created monthly partitions from 2025 through 2030.
@@ -73,3 +74,7 @@ CREATE TABLE IF NOT EXISTS listening_events_2029_09 PARTITION OF listening_event
 CREATE TABLE IF NOT EXISTS listening_events_2029_10 PARTITION OF listening_events FOR VALUES FROM ('2029-10-01') TO ('2029-11-01');
 CREATE TABLE IF NOT EXISTS listening_events_2029_11 PARTITION OF listening_events FOR VALUES FROM ('2029-11-01') TO ('2029-12-01');
 CREATE TABLE IF NOT EXISTS listening_events_2029_12 PARTITION OF listening_events FOR VALUES FROM ('2029-12-01') TO ('2030-01-01');
+
+-- Catch-all partition so inserts past the pre-created range never fail.
+-- Replace with dedicated monthly partitions over time (see docs/db-maintenance.md).
+CREATE TABLE IF NOT EXISTS listening_events_default PARTITION OF listening_events DEFAULT;

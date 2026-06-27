@@ -66,7 +66,8 @@ func TestSanitize(t *testing.T) {
 		{"  trimmed  ", "trimmed"},
 		{"line1\nline2\ttab", "line1 line2 tab"}, // normalize whitespace
 		{"\x00\x01bad chars", "bad chars"},       // control chars stripped from output
-		{"日本語テスト", ""},                       // non-ASCII outside printable range dropped
+		{"日本語テスト", "日本語テスト"},                     // printable non-ASCII preserved
+		{"Виктор Цой", "Виктор Цой"},             // Cyrillic preserved
 		{"", ""},
 	}
 

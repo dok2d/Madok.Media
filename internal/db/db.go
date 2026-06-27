@@ -85,7 +85,16 @@ func (d *DB) Close() {
 // migrateUp applies all pending up-migrations.
 func (d *DB) migrateUp() error {
 	version, dirty, err := d.m.Version()
+	// ErrNoChange means DB is already at the latest version.
+	// Any other error on Version() during initial setup may be benign (e.g., no schema_migrations table yet).
 	if err != nil && err != migrate.ErrNoChange {
+		// If we haven't applied any migrations yet and there's an error,
+		// try applying them anyway — golang-migrate creates schema_migrations on first run.
+		if version == 0 {
+			d.log.Warn("migration version check failed, proceeding with migration attempt",
+				"error", err, "current_version", version)
+			goto APPLY_UP
+		}
 		return fmt.Errorf("check migration version: %w", err)
 	}
 
@@ -93,6 +102,7 @@ func (d *DB) migrateUp() error {
 		return fmt.Errorf("migration %d marked as dirty — manual intervention required", version)
 	}
 
+APPLY_UP:
 	if err := d.m.Up(); err != nil && err != migrate.ErrNoChange {
 		return fmt.Errorf("migrate up: %w", err)
 	}

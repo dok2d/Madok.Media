@@ -3,19 +3,25 @@ package main
 import (
 	"context"
 	"errors"
+	"fmt"
 	"net/http"
 	"os"
 	"os/signal"
+	"strings"
 	"syscall"
 	"time"
 
+	chixmw "github.com/go-chi/chi/v5/middleware"
+
+	"github.com/dok/streaming-media-service/internal/auth"
 	"github.com/dok/streaming-media-service/internal/config"
 	"github.com/dok/streaming-media-service/internal/db"
 	"github.com/dok/streaming-media-service/internal/handler"
 	"github.com/dok/streaming-media-service/internal/logging"
+	ratemw "github.com/dok/streaming-media-service/internal/middleware"
+	"github.com/dok/streaming-media-service/internal/openapi"
 	"github.com/dok/streaming-media-service/internal/scanner"
 	"github.com/go-chi/chi/v5"
-	"github.com/go-chi/chi/v5/middleware"
 )
 
 func main() {
@@ -32,16 +38,90 @@ func main() {
 	}
 	defer appDB.Close()
 
+	// ── Stores & rate limiter (stage 02) ───────────────────────────
+	sessionStore := auth.NewSessionStore(appDB.Pool(), log, cfg.SessionTTL)
+	userStore := auth.NewUserStore(appDB.Pool(), log)
+	inviteStore := auth.NewInviteStore(appDB.Pool(), log, auth.InviteDefaultTTL)
+	settingsStore := auth.NewSettingsStore(appDB.Pool(), log)
+
+	authRateLimiter := ratemw.NewRateLimiter(log, cfg.AuthRateLimit, cfg.AuthRateBurst, cfg.APIRateLimit, cfg.AccountLockMax, cfg.AccountLockDuration)
+
+	authHandler := auth.NewHandler(userStore, sessionStore, inviteStore, settingsStore, authRateLimiter, log, cfg)
+
+	// Bootstrap admin CLI command: ./server bootstrap-admin --username=admin
+	if len(os.Args) >= 3 && os.Args[1] == "bootstrap-admin" {
+		username := ""
+		for i := 2; i < len(os.Args); i++ {
+			arg := os.Args[i]
+			if strings.HasPrefix(arg, "--username=") {
+				username = arg[len("--username="):]
+			} else if !strings.HasPrefix(arg, "-") && !strings.HasPrefix(arg, "/") {
+				username = arg
+			}
+		}
+
+		result, err := authHandler.BootstrapAdmin(username)
+		if err != nil {
+			fmt.Fprintf(os.Stderr, "Error: %v\n", err)
+			os.Exit(1)
+		}
+
+		if result.Created {
+			fmt.Printf("First admin created:\n  username: %s\n  password: %s\n  role:     %s\n",
+				result.Username, result.Password, result.Role)
+		} else {
+			fmt.Printf("%s\n", result.Message)
+		}
+		os.Exit(0)
+	}
+
+	// Optional auto-bootstrap on first start via env vars (no admin yet).
+	if os.Getenv("BOOTSTRAP_ADMIN_USERNAME") != "" && os.Getenv("BOOTSTRAP_ADMIN_PASSWORD") != "" {
+		if result, err := authHandler.BootstrapAdmin(""); err != nil {
+			log.Error("auto bootstrap admin failed", "error", err)
+		} else if result.Created {
+			log.Info("auto bootstrap admin created", "username", result.Username)
+		}
+	}
+
+	// ── Router & global middleware ─────────────────────────────────
 	router := chi.NewRouter()
-	router.Use(middleware.RequestID)
-	router.Use(middleware.RealIP)
+	router.Use(chixmw.RequestID)
+	router.Use(chixmw.RealIP)
 	router.Use(logging.Middleware(log))
-	router.Use(middleware.Recoverer)
-	router.Use(middleware.Timeout(60 * time.Second))
+	router.Use(chixmw.Recoverer)
+	router.Use(chixmw.Timeout(60 * time.Second))
+	router.Use(ratemw.APIRateLimit(authRateLimiter))
+	router.Use(ratemw.CORS(cfg.CORSAllowedOrigins))
+	router.Use(ratemw.CSRFProtect(cfg.CORSAllowedOrigins))
 
 	rh := handler.NewHealthHandler(appDB.Pool(), log)
 	router.Get("/healthz", rh.Healthz)
 	router.Get("/readyz", rh.Readyz)
+
+	// OpenAPI spec + Swagger UI (SPEC §3).
+	openapi.Routes(router)
+
+	// Auth, users, invites, admin (stage 02).
+	authHandler.Routes(router)
+
+	// Background cleanup of expired sessions (task §10).
+	cleanupCtx, stopCleanup := context.WithCancel(context.Background())
+	defer stopCleanup()
+	go func() {
+		ticker := time.NewTicker(time.Hour)
+		defer ticker.Stop()
+		for {
+			select {
+			case <-cleanupCtx.Done():
+				return
+			case <-ticker.C:
+				if _, err := sessionStore.CleanupExpired(cleanupCtx); err != nil {
+					log.Warn("session cleanup failed", "error", err)
+				}
+			}
+		}
+	}()
 
 	// ── Scanner engine (stage 03) ────────────────────────────────
 	scanCfg := scanner.Config{
@@ -57,11 +137,22 @@ func main() {
 	} else {
 		scannerHandler := scanner.NewHandler(engine, log)
 		router.Group(func(r chi.Router) {
+			r.Use(authHandler.RequireAuth)
+			r.Use(authHandler.RequireAdmin)
 			r.Get("/api/v1/admin/scan/status", scannerHandler.Status)
 			r.Post("/api/v1/admin/scan/start", scannerHandler.Start)
+			r.Post("/api/v1/admin/scan/stop", scannerHandler.Stop)
 		})
 		engine.Start(ctx)
 		log.Info("media scanner started", "interval", cfg.ScanInterval.String())
+
+		// Optional inotify watcher for near-real-time updates (SPEC §4 task 11).
+		// Falls back silently to periodic scanning if it can't start.
+		if cfg.InotifyEnabled {
+			if err := engine.StartWatcher(ctx); err != nil {
+				log.Warn("inotify watcher failed to start; relying on periodic scan", "error", err)
+			}
+		}
 	}
 
 	addr := cfg.ListenAddr
@@ -96,6 +187,9 @@ func main() {
 		engine.Stop()
 		log.Info("scanner stopped")
 	}
+
+	// Stop the background session-cleanup loop.
+	stopCleanup()
 
 	if err := srv.Shutdown(ctx2); err != nil {
 		log.Error("graceful shutdown failed", "error", err)

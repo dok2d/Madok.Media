@@ -17,8 +17,17 @@ type Config struct {
 	ScanInterval        time.Duration `mapstructure:"scan_interval"`
 	ScanWorkers         int           `mapstructure:"scan_workers"`
 	InotifyEnabled      bool          `mapstructure:"inotify_enabled"`
+	SessionTTL          time.Duration `mapstructure:"session_ttl"`
 	SessionCookieSecret string        `mapstructure:"session_cookie_secret"`
 	TLSTrustedProxies   []string      `mapstructure:"tls_trusted_proxies"`
+	CORSAllowedOrigins  []string      `mapstructure:"cors_allowed_origins"`
+
+	// Rate limiting (per-IP, per-minute).
+	AuthRateLimit       int           `mapstructure:"auth_rate_limit"`       // /api/v1/auth/* requests per IP per minute
+	AuthRateBurst       int           `mapstructure:"auth_rate_burst"`       // burst allowance above AuthRateLimit
+	APIRateLimit        int           `mapstructure:"api_rate_limit"`        // general /api/* requests per IP per minute
+	AccountLockMax      int           `mapstructure:"account_lock_max"`      // failed logins before lockout
+	AccountLockDuration time.Duration `mapstructure:"account_lock_duration"` // lockout duration
 }
 
 func Load() *Config {
@@ -36,10 +45,29 @@ func Load() *Config {
 		ScanInterval:        parseDuration(envOr("SCAN_INTERVAL", "1h")),
 		ScanWorkers:         scanWorkers,
 		InotifyEnabled:      os.Getenv("INOTIFY_ENABLED") == "true",
+		SessionTTL:          parseDuration(envOr("SESSION_TTL", "720h")), // default 30 days
 		SessionCookieSecret: envOr("SESSION_COOKIE_SECRET", ""),
 		TLSTrustedProxies:   splitCSV(envOr("TLS_TRUSTED_PROXIES", "")),
+		CORSAllowedOrigins:  splitCSV(envOr("CORS_ALLOWED_ORIGINS", "")),
+		AuthRateLimit:       envInt("AUTH_RATE_LIMIT", 10),
+		AuthRateBurst:       envInt("AUTH_RATE_BURST", 5),
+		APIRateLimit:        envInt("API_RATE_LIMIT", 600),
+		AccountLockMax:      envInt("ACCOUNT_LOCK_MAX", 5),
+		AccountLockDuration: parseDuration(envOr("ACCOUNT_LOCK_DURATION", "15m")),
 	}
 	return c
+}
+
+func envInt(key string, fallback int) int {
+	v := os.Getenv(key)
+	if v == "" {
+		return fallback
+	}
+	n, err := strconv.Atoi(v)
+	if err != nil || n <= 0 {
+		return fallback
+	}
+	return n
 }
 
 func envOr(key, fallback string) string {

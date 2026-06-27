@@ -12,8 +12,19 @@
 | `MEDIA_AUDIO_ROOT` | `/opt/media/audio` | Корневая директория аудио-библиотеки внутри контейнера. |
 | `MEDIA_VIDEO_ROOT` | `/opt/media/video` | Корневая директория видео-библиотеки внутри контейнера. |
 | `SCAN_INTERVAL` | `1h` | Интервал периодического сканирования медиа-директорий. Формат: Go duration (`30m`, `1h`, `6h`). |
+| `SCAN_WORKERS` | `runtime.NumCPU()` | Число воркеров параллельной обработки файлов при сканировании. |
+| `INOTIFY_ENABLED` | `false` | `true` — включить inotify-наблюдение за медиа-корнями для near-real-time обновлений (работает только на локальных ФС; для сетевых ФС бесполезно, остаётся периодический скан). |
+| `SESSION_TTL` | `720h` | Срок жизни сессии (Go duration). По умолчанию 30 дней. |
 | `SESSION_COOKIE_SECRET` | *(пусто)* | Секрет для подписи сессионных cookie. Обязателен в production. |
 | `TLS_TRUSTED_PROXIES` | `172.16.0.0/12,10.0.0.0/8,192.168.0.0/16` | CIDR-список IP прокси, которым доверяем заголовки `X-Forwarded-*`. Разделены запятыми. |
+| `CORS_ALLOWED_ORIGINS` | *(пусто)* | Список origin'ов фронтенда через запятую (например `https://app.example.com`). Пусто = только same-origin. Используется CORS и CSRF (origin-check). |
+| `AUTH_RATE_LIMIT` | `10` | Лимит запросов к `/api/v1/auth/*` на IP в минуту. |
+| `AUTH_RATE_BURST` | `5` | Доп. burst-запас сверх `AUTH_RATE_LIMIT`. |
+| `API_RATE_LIMIT` | `600` | Общий лимит запросов к `/api/*` на IP в минуту. |
+| `ACCOUNT_LOCK_MAX` | `5` | Число неудачных логинов подряд до блокировки аккаунта. |
+| `ACCOUNT_LOCK_DURATION` | `15m` | Длительность блокировки аккаунта (Go duration). |
+| `BOOTSTRAP_ADMIN_USERNAME` | *(пусто)* | Имя первого админа. Для CLI `./server bootstrap-admin` или авто-bootstrap при старте (если админов ещё нет). |
+| `BOOTSTRAP_ADMIN_PASSWORD` | *(пусто)* | Пароль первого админа. Если задан вместе с username — авто-bootstrap при старте; иначе CLI генерирует пароль. Мин. 12 символов. |
 
 ## Переменные БД (для compose.yml)
 
@@ -23,14 +34,9 @@
 | `DB_PASS` | `apppass` | Пароль PostgreSQL. **Изменить в production!** |
 | `DB_NAME` | `streaming_media` | Имя базы данных. |
 
-## YAML-конфигурация (опционально)
+## YAML-конфигурация (план — пока не реализовано)
 
-Если файл `config.yaml` существует в рабочей директории контейнера, он загружается как fallback перед env vars. Формат — flat key-value соответствующий именам структурных полей. Env vars переопределяют всё.
-
-```yaml
-# config.yaml (пример)
-log_level: debug
-scan_interval: 30m
-session_cookie_secret: super-secret-key
-tls_trusted_proxies: "172.16.0.0/12"
-```
+SPEC §20 предусматривает опциональный YAML-файл как fallback к env vars. На текущем
+этапе конфигурация загружается **только из переменных окружения** (`internal/config.Load`).
+YAML-загрузка ещё не реализована; до её появления используйте env vars (или `.env`,
+см. `.env.example`). Этот раздел будет обновлён, когда YAML-fallback появится.

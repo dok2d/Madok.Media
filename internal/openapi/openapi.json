@@ -1,0 +1,255 @@
+{
+  "openapi": "3.0.3",
+  "info": {
+    "title": "Streaming Media Service API",
+    "version": "0.2.0",
+    "description": "API for the self-hosted streaming media service. This document currently covers stage 02 (authentication, users, invites, settings). Full code-first generation via swaggo is scheduled for stage 05 (api-core)."
+  },
+  "servers": [{ "url": "/" }],
+  "tags": [
+    { "name": "auth", "description": "Authentication" },
+    { "name": "settings", "description": "User settings" },
+    { "name": "admin", "description": "Administration (admin role required)" }
+  ],
+  "components": {
+    "securitySchemes": {
+      "cookieAuth": { "type": "apiKey", "in": "cookie", "name": "session" },
+      "bearerAuth": { "type": "http", "scheme": "bearer" }
+    },
+    "schemas": {
+      "Error": {
+        "type": "object",
+        "properties": {
+          "error": {
+            "type": "object",
+            "properties": {
+              "code": { "type": "string" },
+              "message": { "type": "string" }
+            }
+          }
+        }
+      },
+      "User": {
+        "type": "object",
+        "properties": {
+          "id": { "type": "string", "format": "uuid" },
+          "username": { "type": "string" },
+          "role": { "type": "string", "enum": ["admin", "user"] },
+          "is_active": { "type": "boolean" },
+          "created_at": { "type": "string", "format": "date-time" }
+        }
+      },
+      "AuthResponse": {
+        "type": "object",
+        "properties": {
+          "user": { "$ref": "#/components/schemas/User" },
+          "token": { "type": "string" },
+          "cookie_set": { "type": "boolean" }
+        }
+      },
+      "UserSettings": {
+        "type": "object",
+        "properties": {
+          "user_id": { "type": "string", "format": "uuid" },
+          "theme": { "type": "string", "enum": ["light", "dark", "system"] },
+          "audio_lang_priority": { "type": "array", "items": { "type": "string" } },
+          "equalizer_profile": { "type": "object", "nullable": true },
+          "playback_mode": { "type": "string", "enum": ["gapless", "crossfade", "normal"] },
+          "crossfade_seconds": { "type": "number", "format": "float" },
+          "volume_extended": { "type": "object", "nullable": true }
+        }
+      },
+      "Invite": {
+        "type": "object",
+        "properties": {
+          "id": { "type": "string", "format": "uuid" },
+          "code": { "type": "string" },
+          "created_by": { "type": "string", "format": "uuid" },
+          "created_at": { "type": "string", "format": "date-time" },
+          "expires_at": { "type": "string", "format": "date-time" },
+          "used_by": { "type": "string", "format": "uuid", "nullable": true },
+          "used_at": { "type": "string", "format": "date-time", "nullable": true },
+          "status": { "type": "string", "enum": ["active", "used", "expired"] }
+        }
+      }
+    }
+  },
+  "paths": {
+    "/healthz": {
+      "get": { "summary": "Liveness probe", "responses": { "200": { "description": "OK" } } }
+    },
+    "/readyz": {
+      "get": { "summary": "Readiness probe", "responses": { "200": { "description": "Ready" }, "503": { "description": "Not ready" } } }
+    },
+    "/api/v1/auth/register": {
+      "post": {
+        "tags": ["auth"],
+        "summary": "Register a new account using an invite code",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": ["invite_code", "username", "password"],
+                "properties": {
+                  "invite_code": { "type": "string" },
+                  "username": { "type": "string", "minLength": 3, "maxLength": 32 },
+                  "password": { "type": "string", "minLength": 12 }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": { "description": "Created", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/AuthResponse" } } } },
+          "400": { "description": "Invalid or used invite", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Error" } } } },
+          "404": { "description": "Invite not found" },
+          "409": { "description": "Username taken" },
+          "422": { "description": "Validation error" },
+          "429": { "description": "Rate limited" }
+        }
+      }
+    },
+    "/api/v1/auth/login": {
+      "post": {
+        "tags": ["auth"],
+        "summary": "Log in with username and password",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": ["username", "password"],
+                "properties": {
+                  "username": { "type": "string" },
+                  "password": { "type": "string" }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": { "description": "OK", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/AuthResponse" } } } },
+          "401": { "description": "Invalid credentials" },
+          "429": { "description": "Rate limited or account locked" }
+        }
+      }
+    },
+    "/api/v1/auth/logout": {
+      "post": {
+        "tags": ["auth"],
+        "summary": "Log out (invalidate current session)",
+        "security": [{ "cookieAuth": [] }, { "bearerAuth": [] }],
+        "responses": { "200": { "description": "Logged out" }, "401": { "description": "Unauthorized" } }
+      }
+    },
+    "/api/v1/auth/me": {
+      "get": {
+        "tags": ["auth"],
+        "summary": "Get the current authenticated user",
+        "security": [{ "cookieAuth": [] }, { "bearerAuth": [] }],
+        "responses": {
+          "200": { "description": "OK", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/User" } } } },
+          "401": { "description": "Unauthorized" }
+        }
+      }
+    },
+    "/api/v1/users/me/settings": {
+      "get": {
+        "tags": ["settings"],
+        "summary": "Get current user settings",
+        "security": [{ "cookieAuth": [] }, { "bearerAuth": [] }],
+        "responses": { "200": { "description": "OK", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/UserSettings" } } } } }
+      },
+      "patch": {
+        "tags": ["settings"],
+        "summary": "Partially update current user settings",
+        "security": [{ "cookieAuth": [] }, { "bearerAuth": [] }],
+        "requestBody": { "content": { "application/json": { "schema": { "$ref": "#/components/schemas/UserSettings" } } } },
+        "responses": { "200": { "description": "Updated", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/UserSettings" } } } } }
+      }
+    },
+    "/api/v1/admin/invites": {
+      "post": {
+        "tags": ["admin"],
+        "summary": "Create an invite link",
+        "security": [{ "cookieAuth": [] }, { "bearerAuth": [] }],
+        "responses": {
+          "201": { "description": "Created", "content": { "application/json": { "schema": { "type": "object", "properties": { "id": { "type": "string" }, "code": { "type": "string" }, "url": { "type": "string" }, "expires_at": { "type": "string", "format": "date-time" } } } } } },
+          "403": { "description": "Admin access required" }
+        }
+      },
+      "get": {
+        "tags": ["admin"],
+        "summary": "List invites",
+        "security": [{ "cookieAuth": [] }, { "bearerAuth": [] }],
+        "parameters": [
+          { "name": "status", "in": "query", "schema": { "type": "string", "enum": ["active", "used", "expired"] } },
+          { "name": "limit", "in": "query", "schema": { "type": "integer" } },
+          { "name": "offset", "in": "query", "schema": { "type": "integer" } }
+        ],
+        "responses": { "200": { "description": "OK" }, "403": { "description": "Admin access required" } }
+      }
+    },
+    "/api/v1/admin/invites/{id}": {
+      "delete": {
+        "tags": ["admin"],
+        "summary": "Revoke an invite",
+        "security": [{ "cookieAuth": [] }, { "bearerAuth": [] }],
+        "parameters": [{ "name": "id", "in": "path", "required": true, "schema": { "type": "string" } }],
+        "responses": { "200": { "description": "Revoked" }, "403": { "description": "Admin access required" }, "404": { "description": "Not found" } }
+      }
+    },
+    "/api/v1/admin/users": {
+      "get": {
+        "tags": ["admin"],
+        "summary": "List users",
+        "security": [{ "cookieAuth": [] }, { "bearerAuth": [] }],
+        "parameters": [
+          { "name": "limit", "in": "query", "schema": { "type": "integer" } },
+          { "name": "offset", "in": "query", "schema": { "type": "integer" } }
+        ],
+        "responses": { "200": { "description": "OK" }, "403": { "description": "Admin access required" } }
+      },
+      "post": {
+        "tags": ["admin"],
+        "summary": "Create a user (bypassing invite flow)",
+        "security": [{ "cookieAuth": [] }, { "bearerAuth": [] }],
+        "requestBody": {
+          "required": true,
+          "content": { "application/json": { "schema": { "type": "object", "required": ["username", "password"], "properties": { "username": { "type": "string" }, "password": { "type": "string" }, "role": { "type": "string", "enum": ["admin", "user"] } } } } }
+        },
+        "responses": { "201": { "description": "Created" }, "403": { "description": "Admin access required" }, "409": { "description": "Username taken" }, "422": { "description": "Validation error" } }
+      }
+    },
+    "/api/v1/admin/users/{id}": {
+      "patch": {
+        "tags": ["admin"],
+        "summary": "Update a user's role or active status",
+        "security": [{ "cookieAuth": [] }, { "bearerAuth": [] }],
+        "parameters": [{ "name": "id", "in": "path", "required": true, "schema": { "type": "string" } }],
+        "requestBody": { "content": { "application/json": { "schema": { "type": "object", "properties": { "role": { "type": "string", "enum": ["admin", "user"] }, "active": { "type": "boolean" } } } } } },
+        "responses": { "200": { "description": "Updated" }, "403": { "description": "Admin access required" } }
+      },
+      "delete": {
+        "tags": ["admin"],
+        "summary": "Soft-delete and anonymize a user",
+        "security": [{ "cookieAuth": [] }, { "bearerAuth": [] }],
+        "parameters": [{ "name": "id", "in": "path", "required": true, "schema": { "type": "string" } }],
+        "responses": { "200": { "description": "Anonymized" }, "403": { "description": "Admin access required" }, "404": { "description": "Not found" } }
+      }
+    },
+    "/api/v1/admin/users/{id}/reset-password": {
+      "post": {
+        "tags": ["admin"],
+        "summary": "Reset a user's password (generated or provided)",
+        "security": [{ "cookieAuth": [] }, { "bearerAuth": [] }],
+        "parameters": [{ "name": "id", "in": "path", "required": true, "schema": { "type": "string" } }],
+        "requestBody": { "content": { "application/json": { "schema": { "type": "object", "properties": { "new_password": { "type": "string", "minLength": 12 } } } } } },
+        "responses": { "200": { "description": "Password reset" }, "403": { "description": "Admin access required" }, "422": { "description": "Validation error" } }
+      }
+    }
+  }
+}

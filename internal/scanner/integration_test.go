@@ -13,6 +13,9 @@ import (
 	"testing"
 	"time"
 
+	"github.com/golang-migrate/migrate/v4"
+	_ "github.com/golang-migrate/migrate/v4/database/postgres"
+	_ "github.com/golang-migrate/migrate/v4/source/file"
 	"github.com/jackc/pgx/v5/pgxpool"
 )
 
@@ -93,12 +96,27 @@ func TestScannerFullCycle(t *testing.T) {
 
 	// Video file as movie — create a short video clip
 	movDir := filepath.Join(videoRoot, "Test Movie (2024)")
+	os.MkdirAll(movDir, 0755)
 	out, err = exec.CommandContext(ctx, "ffmpeg",
 		"-y", "-f", "lavfi", "-i", "testsrc=duration=3:size=320x240:rate=1",
-		"-c:v", "libx264", "-pix_fmt", "yuv420p", "-an",
+		"-f", "lavfi", "-i", "sine=frequency=440:duration=3",
+		"-c:v", "libx264", "-pix_fmt", "yuv420p", "-c:a", "aac", "-shortest",
 		filepath.Join(movDir, "movie.mkv")).CombinedOutput()
 	if err != nil {
 		t.Logf("video encode warning: %s", out)
+	}
+
+	// Series episode — Adventure_Time/s03/10.mkv with an embedded title tag.
+	epDir := filepath.Join(videoRoot, "Adventure_Time", "s03")
+	os.MkdirAll(epDir, 0755)
+	epPath := filepath.Join(epDir, "10.mkv")
+	out, err = exec.CommandContext(ctx, "ffmpeg",
+		"-y", "-f", "lavfi", "-i", "testsrc=duration=2:size=320x240:rate=1",
+		"-c:v", "libx264", "-pix_fmt", "yuv420p", "-an",
+		"-metadata", "title=Still Frozen",
+		epPath).CombinedOutput()
+	if err != nil {
+		t.Logf("episode encode warning: %s", out)
 	}
 
 	// Empty marker directory — should be completely skipped
@@ -124,7 +142,7 @@ func TestScannerFullCycle(t *testing.T) {
 	t.Logf("walk found %d media files (excluding .empty dirs)", expectedFiles)
 
 	// ── Run scan ──
-	err = engine.RunOnce(ctx)
+	err = engine.RunOnce(ctx, false)
 	if err != nil {
 		t.Fatalf("scan failed: %v", err)
 	}
@@ -143,6 +161,81 @@ func TestScannerFullCycle(t *testing.T) {
 	pool.QueryRow(ctx, `SELECT COUNT(*) FROM movies WHERE deleted_at IS NULL`).Scan(&movieCount)
 	t.Logf("indexed %d audio tracks, %d movies, %d failures",
 		trackCount, movieCount, status.FailedCount)
+
+	if trackCount != 10 {
+		t.Errorf("expected 10 audio tracks, got %d", trackCount)
+	}
+
+	// Artist/album dedup: 3 artists, not 10 (regression guard for the ON CONFLICT fix).
+	var artistCount int
+	pool.QueryRow(ctx, `SELECT COUNT(*) FROM artists`).Scan(&artistCount)
+	if artistCount != 3 {
+		t.Errorf("expected 3 deduplicated artists, got %d", artistCount)
+	}
+
+	// Movie indexed with title+year parsed from the directory.
+	var mTitle string
+	var mYear *int
+	if err := pool.QueryRow(ctx, `SELECT title, year FROM movies WHERE deleted_at IS NULL LIMIT 1`).Scan(&mTitle, &mYear); err != nil {
+		t.Errorf("expected a movie row: %v", err)
+	} else if mTitle != "Test Movie" || mYear == nil || *mYear != 2024 {
+		t.Errorf("movie title/year = %q/%v, want \"Test Movie\"/2024", mTitle, mYear)
+	}
+
+	// Episode indexed: series parsed from underscored dir, title from embedded tag.
+	var epCount int
+	pool.QueryRow(ctx, `SELECT COUNT(*) FROM episodes WHERE deleted_at IS NULL`).Scan(&epCount)
+	if epCount != 1 {
+		t.Errorf("expected 1 episode, got %d", epCount)
+	}
+	var seriesTitle, epTitle string
+	if err := pool.QueryRow(ctx, `
+		SELECT s.title, e.title FROM episodes e
+		JOIN seasons se ON se.id = e.season_id
+		JOIN series s ON s.id = se.series_id LIMIT 1`).Scan(&seriesTitle, &epTitle); err == nil {
+		if seriesTitle != "Adventure Time" {
+			t.Errorf("series title = %q, want \"Adventure Time\"", seriesTitle)
+		}
+		if epTitle != "Still Frozen" {
+			t.Errorf("episode title = %q, want embedded tag \"Still Frozen\"", epTitle)
+		}
+	}
+
+	// Video streams persisted (at least the movie's video track).
+	var streamCount int
+	pool.QueryRow(ctx, `SELECT COUNT(*) FROM video_tracks WHERE media_type='movie'`).Scan(&streamCount)
+	t.Logf("persisted %d movie video tracks (audio+subtitle streams)", streamCount)
+	if streamCount < 1 {
+		t.Errorf("expected the movie's audio stream to be persisted in video_tracks, got %d", streamCount)
+	}
+
+	// ── Rename detection: move a track, rescan, expect same row re-pointed ──
+	var origID, origPath string
+	if err := pool.QueryRow(ctx, `SELECT id, path FROM tracks ORDER BY path LIMIT 1`).Scan(&origID, &origPath); err == nil {
+		newPath := origPath + ".renamed.flac"
+		if err := os.Rename(filepath.FromSlash(origPath), filepath.FromSlash(newPath)); err == nil {
+			if err := engine.RunOnce(ctx, true); err != nil {
+				t.Fatalf("rescan after rename: %v", err)
+			}
+			var afterID string
+			var deletedAt *time.Time
+			if err := pool.QueryRow(ctx, `SELECT id, deleted_at FROM tracks WHERE path=$1`, newPath).Scan(&afterID, &deletedAt); err != nil {
+				t.Errorf("renamed track not found at new path: %v", err)
+			} else {
+				if afterID != origID {
+					t.Errorf("rename created a new row (%s) instead of re-pointing %s", afterID, origID)
+				}
+				if deletedAt != nil {
+					t.Errorf("renamed track still marked deleted")
+				}
+			}
+			var total int
+			pool.QueryRow(ctx, `SELECT COUNT(*) FROM tracks`).Scan(&total)
+			if total != 10 {
+				t.Errorf("rename should not change track count; got %d, want 10", total)
+			}
+		}
+	}
 
 	// Verify that hidden dir was skipped (no track from .hidden_dir should exist)
 	var hiddenTracks int
@@ -168,7 +261,7 @@ func TestScannerFullCycle(t *testing.T) {
 	statusBefore := engine.Status()
 	time.Sleep(10 * time.Millisecond)
 
-	err = engine.RunOnce(ctx)
+	err = engine.RunOnce(ctx, true)
 	if err != nil {
 		t.Fatalf("second scan failed: %v", err)
 	}
@@ -177,8 +270,100 @@ func TestScannerFullCycle(t *testing.T) {
 	t.Logf("incremental scan: was_failures=%d now_failures=%d", statusBefore.FailedCount, statusAfter.FailedCount)
 }
 
+func TestInotifyWatcher(t *testing.T) {
+	if testing.Short() {
+		t.Skip("skipping integration test")
+	}
+
+	pool := mustConnectPool(t, integDSN)
+	defer pool.Close()
+
+	logger := slog.New(slog.NewJSONHandler(os.Stderr, &slog.HandlerOptions{Level: slog.LevelWarn}))
+
+	tmpDir := t.TempDir()
+	audioRoot := filepath.Join(tmpDir, "audio")
+	videoRoot := filepath.Join(tmpDir, "video")
+	os.MkdirAll(audioRoot, 0755)
+	os.MkdirAll(videoRoot, 0755)
+
+	engine, err := NewEngine(Config{AudioRoot: audioRoot, VideoRoot: videoRoot, Workers: 2, Interval: time.Hour}, pool, logger)
+	if err != nil {
+		t.Fatal(err)
+	}
+	engine.watcherDebounce = 200 * time.Millisecond
+
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	if err := engine.StartWatcher(ctx); err != nil {
+		t.Fatalf("start watcher: %v", err)
+	}
+
+	// Generate a tone to drop into the library after the watcher is running.
+	tone := filepath.Join(tmpDir, "tone.mp3")
+	if out, err := exec.CommandContext(ctx, "ffmpeg", "-y", "-f", "lavfi",
+		"-i", "sine=frequency=440:duration=1", "-c:a", "libmp3lame", tone).CombinedOutput(); err != nil {
+		t.Fatalf("ffmpeg tone: %v (%s)", err, out)
+	}
+
+	albumDir := filepath.Join(audioRoot, "Watched Artist", "Watched Album")
+	os.MkdirAll(albumDir, 0755)
+	dst := filepath.Join(albumDir, "01 - Song.mp3")
+	data, _ := os.ReadFile(tone)
+	if err := os.WriteFile(dst, data, 0644); err != nil {
+		t.Fatal(err)
+	}
+
+	pathLike := filepath.ToSlash(audioRoot) + "%"
+
+	// The watcher should index the new file without a full scan.
+	if !waitFor(t, 6*time.Second, func() bool {
+		var n int
+		pool.QueryRow(ctx, `SELECT count(*) FROM tracks WHERE path LIKE $1 AND deleted_at IS NULL`, pathLike).Scan(&n)
+		return n >= 1
+	}) {
+		t.Fatal("watcher did not index the newly created file")
+	}
+
+	// Removing the file should soft-delete its row.
+	os.Remove(dst)
+	if !waitFor(t, 6*time.Second, func() bool {
+		var n int
+		pool.QueryRow(ctx, `SELECT count(*) FROM tracks WHERE path LIKE $1 AND deleted_at IS NOT NULL`, pathLike).Scan(&n)
+		return n >= 1
+	}) {
+		t.Fatal("watcher did not soft-delete the removed file")
+	}
+}
+
+func waitFor(t *testing.T, timeout time.Duration, cond func() bool) bool {
+	t.Helper()
+	deadline := time.Now().Add(timeout)
+	for time.Now().Before(deadline) {
+		if cond() {
+			return true
+		}
+		time.Sleep(100 * time.Millisecond)
+	}
+	return cond()
+}
+
 func mustConnectPool(t *testing.T, dsn string) *pgxpool.Pool {
 	t.Helper()
+
+	// Apply the real migrations so the schema (incl. unique constraints, FTS
+	// triggers and scan_state.updated_at the scanner relies on) is present.
+	migrationsPath := "file://../../migrations"
+	if p := os.Getenv("SCANNER_TEST_MIGRATIONS"); p != "" {
+		migrationsPath = p
+	}
+	m, err := migrate.New(migrationsPath, dsn)
+	if err != nil {
+		t.Fatalf("init migrator: %v", err)
+	}
+	if err := m.Up(); err != nil && err != migrate.ErrNoChange {
+		t.Fatalf("apply migrations: %v", err)
+	}
+
 	pool, err := pgxpool.New(context.Background(), dsn)
 	if err != nil {
 		t.Fatalf("connect to DB: %v", err)
@@ -187,64 +372,12 @@ func mustConnectPool(t *testing.T, dsn string) *pgxpool.Pool {
 		pool.Close()
 		t.Fatalf("ping DB: %v", err)
 	}
-	// Clean previous run data
-	pool.Exec(context.Background(), "TRUNCATE tracks, movies, episodes CASCADE; TRUNCATE failed_files;")
-	createTestTables(t, pool)
-	return pool
-}
-
-func createTestTables(t *testing.T, pool *pgxpool.Pool) {
-	t.Helper()
-	_, err := pool.Exec(context.Background(), `
-	CREATE TABLE IF NOT EXISTS genres (
-		id UUID PRIMARY KEY DEFAULT gen_random_uuid(), name TEXT NOT NULL UNIQUE,
-		created_at TIMESTAMPTZ NOT NULL DEFAULT now()
-	);
-	CREATE TABLE IF NOT EXISTS artists (
-		id UUID PRIMARY KEY DEFAULT gen_random_uuid(), name TEXT NOT NULL, sort_name TEXT,
-		bio TEXT, external_ids JSONB, created_at TIMESTAMPTZ NOT NULL DEFAULT now(), updated_at TIMESTAMPTZ NOT NULL DEFAULT now()
-	);
-	CREATE TABLE IF NOT EXISTS albums (
-		id UUID PRIMARY KEY DEFAULT gen_random_uuid(), title TEXT NOT NULL, artist_id UUID REFERENCES artists(id),
-		year INTEGER, genre_id UUID REFERENCES genres(id), cover_path TEXT, external_ids JSONB,
-		created_at TIMESTAMPTZ NOT NULL DEFAULT now(), updated_at TIMESTAMPTZ NOT NULL DEFAULT now()
-	);
-	CREATE TABLE IF NOT EXISTS tracks (
-		id UUID PRIMARY KEY DEFAULT gen_random_uuid(), path TEXT NOT NULL UNIQUE, size BIGINT, mtime TIMESTAMPTZ,
-		hash_head BYTEA, title TEXT NOT NULL, artist_id UUID REFERENCES artists(id), album_id UUID REFERENCES albums(id),
-		track_no SMALLINT, disc_no SMALLINT, year INTEGER, genre_id UUID REFERENCES genres(id), duration_seconds REAL,
-		bitrate INTEGER, format TEXT, bpm INTEGER, replaygain_track REAL, replaygain_album REAL, lyrics TEXT,
-		deleted_at TIMESTAMPTZ, created_at TIMESTAMPTZ NOT NULL DEFAULT now(), updated_at TIMESTAMPTZ NOT NULL DEFAULT now(),
-		bpm_analyzed_at TIMESTAMPTZ
-	);
-	CREATE TABLE IF NOT EXISTS scan_state (
-		id SMALLINT PRIMARY KEY DEFAULT 1 CHECK (id = 1), current_root TEXT, last_full_scan_at TIMESTAMPTZ,
-		last_incremental_scan_at TIMESTAMPTZ, progress_percent REAL DEFAULT 0.0, is_running BOOLEAN NOT NULL DEFAULT false
-	);
-	CREATE TABLE IF NOT EXISTS failed_files (
-		id UUID PRIMARY KEY DEFAULT gen_random_uuid(), path TEXT NOT NULL, media_type TEXT NOT NULL CHECK (media_type IN ('audio', 'video')),
-		error TEXT NOT NULL, attempted_at TIMESTAMPTZ NOT NULL DEFAULT now(), attempts INTEGER NOT NULL DEFAULT 1
-	);
-	CREATE TABLE IF NOT EXISTS movies (
-		id UUID PRIMARY KEY DEFAULT gen_random_uuid(), path TEXT NOT NULL UNIQUE, size BIGINT, mtime TIMESTAMPTZ, hash_head BYTEA,
-		title TEXT NOT NULL, year INTEGER, genre_id UUID REFERENCES genres(id), duration_seconds REAL, description TEXT, poster_path TEXT, external_ids JSONB,
-		deleted_at TIMESTAMPTZ, created_at TIMESTAMPTZ NOT NULL DEFAULT now(), updated_at TIMESTAMPTZ NOT NULL DEFAULT now()
-	);
-	CREATE TABLE IF NOT EXISTS series (
-		id UUID PRIMARY KEY DEFAULT gen_random_uuid(), title TEXT NOT NULL, description TEXT, poster_path TEXT, external_ids JSONB,
-		created_at TIMESTAMPTZ NOT NULL DEFAULT now(), updated_at TIMESTAMPTZ NOT NULL DEFAULT now()
-	);
-	CREATE TABLE IF NOT EXISTS seasons (
-		id UUID PRIMARY KEY DEFAULT gen_random_uuid(), series_id UUID NOT NULL REFERENCES series(id) ON DELETE CASCADE,
-		number SMALLINT NOT NULL, description TEXT, poster_path TEXT, UNIQUE(series_id, number)
-	);
-	CREATE TABLE IF NOT EXISTS episodes (
-		id UUID PRIMARY KEY DEFAULT gen_random_uuid(), season_id UUID NOT NULL REFERENCES seasons(id) ON DELETE CASCADE,
-		number SMALLINT NOT NULL, path TEXT NOT NULL UNIQUE, size BIGINT, mtime TIMESTAMPTZ, hash_head BYTEA,
-		title TEXT NOT NULL, duration_seconds REAL, description TEXT, thumbnail_path TEXT, deleted_at TIMESTAMPTZ,
-		created_at TIMESTAMPTZ NOT NULL DEFAULT now(), updated_at TIMESTAMPTZ NOT NULL DEFAULT now()
-	);`)
+	// Clean previous run data (leave schema intact).
+	_, err = pool.Exec(context.Background(),
+		`TRUNCATE tracks, albums, artists, movies, episodes, seasons, series,
+			video_tracks, video_chapters, failed_files RESTART IDENTITY CASCADE`)
 	if err != nil {
-		t.Logf("create tables: %v", err)
+		t.Fatalf("truncate: %v", err)
 	}
+	return pool
 }
