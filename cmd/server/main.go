@@ -15,6 +15,7 @@ import (
 	chixmw "github.com/go-chi/chi/v5/middleware"
 
 	"github.com/dok/streaming-media-service/internal/auth"
+	"github.com/dok/streaming-media-service/internal/catalog"
 	"github.com/dok/streaming-media-service/internal/config"
 	"github.com/dok/streaming-media-service/internal/db"
 	"github.com/dok/streaming-media-service/internal/handler"
@@ -106,6 +107,13 @@ func main() {
 
 	// Auth, users, invites, admin (stage 02).
 	authHandler.Routes(router)
+
+	// Catalog read API + search (stage 05) — all endpoints require a session.
+	catalogStore := catalog.NewStore(appDB.Pool(), log)
+	router.Group(func(cr chi.Router) {
+		cr.Use(authHandler.RequireAuth)
+		catalogStore.Routes(cr)
+	})
 
 	// Covers (stage 04) — public, cacheable image endpoint.
 	coverStore, err := metadata.NewCoverStore(cfg.CoversDir)

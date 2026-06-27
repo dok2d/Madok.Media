@@ -1,0 +1,246 @@
+package catalog
+
+import (
+	"context"
+	"net/http"
+	"strings"
+)
+
+// search performs a structured full-text search across resource types.
+func (s *Store) search(w http.ResponseWriter, r *http.Request) {
+	q := strings.TrimSpace(r.URL.Query().Get("q"))
+	if q == "" {
+		writeErr(w, http.StatusBadRequest, "missing_query", "q is required")
+		return
+	}
+	typ := r.URL.Query().Get("type")
+	if typ == "" {
+		typ = "all"
+	}
+	limit := atoiOr(r.URL.Query().Get("limit"), 20)
+	if limit <= 0 || limit > 50 {
+		limit = 20
+	}
+	ctx := r.Context()
+	uid := userID(r)
+
+	want := func(t string) bool { return typ == "all" || typ == t }
+	out := map[string]interface{}{}
+
+	if want("artist") {
+		out["artists"], _ = s.searchArtists(ctx, q, limit)
+	}
+	if want("album") {
+		out["albums"], _ = s.searchAlbums(ctx, q, limit)
+	}
+	if want("track") {
+		out["tracks"], _ = s.searchTracks(ctx, q, uid, limit)
+	}
+	if want("movie") {
+		out["movies"], _ = s.searchMovies(ctx, q, limit)
+	}
+	if want("series") {
+		out["series"], _ = s.searchSeries(ctx, q, limit)
+	}
+	writeJSON(w, http.StatusOK, out)
+}
+
+func (s *Store) searchArtists(ctx context.Context, q string, limit int) ([]Artist, error) {
+	rows, err := s.pool.Query(ctx, `
+		SELECT id, name, sort_name, bio, created_at FROM artists, plainto_tsquery('russian', $1) AS query
+		WHERE search_tsv @@ query ORDER BY ts_rank(search_tsv, query) DESC LIMIT $2`, q, limit)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := []Artist{}
+	for rows.Next() {
+		var a Artist
+		if err := rows.Scan(&a.ID, &a.Name, &a.SortName, &a.Bio, &a.CreatedAt); err != nil {
+			return nil, err
+		}
+		out = append(out, a)
+	}
+	return out, nil
+}
+
+func (s *Store) searchAlbums(ctx context.Context, q string, limit int) ([]Album, error) {
+	rows, err := s.pool.Query(ctx, `
+		SELECT al.id, al.title, al.artist_id, ar.name, al.year, al.genre_id, al.cover_path, al.description, al.created_at
+		FROM albums al LEFT JOIN artists ar ON ar.id = al.artist_id, plainto_tsquery('russian', $1) AS query
+		WHERE al.search_tsv @@ query ORDER BY ts_rank(al.search_tsv, query) DESC LIMIT $2`, q, limit)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	return scanAlbums(rows)
+}
+
+func (s *Store) searchTracks(ctx context.Context, q, uid string, limit int) ([]Track, error) {
+	rows, err := s.pool.Query(ctx, trackSelect+`, plainto_tsquery('russian', $1) AS query
+		WHERE t.deleted_at IS NULL AND t.search_tsv @@ query
+		  AND NOT EXISTS (SELECT 1 FROM dislikes d WHERE d.track_id = t.id AND d.user_id = $2)
+		ORDER BY ts_rank(t.search_tsv, query) DESC LIMIT $3`, q, uid, limit)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	return scanTracks(rows)
+}
+
+func (s *Store) searchMovies(ctx context.Context, q string, limit int) ([]Movie, error) {
+	rows, err := s.pool.Query(ctx, `
+		SELECT id, title, year, genre_id, duration_seconds, description, poster_path, created_at
+		FROM movies, plainto_tsquery('russian', $1) AS query
+		WHERE deleted_at IS NULL AND search_tsv @@ query ORDER BY ts_rank(search_tsv, query) DESC LIMIT $2`, q, limit)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	return scanMovies(rows)
+}
+
+func (s *Store) searchSeries(ctx context.Context, q string, limit int) ([]Series, error) {
+	rows, err := s.pool.Query(ctx, `
+		SELECT id, title, description, poster_path, created_at
+		FROM series, plainto_tsquery('russian', $1) AS query
+		WHERE search_tsv @@ query ORDER BY ts_rank(search_tsv, query) DESC LIMIT $2`, q, limit)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := []Series{}
+	for rows.Next() {
+		var se Series
+		if err := rows.Scan(&se.ID, &se.Title, &se.Description, &se.PosterPath, &se.CreatedAt); err != nil {
+			return nil, err
+		}
+		out = append(out, se)
+	}
+	return out, nil
+}
+
+// suggest returns quick autocomplete strings via trigram similarity.
+func (s *Store) suggest(w http.ResponseWriter, r *http.Request) {
+	q := strings.TrimSpace(r.URL.Query().Get("q"))
+	if q == "" {
+		writeJSON(w, http.StatusOK, map[string]interface{}{"suggestions": []string{}})
+		return
+	}
+	rows, err := s.pool.Query(r.Context(), `
+		SELECT name FROM (
+			SELECT name, similarity(name, $1) AS sim FROM artists
+			UNION ALL SELECT title, similarity(title, $1) FROM albums
+			UNION ALL SELECT title, similarity(title, $1) FROM movies
+		) x WHERE name ILIKE '%' || $1 || '%' OR sim > 0.2
+		ORDER BY sim DESC LIMIT 10`, q)
+	if err != nil {
+		writeErr(w, http.StatusInternalServerError, "db_error", err.Error())
+		return
+	}
+	defer rows.Close()
+	out := []string{}
+	for rows.Next() {
+		var name string
+		if err := rows.Scan(&name); err != nil {
+			writeErr(w, http.StatusInternalServerError, "db_error", err.Error())
+			return
+		}
+		out = append(out, name)
+	}
+	writeJSON(w, http.StatusOK, map[string]interface{}{"suggestions": out})
+}
+
+// ── Home sections ──────────────────────────────────────────────────
+
+func (s *Store) sectionRecentAdded(w http.ResponseWriter, r *http.Request) {
+	limit := clampLimit(atoiOr(r.URL.Query().Get("limit"), 50))
+	ctx := r.Context()
+	if r.URL.Query().Get("type") == "video" {
+		rows, err := s.pool.Query(ctx, `SELECT id, title, year, genre_id, duration_seconds, description, poster_path, created_at
+			FROM movies WHERE deleted_at IS NULL ORDER BY created_at DESC LIMIT $1`, limit)
+		if err != nil {
+			writeErr(w, http.StatusInternalServerError, "db_error", err.Error())
+			return
+		}
+		defer rows.Close()
+		out, _ := scanMovies(rows)
+		writeJSON(w, http.StatusOK, map[string]interface{}{"data": out})
+		return
+	}
+	rows, err := s.pool.Query(ctx, trackSelect+` WHERE t.deleted_at IS NULL ORDER BY t.created_at DESC LIMIT $1`, limit)
+	if err != nil {
+		writeErr(w, http.StatusInternalServerError, "db_error", err.Error())
+		return
+	}
+	defer rows.Close()
+	out, _ := scanTracks(rows)
+	writeJSON(w, http.StatusOK, map[string]interface{}{"data": out})
+}
+
+func (s *Store) sectionRecentPlayed(w http.ResponseWriter, r *http.Request) {
+	limit := clampLimit(atoiOr(r.URL.Query().Get("limit"), 50))
+	uid := userID(r)
+	rows, err := s.pool.Query(r.Context(), trackSelect+`
+		JOIN (SELECT track_id, max(started_at) AS last FROM listening_events WHERE user_id=$1 GROUP BY track_id) le
+		  ON le.track_id = t.id
+		WHERE t.deleted_at IS NULL ORDER BY le.last DESC LIMIT $2`, uid, limit)
+	if err != nil {
+		writeErr(w, http.StatusInternalServerError, "db_error", err.Error())
+		return
+	}
+	defer rows.Close()
+	out, _ := scanTracks(rows)
+	writeJSON(w, http.StatusOK, map[string]interface{}{"data": out})
+}
+
+func (s *Store) sectionMostPlayed(w http.ResponseWriter, r *http.Request) {
+	limit := clampLimit(atoiOr(r.URL.Query().Get("limit"), 50))
+	uid := userID(r)
+	rows, err := s.pool.Query(r.Context(), trackSelect+`
+		JOIN (SELECT track_id, count(*) AS plays FROM listening_events WHERE user_id=$1 GROUP BY track_id) le
+		  ON le.track_id = t.id
+		WHERE t.deleted_at IS NULL ORDER BY le.plays DESC LIMIT $2`, uid, limit)
+	if err != nil {
+		writeErr(w, http.StatusInternalServerError, "db_error", err.Error())
+		return
+	}
+	defer rows.Close()
+	out, _ := scanTracks(rows)
+	writeJSON(w, http.StatusOK, map[string]interface{}{"data": out})
+}
+
+func (s *Store) sectionRandom(w http.ResponseWriter, r *http.Request) {
+	limit := clampLimit(atoiOr(r.URL.Query().Get("limit"), 50))
+	ctx := r.Context()
+	if r.URL.Query().Get("type") == "video" {
+		rows, err := s.pool.Query(ctx, `SELECT id, title, year, genre_id, duration_seconds, description, poster_path, created_at
+			FROM movies WHERE deleted_at IS NULL ORDER BY random() LIMIT $1`, limit)
+		if err != nil {
+			writeErr(w, http.StatusInternalServerError, "db_error", err.Error())
+			return
+		}
+		defer rows.Close()
+		out, _ := scanMovies(rows)
+		writeJSON(w, http.StatusOK, map[string]interface{}{"data": out})
+		return
+	}
+	rows, err := s.pool.Query(ctx, trackSelect+` WHERE t.deleted_at IS NULL ORDER BY random() LIMIT $1`, limit)
+	if err != nil {
+		writeErr(w, http.StatusInternalServerError, "db_error", err.Error())
+		return
+	}
+	defer rows.Close()
+	out, _ := scanTracks(rows)
+	writeJSON(w, http.StatusOK, map[string]interface{}{"data": out})
+}
+
+func clampLimit(n int) int {
+	if n <= 0 {
+		return 50
+	}
+	if n > maxLimit {
+		return maxLimit
+	}
+	return n
+}

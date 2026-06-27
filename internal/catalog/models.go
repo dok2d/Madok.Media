@@ -1,0 +1,83 @@
+package catalog
+
+import "time"
+
+type Artist struct {
+	ID        string    `json:"id"`
+	Name      string    `json:"name"`
+	SortName  *string   `json:"sort_name,omitempty"`
+	Bio       *string   `json:"bio,omitempty"`
+	CreatedAt time.Time `json:"created_at"`
+}
+
+type Album struct {
+	ID          string    `json:"id"`
+	Title       string    `json:"title"`
+	ArtistID    *string   `json:"artist_id,omitempty"`
+	ArtistName  *string   `json:"artist_name,omitempty"`
+	Year        *int      `json:"year,omitempty"`
+	GenreID     *string   `json:"genre_id,omitempty"`
+	CoverPath   *string   `json:"cover_path,omitempty"`
+	Description *string   `json:"description,omitempty"`
+	CreatedAt   time.Time `json:"created_at"`
+}
+
+type Track struct {
+	ID              string    `json:"id"`
+	Title           string    `json:"title"`
+	ArtistID        *string   `json:"artist_id,omitempty"`
+	ArtistName      *string   `json:"artist_name,omitempty"`
+	AlbumID         *string   `json:"album_id,omitempty"`
+	AlbumTitle      *string   `json:"album_title,omitempty"`
+	TrackNo         *int      `json:"track_no,omitempty"`
+	DiscNo          *int      `json:"disc_no,omitempty"`
+	Year            *int      `json:"year,omitempty"`
+	GenreID         *string   `json:"genre_id,omitempty"`
+	DurationSeconds *float64  `json:"duration_seconds,omitempty"`
+	Bitrate         *int      `json:"bitrate,omitempty"`
+	Format          *string   `json:"format,omitempty"`
+	BPM             *int      `json:"bpm,omitempty"`
+	CreatedAt       time.Time `json:"created_at"`
+}
+
+type Genre struct {
+	ID   string `json:"id"`
+	Name string `json:"name"`
+}
+
+type Movie struct {
+	ID              string    `json:"id"`
+	Title           string    `json:"title"`
+	Year            *int      `json:"year,omitempty"`
+	GenreID         *string   `json:"genre_id,omitempty"`
+	DurationSeconds *float64  `json:"duration_seconds,omitempty"`
+	Description     *string   `json:"description,omitempty"`
+	PosterPath      *string   `json:"poster_path,omitempty"`
+	CreatedAt       time.Time `json:"created_at"`
+}
+
+type Series struct {
+	ID          string    `json:"id"`
+	Title       string    `json:"title"`
+	Description *string   `json:"description,omitempty"`
+	PosterPath  *string   `json:"poster_path,omitempty"`
+	CreatedAt   time.Time `json:"created_at"`
+}
+
+type Season struct {
+	ID       string `json:"id"`
+	SeriesID string `json:"series_id"`
+	Number   int    `json:"number"`
+}
+
+type Episode struct {
+	ID              string   `json:"id"`
+	SeasonID        string   `json:"season_id"`
+	Number          int      `json:"number"`
+	Title           string   `json:"title"`
+	DurationSeconds *float64 `json:"duration_seconds,omitempty"`
+	Description     *string  `json:"description,omitempty"`
+	ThumbnailPath   *string  `json:"thumbnail_path,omitempty"`
+	Watched         bool     `json:"watched"`
+	PositionSeconds float64  `json:"position_seconds"`
+}

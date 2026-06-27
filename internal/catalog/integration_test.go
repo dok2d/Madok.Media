@@ -1,0 +1,204 @@
+//go:build integration
+
+package catalog
+
+import (
+	"context"
+	"encoding/json"
+	"log/slog"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"testing"
+	"time"
+
+	"github.com/dok/streaming-media-service/internal/auth"
+	"github.com/dok/streaming-media-service/internal/config"
+	"github.com/dok/streaming-media-service/internal/middleware"
+	"github.com/go-chi/chi/v5"
+	"github.com/golang-migrate/migrate/v4"
+	_ "github.com/golang-migrate/migrate/v4/database/postgres"
+	_ "github.com/golang-migrate/migrate/v4/source/file"
+	"github.com/jackc/pgx/v5/pgxpool"
+)
+
+const dsn = "postgres://appuser:apppass@localhost:5432/streaming_media?sslmode=disable"
+
+type env struct {
+	srv   *httptest.Server
+	pool  *pgxpool.Pool
+	token string
+	uid   string
+}
+
+func setup(t *testing.T) *env {
+	t.Helper()
+	if m, err := migrate.New("file://../../migrations", dsn); err != nil {
+		t.Fatalf("migrator: %v", err)
+	} else if err := m.Up(); err != nil && err != migrate.ErrNoChange {
+		t.Fatalf("migrate: %v", err)
+	}
+
+	ctx := context.Background()
+	pool, err := pgxpool.New(ctx, dsn)
+	if err != nil {
+		t.Fatalf("connect: %v", err)
+	}
+	if err := pool.Ping(ctx); err != nil {
+		t.Skipf("postgres unreachable: %v", err)
+	}
+	pool.Exec(ctx, `TRUNCATE tracks, albums, artists, genres, dislikes, favorites, sessions, users RESTART IDENTITY CASCADE`)
+
+	log := slog.New(slog.NewJSONHandler(os.Stderr, &slog.HandlerOptions{Level: slog.LevelError}))
+
+	var uid string
+	hash, _ := auth.Hash("password1234")
+	if err := pool.QueryRow(ctx, `INSERT INTO users (username, password_hash, role, is_active) VALUES ('u','`+hash+`','user',true) RETURNING id`).Scan(&uid); err != nil {
+		t.Fatalf("seed user: %v", err)
+	}
+	ss := auth.NewSessionStore(pool, log, time.Hour)
+	token, err := ss.Create(ctx, uid, "test", "127.0.0.1")
+	if err != nil {
+		t.Fatalf("session: %v", err)
+	}
+
+	h := auth.NewHandler(auth.NewUserStore(pool, log), ss, auth.NewInviteStore(pool, log, time.Hour),
+		auth.NewSettingsStore(pool, log), middleware.NewRateLimiter(log, 100, 100, 1000, 5, time.Minute), log, &config.Config{})
+
+	store := NewStore(pool, log)
+	r := chi.NewRouter()
+	r.Group(func(cr chi.Router) {
+		cr.Use(h.RequireAuth)
+		store.Routes(cr)
+	})
+	srv := httptest.NewServer(r)
+	t.Cleanup(func() { srv.Close(); pool.Close() })
+	return &env{srv: srv, pool: pool, token: token, uid: uid}
+}
+
+func (e *env) get(t *testing.T, path, token string) (*http.Response, map[string]interface{}) {
+	t.Helper()
+	req, _ := http.NewRequest("GET", e.srv.URL+path, nil)
+	if token != "" {
+		req.Header.Set("Authorization", "Bearer "+token)
+	}
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatalf("get %s: %v", path, err)
+	}
+	var m map[string]interface{}
+	json.NewDecoder(resp.Body).Decode(&m)
+	resp.Body.Close()
+	return resp, m
+}
+
+func (e *env) do(t *testing.T, method, path, token string) int {
+	t.Helper()
+	req, _ := http.NewRequest(method, e.srv.URL+path, nil)
+	req.Header.Set("Authorization", "Bearer "+token)
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatalf("%s %s: %v", method, path, err)
+	}
+	resp.Body.Close()
+	return resp.StatusCode
+}
+
+func (e *env) seedMusic(t *testing.T) (artistID, albumID string, ids map[string]string) {
+	t.Helper()
+	ctx := context.Background()
+	e.pool.QueryRow(ctx, `INSERT INTO artists (name) VALUES ('Кино') RETURNING id`).Scan(&artistID)
+	e.pool.QueryRow(ctx, `INSERT INTO albums (title, artist_id) VALUES ('Группа крови', $1) RETURNING id`, artistID).Scan(&albumID)
+	ids = map[string]string{}
+	for _, title := range []string{"Звезда по имени Солнце", "Спокойная ночь", "Дизлайк трек"} {
+		var id string
+		e.pool.QueryRow(ctx, `INSERT INTO tracks (path, title, artist_id, album_id) VALUES ($1,$2,$3,$4) RETURNING id`,
+			"/m/"+title+".flac", title, artistID, albumID).Scan(&id)
+		ids[title] = id
+	}
+	return
+}
+
+func TestRequiresAuth(t *testing.T) {
+	e := setup(t)
+	resp, _ := e.get(t, "/api/v1/tracks", "")
+	if resp.StatusCode != http.StatusUnauthorized {
+		t.Fatalf("no token: got %d, want 401", resp.StatusCode)
+	}
+	resp, _ = e.get(t, "/api/v1/tracks", e.token)
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("with token: got %d, want 200", resp.StatusCode)
+	}
+}
+
+func TestDislikeFilterAndAtomicUnfavorite(t *testing.T) {
+	e := setup(t)
+	_, albumID, ids := e.seedMusic(t)
+	disliked := ids["Дизлайк трек"]
+
+	// Favorite then dislike → must leave favorites atomically.
+	if code := e.do(t, "POST", "/api/v1/favorites/tracks/"+disliked, e.token); code != http.StatusOK {
+		t.Fatalf("favorite: %d", code)
+	}
+	if code := e.do(t, "POST", "/api/v1/dislikes/tracks/"+disliked, e.token); code != http.StatusOK {
+		t.Fatalf("dislike: %d", code)
+	}
+
+	var favCount int
+	e.pool.QueryRow(context.Background(), `SELECT count(*) FROM favorites WHERE track_id=$1`, disliked).Scan(&favCount)
+	if favCount != 0 {
+		t.Errorf("disliking a track must remove it from favorites; favorites=%d", favCount)
+	}
+
+	// /tracks must exclude the disliked track.
+	_, m := e.get(t, "/api/v1/tracks", e.token)
+	if containsTrack(m["data"], disliked) {
+		t.Error("disliked track appears in /tracks")
+	}
+	if total := int(m["total"].(float64)); total != 2 {
+		t.Errorf("/tracks total = %d, want 2 (3 seeded - 1 disliked)", total)
+	}
+
+	// /albums/{id} tracks must exclude it.
+	_, am := e.get(t, "/api/v1/albums/"+albumID, e.token)
+	if containsTrack(am["tracks"], disliked) {
+		t.Error("disliked track appears in album tracks")
+	}
+
+	// include_disliked=true brings it back.
+	_, m2 := e.get(t, "/api/v1/tracks?include_disliked=true", e.token)
+	if !containsTrack(m2["data"], disliked) {
+		t.Error("include_disliked=true should show the disliked track")
+	}
+}
+
+func TestRussianSearch(t *testing.T) {
+	e := setup(t)
+	_, _, ids := e.seedMusic(t)
+	// Morphology: query "солнца" should match the track titled "...Солнце".
+	_, m := e.get(t, "/api/v1/search?q=солнца&type=track", e.token)
+	if !containsTrack(m["tracks"], ids["Звезда по имени Солнце"]) {
+		t.Errorf("russian morphology search failed; got %v", m["tracks"])
+	}
+	// Disliked tracks must not appear in search.
+	e.do(t, "POST", "/api/v1/dislikes/tracks/"+ids["Спокойная ночь"], e.token)
+	_, m2 := e.get(t, "/api/v1/search?q=ночь&type=track", e.token)
+	if containsTrack(m2["tracks"], ids["Спокойная ночь"]) {
+		t.Error("disliked track appears in search results")
+	}
+}
+
+func containsTrack(data interface{}, id string) bool {
+	arr, ok := data.([]interface{})
+	if !ok {
+		return false
+	}
+	for _, it := range arr {
+		if m, ok := it.(map[string]interface{}); ok {
+			if m["id"] == id {
+				return true
+			}
+		}
+	}
+	return false
+}

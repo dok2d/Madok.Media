@@ -81,6 +81,77 @@
     "/readyz": {
       "get": { "summary": "Readiness probe", "responses": { "200": { "description": "Ready" }, "503": { "description": "Not ready" } } }
     },
+    "/api/v1/artists": {
+      "get": { "tags": ["catalog"], "summary": "List artists", "security": [{"cookieAuth":[]},{"bearerAuth":[]}], "parameters": [{"name":"q","in":"query","schema":{"type":"string"}},{"name":"sort","in":"query","schema":{"type":"string","enum":["name","recently_added"]}},{"name":"order","in":"query","schema":{"type":"string","enum":["asc","desc"]}},{"name":"limit","in":"query","schema":{"type":"integer"}},{"name":"offset","in":"query","schema":{"type":"integer"}}], "responses": {"200":{"description":"OK"},"401":{"description":"Unauthorized"}} }
+    },
+    "/api/v1/artists/{id}": {
+      "get": { "tags": ["catalog"], "summary": "Artist details + albums", "security": [{"cookieAuth":[]},{"bearerAuth":[]}], "parameters": [{"name":"id","in":"path","required":true,"schema":{"type":"string"}}], "responses": {"200":{"description":"OK"},"401":{"description":"Unauthorized"},"404":{"description":"Not found"}} }
+    },
+    "/api/v1/albums": {
+      "get": { "tags": ["catalog"], "summary": "List albums", "security": [{"cookieAuth":[]},{"bearerAuth":[]}], "parameters": [{"name":"artist_id","in":"query","schema":{"type":"string"}},{"name":"genre_id","in":"query","schema":{"type":"string"}},{"name":"year_from","in":"query","schema":{"type":"integer"}},{"name":"year_to","in":"query","schema":{"type":"integer"}},{"name":"q","in":"query","schema":{"type":"string"}}], "responses": {"200":{"description":"OK"},"401":{"description":"Unauthorized"}} }
+    },
+    "/api/v1/albums/{id}": {
+      "get": { "tags": ["catalog"], "summary": "Album details + tracks", "security": [{"cookieAuth":[]},{"bearerAuth":[]}], "parameters": [{"name":"id","in":"path","required":true,"schema":{"type":"string"}}], "responses": {"200":{"description":"OK"},"401":{"description":"Unauthorized"},"404":{"description":"Not found"}} }
+    },
+    "/api/v1/tracks": {
+      "get": { "tags": ["catalog"], "summary": "List tracks (disliked excluded by default)", "security": [{"cookieAuth":[]},{"bearerAuth":[]}], "parameters": [{"name":"artist_id","in":"query","schema":{"type":"string"}},{"name":"album_id","in":"query","schema":{"type":"string"}},{"name":"genre_id","in":"query","schema":{"type":"string"}},{"name":"bpm_from","in":"query","schema":{"type":"integer"}},{"name":"bpm_to","in":"query","schema":{"type":"integer"}},{"name":"include_disliked","in":"query","schema":{"type":"boolean"}},{"name":"q","in":"query","schema":{"type":"string"}}], "responses": {"200":{"description":"OK"},"401":{"description":"Unauthorized"}} }
+    },
+    "/api/v1/tracks/{id}": {
+      "get": { "tags": ["catalog"], "summary": "Track details", "security": [{"cookieAuth":[]},{"bearerAuth":[]}], "parameters": [{"name":"id","in":"path","required":true,"schema":{"type":"string"}}], "responses": {"200":{"description":"OK"},"401":{"description":"Unauthorized"},"404":{"description":"Not found"}} }
+    },
+    "/api/v1/genres": {
+      "get": { "tags": ["catalog"], "summary": "List genres", "security": [{"cookieAuth":[]},{"bearerAuth":[]}], "responses": {"200":{"description":"OK"},"401":{"description":"Unauthorized"}} }
+    },
+    "/api/v1/movies": {
+      "get": { "tags": ["catalog"], "summary": "List movies", "security": [{"cookieAuth":[]},{"bearerAuth":[]}], "parameters": [{"name":"genre_id","in":"query","schema":{"type":"string"}},{"name":"year_from","in":"query","schema":{"type":"integer"}},{"name":"year_to","in":"query","schema":{"type":"integer"}},{"name":"q","in":"query","schema":{"type":"string"}}], "responses": {"200":{"description":"OK"},"401":{"description":"Unauthorized"}} }
+    },
+    "/api/v1/movies/{id}": {
+      "get": { "tags": ["catalog"], "summary": "Movie details", "security": [{"cookieAuth":[]},{"bearerAuth":[]}], "parameters": [{"name":"id","in":"path","required":true,"schema":{"type":"string"}}], "responses": {"200":{"description":"OK"},"401":{"description":"Unauthorized"},"404":{"description":"Not found"}} }
+    },
+    "/api/v1/series": {
+      "get": { "tags": ["catalog"], "summary": "List series", "security": [{"cookieAuth":[]},{"bearerAuth":[]}], "parameters": [{"name":"q","in":"query","schema":{"type":"string"}}], "responses": {"200":{"description":"OK"},"401":{"description":"Unauthorized"}} }
+    },
+    "/api/v1/series/{id}": {
+      "get": { "tags": ["catalog"], "summary": "Series details + seasons", "security": [{"cookieAuth":[]},{"bearerAuth":[]}], "parameters": [{"name":"id","in":"path","required":true,"schema":{"type":"string"}}], "responses": {"200":{"description":"OK"},"401":{"description":"Unauthorized"},"404":{"description":"Not found"}} }
+    },
+    "/api/v1/series/{id}/seasons/{number}": {
+      "get": { "tags": ["catalog"], "summary": "Season episodes (with watched status)", "security": [{"cookieAuth":[]},{"bearerAuth":[]}], "parameters": [{"name":"id","in":"path","required":true,"schema":{"type":"string"}},{"name":"number","in":"path","required":true,"schema":{"type":"integer"}}], "responses": {"200":{"description":"OK"},"401":{"description":"Unauthorized"},"404":{"description":"Not found"}} }
+    },
+    "/api/v1/episodes/{id}": {
+      "get": { "tags": ["catalog"], "summary": "Episode details + watched status", "security": [{"cookieAuth":[]},{"bearerAuth":[]}], "parameters": [{"name":"id","in":"path","required":true,"schema":{"type":"string"}}], "responses": {"200":{"description":"OK"},"401":{"description":"Unauthorized"},"404":{"description":"Not found"}} }
+    },
+    "/api/v1/favorites/tracks": {
+      "get": { "tags": ["favorites"], "summary": "List favorite tracks", "security": [{"cookieAuth":[]},{"bearerAuth":[]}], "responses": {"200":{"description":"OK"},"401":{"description":"Unauthorized"}} }
+    },
+    "/api/v1/favorites/tracks/{id}": {
+      "post": { "tags": ["favorites"], "summary": "Add favorite", "security": [{"cookieAuth":[]},{"bearerAuth":[]}], "parameters": [{"name":"id","in":"path","required":true,"schema":{"type":"string"}}], "responses": {"200":{"description":"Added"},"401":{"description":"Unauthorized"}} },
+      "delete": { "tags": ["favorites"], "summary": "Remove favorite", "security": [{"cookieAuth":[]},{"bearerAuth":[]}], "parameters": [{"name":"id","in":"path","required":true,"schema":{"type":"string"}}], "responses": {"200":{"description":"Removed"},"401":{"description":"Unauthorized"}} }
+    },
+    "/api/v1/dislikes/tracks": {
+      "get": { "tags": ["dislikes"], "summary": "List disliked tracks", "security": [{"cookieAuth":[]},{"bearerAuth":[]}], "responses": {"200":{"description":"OK"},"401":{"description":"Unauthorized"}} }
+    },
+    "/api/v1/dislikes/tracks/{id}": {
+      "post": { "tags": ["dislikes"], "summary": "Dislike a track (also removes from favorites)", "security": [{"cookieAuth":[]},{"bearerAuth":[]}], "parameters": [{"name":"id","in":"path","required":true,"schema":{"type":"string"}}], "responses": {"200":{"description":"Disliked"},"401":{"description":"Unauthorized"}} },
+      "delete": { "tags": ["dislikes"], "summary": "Remove dislike", "security": [{"cookieAuth":[]},{"bearerAuth":[]}], "parameters": [{"name":"id","in":"path","required":true,"schema":{"type":"string"}}], "responses": {"200":{"description":"Removed"},"401":{"description":"Unauthorized"}} }
+    },
+    "/api/v1/search": {
+      "get": { "tags": ["search"], "summary": "Full-text search across resources", "security": [{"cookieAuth":[]},{"bearerAuth":[]}], "parameters": [{"name":"q","in":"query","required":true,"schema":{"type":"string"}},{"name":"type","in":"query","schema":{"type":"string","enum":["all","artist","album","track","movie","series"]}},{"name":"limit","in":"query","schema":{"type":"integer"}}], "responses": {"200":{"description":"OK"},"400":{"description":"Missing query"},"401":{"description":"Unauthorized"}} }
+    },
+    "/api/v1/search/suggest": {
+      "get": { "tags": ["search"], "summary": "Autocomplete suggestions", "security": [{"cookieAuth":[]},{"bearerAuth":[]}], "parameters": [{"name":"q","in":"query","schema":{"type":"string"}}], "responses": {"200":{"description":"OK"},"401":{"description":"Unauthorized"}} }
+    },
+    "/api/v1/sections/recent-added": {
+      "get": { "tags": ["sections"], "summary": "Recently added", "security": [{"cookieAuth":[]},{"bearerAuth":[]}], "parameters": [{"name":"type","in":"query","schema":{"type":"string","enum":["music","video"]}},{"name":"limit","in":"query","schema":{"type":"integer"}}], "responses": {"200":{"description":"OK"},"401":{"description":"Unauthorized"}} }
+    },
+    "/api/v1/sections/recent-played": {
+      "get": { "tags": ["sections"], "summary": "Recently played by the user", "security": [{"cookieAuth":[]},{"bearerAuth":[]}], "responses": {"200":{"description":"OK"},"401":{"description":"Unauthorized"}} }
+    },
+    "/api/v1/sections/most-played": {
+      "get": { "tags": ["sections"], "summary": "Most played by the user", "security": [{"cookieAuth":[]},{"bearerAuth":[]}], "responses": {"200":{"description":"OK"},"401":{"description":"Unauthorized"}} }
+    },
+    "/api/v1/sections/random": {
+      "get": { "tags": ["sections"], "summary": "Random selection", "security": [{"cookieAuth":[]},{"bearerAuth":[]}], "parameters": [{"name":"type","in":"query","schema":{"type":"string","enum":["music","video"]}},{"name":"limit","in":"query","schema":{"type":"integer"}}], "responses": {"200":{"description":"OK"},"401":{"description":"Unauthorized"}} }
+    },
     "/api/v1/covers/{id}": {
       "get": {
         "tags": ["covers"],
