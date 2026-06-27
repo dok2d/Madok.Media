@@ -1,0 +1,66 @@
+// Hand-maintained DTOs mirroring the Go API (stage 05).
+
+export interface User {
+  id: string;
+  username: string;
+  role: 'admin' | 'user';
+  is_active: boolean;
+  created_at: string;
+}
+
+export interface Track {
+  id: string;
+  title: string;
+  artist_id?: string;
+  artist_name?: string;
+  album_id?: string;
+  album_title?: string;
+  track_no?: number;
+  year?: number;
+  duration_seconds?: number;
+  bpm?: number;
+}
+
+export interface Album {
+  id: string;
+  title: string;
+  artist_id?: string;
+  artist_name?: string;
+  year?: number;
+  cover_path?: string;
+}
+
+export interface Artist {
+  id: string;
+  name: string;
+  bio?: string;
+}
+
+export interface Movie {
+  id: string;
+  title: string;
+  year?: number;
+  description?: string;
+  poster_path?: string;
+}
+
+export interface Series {
+  id: string;
+  title: string;
+  description?: string;
+  poster_path?: string;
+}
+
+export interface ListResponse<T> {
+  data: T[];
+  total: number;
+  limit: number;
+  offset: number;
+}
+
+export interface UserSettings {
+  theme: 'light' | 'dark' | 'system';
+  audio_lang_priority: string[];
+  playback_mode: string;
+  crossfade_seconds: number;
+}

@@ -1,0 +1,30 @@
+{
+  "name": "streaming-media-web",
+  "private": true,
+  "version": "0.7.0",
+  "type": "module",
+  "scripts": {
+    "dev": "vite",
+    "build": "svelte-check --tsconfig ./tsconfig.json && vite build",
+    "preview": "vite preview",
+    "check": "svelte-check --tsconfig ./tsconfig.json",
+    "test": "vitest run",
+    "format": "prettier --write src",
+    "lint": "prettier --check src"
+  },
+  "devDependencies": {
+    "@sveltejs/vite-plugin-svelte": "3.1.2",
+    "@tsconfig/svelte": "5.0.4",
+    "jsdom": "25.0.1",
+    "prettier": "3.3.3",
+    "prettier-plugin-svelte": "3.2.7",
+    "svelte": "4.2.19",
+    "svelte-check": "4.0.5",
+    "typescript": "5.6.3",
+    "vite": "5.4.10",
+    "vitest": "2.1.4"
+  },
+  "dependencies": {
+    "svelte-spa-router": "4.0.1"
+  }
+}

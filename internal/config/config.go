@@ -42,6 +42,9 @@ type Config struct {
 	HLSDir         string        `mapstructure:"hls_dir"`
 	ThumbnailsDir  string        `mapstructure:"thumbnails_dir"`
 	HLSIdleTimeout time.Duration `mapstructure:"hls_idle_timeout"`
+
+	// Frontend (stage 07).
+	WebDir string `mapstructure:"web_dir"`
 }
 
 func Load() *Config {
@@ -80,6 +83,8 @@ func Load() *Config {
 		HLSDir:         envOr("HLS_DIR", "/tmp/hls"),
 		ThumbnailsDir:  envOr("THUMBNAILS_DIR", "/var/cache/thumbnails"),
 		HLSIdleTimeout: parseDuration(envOr("HLS_IDLE_TIMEOUT", "5m")),
+
+		WebDir: envOr("WEB_DIR", "./web/dist"),
 	}
 	return c
 }

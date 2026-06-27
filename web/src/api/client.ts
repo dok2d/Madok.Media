@@ -1,0 +1,77 @@
+// Thin fetch wrapper over /api/v1: cookie auth, 401 redirect, error normalisation.
+
+export interface APIError {
+  code: string;
+  message: string;
+}
+
+export class ApiError extends Error {
+  code: string;
+  status: number;
+  constructor(status: number, code: string, message: string) {
+    super(message);
+    this.code = code;
+    this.status = status;
+  }
+}
+
+const BASE = '/api/v1';
+
+type Options = {
+  method?: string;
+  body?: unknown;
+  // When false, a 401 does NOT trigger a redirect (used by the auth bootstrap).
+  redirectOn401?: boolean;
+  query?: Record<string, string | number | boolean | undefined>;
+};
+
+function buildURL(path: string, query?: Options['query']): string {
+  const url = new URL(BASE + path, window.location.origin);
+  if (query) {
+    for (const [k, v] of Object.entries(query)) {
+      if (v !== undefined && v !== '') url.searchParams.set(k, String(v));
+    }
+  }
+  return url.pathname + url.search;
+}
+
+export async function request<T>(path: string, opts: Options = {}): Promise<T> {
+  const { method = 'GET', body, redirectOn401 = true, query } = opts;
+  const headers: Record<string, string> = {};
+  let payload: BodyInit | undefined;
+  if (body !== undefined) {
+    headers['Content-Type'] = 'application/json';
+    payload = JSON.stringify(body);
+  }
+
+  const resp = await fetch(buildURL(path, query), {
+    method,
+    headers,
+    body: payload,
+    credentials: 'include',
+  });
+
+  if (resp.status === 401 && redirectOn401) {
+    if (!window.location.hash.startsWith('#/login')) {
+      window.location.hash = '#/login';
+    }
+    throw new ApiError(401, 'unauthorized', 'session required');
+  }
+
+  const text = await resp.text();
+  const data = text ? JSON.parse(text) : null;
+
+  if (!resp.ok) {
+    const err: APIError = (data && data.error) || { code: 'error', message: resp.statusText };
+    throw new ApiError(resp.status, err.code, err.message);
+  }
+  return data as T;
+}
+
+export const api = {
+  get: <T>(path: string, query?: Options['query'], redirectOn401 = true) =>
+    request<T>(path, { method: 'GET', query, redirectOn401 }),
+  post: <T>(path: string, body?: unknown) => request<T>(path, { method: 'POST', body }),
+  patch: <T>(path: string, body?: unknown) => request<T>(path, { method: 'PATCH', body }),
+  del: <T>(path: string) => request<T>(path, { method: 'DELETE' }),
+};

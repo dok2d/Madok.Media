@@ -25,6 +25,7 @@ import (
 	"github.com/dok/streaming-media-service/internal/openapi"
 	"github.com/dok/streaming-media-service/internal/scanner"
 	"github.com/dok/streaming-media-service/internal/streaming"
+	"github.com/dok/streaming-media-service/internal/webui"
 	"github.com/go-chi/chi/v5"
 )
 
@@ -133,6 +134,9 @@ func main() {
 	} else {
 		coverStore.Routes(router)
 	}
+
+	// Frontend SPA (stage 07) — serves built assets with index.html fallback.
+	router.NotFound(webui.Handler(cfg.WebDir))
 
 	// Background metadata enrichment + BPM analysis (stage 04).
 	if cfg.MetadataEnabled && coverStore != nil {

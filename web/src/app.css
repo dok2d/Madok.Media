@@ -1,0 +1,90 @@
+:root {
+  --bg-primary: #ffffff;
+  --bg-secondary: #f2f3f5;
+  --bg-elevated: #ffffff;
+  --text-primary: #1a1a1a;
+  --text-secondary: #5c5c5c;
+  --accent: #3b82f6;
+  --accent-text: #ffffff;
+  --border: #e0e0e0;
+  --danger: #dc2626;
+  --player-height: 88px;
+  --sidebar-width: 220px;
+  --header-height: 56px;
+  --font-scale: 1;
+  font-family:
+    system-ui,
+    -apple-system,
+    'Segoe UI',
+    Roboto,
+    sans-serif;
+  font-size: calc(16px * var(--font-scale));
+}
+
+:root[data-theme='dark'] {
+  --bg-primary: #121316;
+  --bg-secondary: #1c1e22;
+  --bg-elevated: #24262b;
+  --text-primary: #f2f3f5;
+  --text-secondary: #a0a4ab;
+  --accent: #4f8cff;
+  --accent-text: #ffffff;
+  --border: #2c2f36;
+  --danger: #f87171;
+}
+
+/* TV mode: larger touch/remote targets. */
+:root[data-tv='1'] {
+  --font-scale: 1.4;
+  --sidebar-width: 280px;
+}
+
+* {
+  box-sizing: border-box;
+}
+
+html,
+body {
+  margin: 0;
+  height: 100%;
+  background: var(--bg-primary);
+  color: var(--text-primary);
+}
+
+a {
+  color: var(--accent);
+  text-decoration: none;
+}
+
+button {
+  font: inherit;
+  cursor: pointer;
+  border: 1px solid var(--border);
+  background: var(--bg-elevated);
+  color: var(--text-primary);
+  border-radius: 6px;
+  padding: 0.4rem 0.8rem;
+}
+
+button.primary {
+  background: var(--accent);
+  color: var(--accent-text);
+  border-color: var(--accent);
+}
+
+input,
+select {
+  font: inherit;
+  padding: 0.4rem 0.6rem;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: var(--bg-elevated);
+  color: var(--text-primary);
+}
+
+.card {
+  background: var(--bg-secondary);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  padding: 1rem;
+}

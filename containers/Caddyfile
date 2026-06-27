@@ -18,27 +18,15 @@
 		Cross-Origin-Resource-Policy same-origin
 		# HSTS — sent on every HTTPS response.
 		Strict-Transport-Security    "max-age=31536000; includeSubDomains"
-		# Content Security Policy. unpkg.com is allowed only for the Swagger UI
-		# at /api/v1/docs; tighten/remove if docs are self-hosted.
-		Content-Security-Policy      "default-src 'self'; img-src 'self' data: blob:; media-src 'self' blob:; style-src 'self' 'unsafe-inline' https://unpkg.com; script-src 'self' https://unpkg.com; connect-src 'self'; worker-src 'self' blob:; object-src 'none'; base-uri 'self'; frame-ancestors 'none'"
+		# Content Security Policy (stage 07 §9): all scripts are bundled/self-hosted
+		# (Swagger UI assets are served same-origin), so no external script sources.
+		Content-Security-Policy      "default-src 'self'; img-src 'self' data: blob:; media-src 'self' blob:; style-src 'self' 'unsafe-inline'; script-src 'self'; connect-src 'self'; worker-src 'self' blob:; object-src 'none'; base-uri 'self'; frame-ancestors 'none'"
 	}
 
 	# Rate limiting is enforced by the application (internal/middleware/ratelimit.go),
 	# so no Caddy rate-limit plugin is required in the base image.
 
-	# Proxy to Go app
-	@internal {
-		path /healthz /readyz /api/v1/openapi.json /api/v1/docs /static/* /favicon.ico
-		not path /api/v1/streaming/audio/* /api/v1/streaming/video/*
-	}
-
-	reverse_proxy @internal app:8080
-
-	# Streaming endpoints — disable request body limits, allow large payloads
-	reverse_proxy /api/v1/streaming/audio/* app:8080
-	reverse_proxy /api/v1/streaming/video/* app:8080
-	reverse_proxy /video/raw/* app:8080
-	reverse_proxy /video/hls/* app:8080
-
-	rewrite /api/v1/docs /api/v1/openapi.json
+	# The Go app serves the API, media streaming AND the built SPA (with an
+	# index.html fallback), so everything is proxied to a single backend.
+	reverse_proxy app:8080
 }

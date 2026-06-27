@@ -1,0 +1,48 @@
+import type { ComponentType } from 'svelte';
+import Login from './routes/Login.svelte';
+import Register from './routes/Register.svelte';
+import Home from './routes/Home.svelte';
+import Music from './routes/Music.svelte';
+import Artists from './routes/Artists.svelte';
+import ArtistDetail from './routes/ArtistDetail.svelte';
+import Albums from './routes/Albums.svelte';
+import AlbumDetail from './routes/AlbumDetail.svelte';
+import Genres from './routes/Genres.svelte';
+import Tracks from './routes/Tracks.svelte';
+import Video from './routes/Video.svelte';
+import Movies from './routes/Movies.svelte';
+import MovieDetail from './routes/MovieDetail.svelte';
+import SeriesList from './routes/SeriesList.svelte';
+import SeriesDetail from './routes/SeriesDetail.svelte';
+import EpisodeDetail from './routes/EpisodeDetail.svelte';
+import Search from './routes/Search.svelte';
+import Playlists from './routes/Playlists.svelte';
+import PlaylistDetail from './routes/PlaylistDetail.svelte';
+import Profile from './routes/Profile.svelte';
+import Admin from './routes/Admin.svelte';
+import NotFound from './routes/NotFound.svelte';
+
+export const routes: Record<string, ComponentType> = {
+  '/': Home,
+  '/login': Login,
+  '/register': Register,
+  '/music': Music,
+  '/music/artists': Artists,
+  '/music/artists/:id': ArtistDetail,
+  '/music/albums': Albums,
+  '/music/albums/:id': AlbumDetail,
+  '/music/genres': Genres,
+  '/music/tracks': Tracks,
+  '/video': Video,
+  '/video/movies': Movies,
+  '/video/movies/:id': MovieDetail,
+  '/video/series': SeriesList,
+  '/video/series/:id': SeriesDetail,
+  '/video/episodes/:id': EpisodeDetail,
+  '/search': Search,
+  '/playlists': Playlists,
+  '/playlists/:id': PlaylistDetail,
+  '/profile': Profile,
+  '/admin': Admin,
+  '*': NotFound,
+};

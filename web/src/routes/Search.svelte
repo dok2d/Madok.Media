@@ -1,0 +1,87 @@
+<script lang="ts">
+  import { querystring } from 'svelte-spa-router';
+  import { api } from '../api/client';
+  import type { Track, Album, Artist, Movie, Series } from '../api/types';
+
+  interface Results {
+    artists?: Artist[];
+    albums?: Album[];
+    tracks?: Track[];
+    movies?: Movie[];
+    series?: Series[];
+  }
+
+  let q = '';
+  let results: Results = {};
+  let error = '';
+
+  // Re-run search whenever the query string changes.
+  $: {
+    const next = new URLSearchParams($querystring).get('q') ?? '';
+    if (next !== q) {
+      q = next;
+      runSearch(q);
+    }
+  }
+
+  async function runSearch(query: string) {
+    error = '';
+    results = {};
+    if (!query) return;
+    try {
+      results = await api.get<Results>('/search', { q: query });
+    } catch (e) {
+      error = (e as Error).message;
+    }
+  }
+</script>
+
+<h1>Поиск: {q}</h1>
+{#if error}<p class="err">{error}</p>{/if}
+
+{#if results.artists?.length}
+  <h2>Исполнители</h2>
+  <ul>
+    {#each results.artists as a}<li><a href={'#/music/artists/' + a.id}>{a.name}</a></li>{/each}
+  </ul>
+{/if}
+{#if results.albums?.length}
+  <h2>Альбомы</h2>
+  <ul>
+    {#each results.albums as a}<li><a href={'#/music/albums/' + a.id}>{a.title}</a></li>{/each}
+  </ul>
+{/if}
+{#if results.tracks?.length}
+  <h2>Треки</h2>
+  <ul>
+    {#each results.tracks as t}<li>{t.title} <span class="muted">{t.artist_name ?? ''}</span></li>{/each}
+  </ul>
+{/if}
+{#if results.movies?.length}
+  <h2>Фильмы</h2>
+  <ul>
+    {#each results.movies as m}<li><a href={'#/video/movies/' + m.id}>{m.title}</a></li>{/each}
+  </ul>
+{/if}
+{#if results.series?.length}
+  <h2>Сериалы</h2>
+  <ul>
+    {#each results.series as s}<li><a href={'#/video/series/' + s.id}>{s.title}</a></li>{/each}
+  </ul>
+{/if}
+
+<style>
+  .err {
+    color: var(--danger);
+  }
+  .muted {
+    color: var(--text-secondary);
+  }
+  ul {
+    list-style: none;
+    padding: 0;
+  }
+  li {
+    padding: 0.25rem 0;
+  }
+</style>

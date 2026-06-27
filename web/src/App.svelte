@@ -1,0 +1,75 @@
+<script lang="ts">
+  import Router, { location, push } from 'svelte-spa-router';
+  import { onMount } from 'svelte';
+  import { routes } from './routes';
+  import { user, authReady, bootstrap } from './stores/auth';
+  import { theme, applyTheme } from './stores/theme';
+  import { installHotkeys } from './stores/hotkeys';
+  import Header from './lib/Header.svelte';
+  import Sidebar from './lib/Sidebar.svelte';
+  import Player from './lib/Player.svelte';
+
+  const PUBLIC = ['/login', '/register'];
+  function isPublic(loc: string): boolean {
+    return PUBLIC.some((p) => loc === p || loc.startsWith(p + '/') || loc.startsWith(p + '?'));
+  }
+
+  onMount(() => {
+    applyTheme($theme);
+    installHotkeys();
+    bootstrap();
+  });
+
+  // Route guard: redirect unauthenticated users to /login, and authenticated
+  // users away from the auth pages.
+  $: if ($authReady) {
+    if (!$user && !isPublic($location)) push('/login');
+    if ($user && isPublic($location)) push('/music');
+  }
+</script>
+
+{#if !$authReady}
+  <div class="loading">Загрузка…</div>
+{:else if isPublic($location)}
+  <main class="auth-shell">
+    <Router {routes} />
+  </main>
+{:else}
+  <div class="shell">
+    <Header />
+    <Sidebar />
+    <main class="content">
+      <Router {routes} />
+    </main>
+    <Player />
+  </div>
+{/if}
+
+<style>
+  .loading {
+    display: grid;
+    place-items: center;
+    height: 100vh;
+    color: var(--text-secondary);
+  }
+  .auth-shell {
+    display: grid;
+    place-items: center;
+    height: 100vh;
+  }
+  .shell {
+    display: grid;
+    grid-template-columns: var(--sidebar-width) 1fr;
+    grid-template-rows: var(--header-height) 1fr var(--player-height);
+    grid-template-areas:
+      'sidebar header'
+      'sidebar content'
+      'player player';
+    height: 100vh;
+  }
+  .content {
+    grid-area: content;
+    overflow-y: auto;
+    padding: 1.25rem;
+  }
+</style>
