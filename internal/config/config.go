@@ -28,6 +28,15 @@ type Config struct {
 	APIRateLimit        int           `mapstructure:"api_rate_limit"`        // general /api/* requests per IP per minute
 	AccountLockMax      int           `mapstructure:"account_lock_max"`      // failed logins before lockout
 	AccountLockDuration time.Duration `mapstructure:"account_lock_duration"` // lockout duration
+
+	// Metadata enrichment (stage 04).
+	CoversDir        string        `mapstructure:"covers_dir"`
+	TagBackupDir     string        `mapstructure:"tag_backup_dir"`
+	EssentiaBin      string        `mapstructure:"essentia_bin"`
+	BPMWorkers       int           `mapstructure:"bpm_workers"`
+	TMDBAPIKey       string        `mapstructure:"tmdb_api_key"`
+	MetadataInterval time.Duration `mapstructure:"metadata_interval"`
+	MetadataEnabled  bool          `mapstructure:"metadata_enabled"`
 }
 
 func Load() *Config {
@@ -54,6 +63,14 @@ func Load() *Config {
 		APIRateLimit:        envInt("API_RATE_LIMIT", 600),
 		AccountLockMax:      envInt("ACCOUNT_LOCK_MAX", 5),
 		AccountLockDuration: parseDuration(envOr("ACCOUNT_LOCK_DURATION", "15m")),
+
+		CoversDir:        envOr("COVERS_DIR", "/var/cache/covers"),
+		TagBackupDir:     envOr("TAGWRITE_BACKUP_DIR", ""),
+		EssentiaBin:      envOr("ESSENTIA_BIN", "essentia_streaming_extractor_music"),
+		BPMWorkers:       envInt("BPM_WORKERS", 2),
+		TMDBAPIKey:       envOr("TMDB_API_KEY", ""),
+		MetadataInterval: parseDuration(envOr("METADATA_INTERVAL", "6h")),
+		MetadataEnabled:  os.Getenv("METADATA_ENABLED") == "true",
 	}
 	return c
 }

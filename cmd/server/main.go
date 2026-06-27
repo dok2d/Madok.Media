@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log/slog"
 	"net/http"
 	"os"
 	"os/signal"
@@ -18,6 +19,7 @@ import (
 	"github.com/dok/streaming-media-service/internal/db"
 	"github.com/dok/streaming-media-service/internal/handler"
 	"github.com/dok/streaming-media-service/internal/logging"
+	"github.com/dok/streaming-media-service/internal/metadata"
 	ratemw "github.com/dok/streaming-media-service/internal/middleware"
 	"github.com/dok/streaming-media-service/internal/openapi"
 	"github.com/dok/streaming-media-service/internal/scanner"
@@ -105,9 +107,26 @@ func main() {
 	// Auth, users, invites, admin (stage 02).
 	authHandler.Routes(router)
 
-	// Background cleanup of expired sessions (task §10).
+	// Covers (stage 04) — public, cacheable image endpoint.
+	coverStore, err := metadata.NewCoverStore(cfg.CoversDir)
+	if err != nil {
+		log.Warn("cover store init failed; covers disabled", "error", err)
+	} else {
+		coverStore.Routes(router)
+	}
+
+	// Background context for long-running workers; cancelled on shutdown.
 	cleanupCtx, stopCleanup := context.WithCancel(context.Background())
 	defer stopCleanup()
+
+	// Background metadata enrichment + BPM analysis (stage 04).
+	if cfg.MetadataEnabled && coverStore != nil {
+		bpm := metadata.NewBPMAnalyzer(appDB.Pool(), log, cfg.EssentiaBin, cfg.BPMWorkers)
+		enricher := metadata.NewEnricher(appDB.Pool(), log, coverStore, cfg.TMDBAPIKey, cfg.TagBackupDir)
+		go runMetadataLoop(cleanupCtx, log, cfg.MetadataInterval, bpm, enricher)
+	}
+
+	// Background cleanup of expired sessions (task §10).
 	go func() {
 		ticker := time.NewTicker(time.Hour)
 		defer ticker.Stop()
@@ -197,4 +216,39 @@ func main() {
 	}
 
 	log.Info("server stopped")
+}
+
+// runMetadataLoop runs BPM analysis and external enrichment shortly after start
+// and then on a fixed interval, until the context is cancelled.
+func runMetadataLoop(ctx context.Context, log *slog.Logger, interval time.Duration, bpm *metadata.BPMAnalyzer, enricher *metadata.Enricher) {
+	if interval <= 0 {
+		interval = 6 * time.Hour
+	}
+	run := func() {
+		if err := bpm.RunOnce(ctx); err != nil {
+			log.Warn("bpm analysis run failed", "error", err)
+		}
+		if err := enricher.RunOnce(ctx); err != nil {
+			log.Warn("enrichment run failed", "error", err)
+		}
+	}
+
+	// Initial pass after a short delay so the first scan can populate the catalog.
+	select {
+	case <-ctx.Done():
+		return
+	case <-time.After(30 * time.Second):
+		run()
+	}
+
+	ticker := time.NewTicker(interval)
+	defer ticker.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-ticker.C:
+			run()
+		}
+	}
 }

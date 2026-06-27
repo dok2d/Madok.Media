@@ -81,6 +81,22 @@
     "/readyz": {
       "get": { "summary": "Readiness probe", "responses": { "200": { "description": "Ready" }, "503": { "description": "Not ready" } } }
     },
+    "/api/v1/covers/{id}": {
+      "get": {
+        "tags": ["covers"],
+        "summary": "Get a cached cover image (stage 04)",
+        "parameters": [
+          { "name": "id", "in": "path", "required": true, "schema": { "type": "string" } },
+          { "name": "size", "in": "query", "schema": { "type": "integer", "enum": [128, 512, 1024], "default": 512 } }
+        ],
+        "responses": {
+          "200": { "description": "JPEG image", "content": { "image/jpeg": {} } },
+          "304": { "description": "Not modified" },
+          "400": { "description": "Invalid size" },
+          "404": { "description": "Cover not found" }
+        }
+      }
+    },
     "/api/v1/auth/register": {
       "post": {
         "tags": ["auth"],
