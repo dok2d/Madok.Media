@@ -19,6 +19,8 @@ export interface Track {
   year?: number;
   duration_seconds?: number;
   bpm?: number;
+  replaygain_track?: number;
+  replaygain_album?: number;
 }
 
 export interface Album {

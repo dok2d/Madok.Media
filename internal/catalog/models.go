@@ -37,6 +37,8 @@ type Track struct {
 	Bitrate         *int      `json:"bitrate,omitempty"`
 	Format          *string   `json:"format,omitempty"`
 	BPM             *int      `json:"bpm,omitempty"`
+	ReplayGainTrack *float64  `json:"replaygain_track,omitempty"`
+	ReplayGainAlbum *float64  `json:"replaygain_album,omitempty"`
 	CreatedAt       time.Time `json:"created_at"`
 }
 

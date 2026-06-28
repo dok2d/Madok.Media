@@ -1,44 +1,50 @@
-import { writable, get } from 'svelte/store';
+import { writable } from 'svelte/store';
 import type { Track } from '../api/types';
+import type { RepeatMode } from '../audio/queue';
+import type { ReplayGainMode } from '../audio/replaygain';
 
-// Player state shared across the app. The persistent <audio> element lives in
-// Player.svelte (stage 08 wires real playback); stage 07 provides the store.
+export type PlaybackMode = 'normal' | 'gapless' | 'crossfade';
 
 export interface PlayerState {
   queue: Track[];
-  index: number; // -1 = nothing loaded
-  playing: boolean;
-  positionSeconds: number;
-  durationSeconds: number;
-  volume: number;
+  originalQueue: Track[]; // order before shuffle, for restoration
+  activeIndex: number; // -1 = nothing loaded
+  position: number; // seconds
+  duration: number; // seconds
+  isPlaying: boolean;
+  volume: number; // extended scale [-N..100+N]
+  muted: boolean;
+  repeatMode: RepeatMode;
+  shuffleMode: boolean;
+  playbackMode: PlaybackMode;
+  crossfadeSeconds: number;
+  equalizer: number[]; // 10 band gains in dB
+  replayGainMode: ReplayGainMode;
+  liked: boolean; // whether the active track is favorited
 }
+
+export const EQ_BANDS = [31, 62, 125, 250, 500, 1000, 2000, 4000, 8000, 16000];
+
+const VOLUME_KEY = 'player.volume';
 
 export const player = writable<PlayerState>({
   queue: [],
-  index: -1,
-  playing: false,
-  positionSeconds: 0,
-  durationSeconds: 0,
-  volume: 1,
+  originalQueue: [],
+  activeIndex: -1,
+  position: 0,
+  duration: 0,
+  isPlaying: false,
+  volume: Number(localStorage.getItem(VOLUME_KEY) ?? '80'),
+  muted: false,
+  repeatMode: 'off',
+  shuffleMode: false,
+  playbackMode: 'gapless',
+  crossfadeSeconds: 3,
+  equalizer: new Array(EQ_BANDS.length).fill(0),
+  replayGainMode: 'track',
+  liked: false,
 });
 
-export function currentTrack(): Track | null {
-  const s = get(player);
-  return s.index >= 0 && s.index < s.queue.length ? s.queue[s.index] : null;
-}
-
-export function playQueue(tracks: Track[], start = 0): void {
-  player.update((s) => ({ ...s, queue: tracks, index: start, playing: true, positionSeconds: 0 }));
-}
-
-export function togglePlay(): void {
-  player.update((s) => ({ ...s, playing: !s.playing }));
-}
-
-export function next(): void {
-  player.update((s) => (s.index < s.queue.length - 1 ? { ...s, index: s.index + 1, positionSeconds: 0 } : s));
-}
-
-export function prev(): void {
-  player.update((s) => (s.index > 0 ? { ...s, index: s.index - 1, positionSeconds: 0 } : s));
+export function persistVolume(v: number): void {
+  localStorage.setItem(VOLUME_KEY, String(v));
 }

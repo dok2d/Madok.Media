@@ -1,11 +1,14 @@
 <script lang="ts">
-  import { player, togglePlay, next, prev } from '../stores/player';
+  import { onMount } from 'svelte';
+  import { player, EQ_BANDS } from '../stores/player';
+  import { engine } from '../audio/engine';
+  import { VOLUME_MIN, VOLUME_MAX } from '../audio/volume';
+  import { register, hotkeyContext } from '../stores/hotkeys';
 
-  // The persistent <audio> element. It is created once here (outside the
-  // <Router/>) so navigation never tears it down. Stage 08 wires real src/seek.
   let audioEl: HTMLAudioElement;
+  let showEq = false;
 
-  $: track = $player.queue[$player.index] ?? null;
+  $: track = $player.queue[$player.activeIndex] ?? null;
 
   function fmt(sec: number): string {
     if (!sec || isNaN(sec)) return '0:00';
@@ -13,6 +16,43 @@
     const s = Math.floor(sec % 60);
     return `${m}:${s.toString().padStart(2, '0')}`;
   }
+
+  function onSeek(e: Event) {
+    engine.seek(Number((e.target as HTMLInputElement).value));
+  }
+  function onVolume(e: Event) {
+    engine.setVolume(Number((e.target as HTMLInputElement).value));
+  }
+  function onWheelVolume(e: WheelEvent) {
+    e.preventDefault();
+    engine.changeVolume(e.deltaY < 0 ? 2 : -2);
+  }
+  function onEqBand(i: number, e: Event) {
+    engine.setEqBand(i, Number((e.target as HTMLInputElement).value));
+  }
+
+  onMount(() => {
+    engine.attach(audioEl);
+    hotkeyContext.set('audio');
+
+    const offs = [
+      register('audio', 'Space', () => engine.togglePlay()),
+      register('audio', 'ArrowRight', () => engine.seekBy(5)),
+      register('audio', 'ArrowLeft', () => engine.seekBy(-5)),
+      register('audio', 'Shift+ArrowRight', () => engine.seekBy(30)),
+      register('audio', 'Shift+ArrowLeft', () => engine.seekBy(-30)),
+      register('audio', 'Ctrl+ArrowRight', () => engine.next()),
+      register('audio', 'Ctrl+ArrowLeft', () => engine.previous()),
+      register('audio', 'ArrowUp', () => engine.changeVolume(2)),
+      register('audio', 'ArrowDown', () => engine.changeVolume(-2)),
+      register('audio', 'm', () => engine.toggleMute()),
+      register('audio', 'l', () => engine.like()),
+      register('audio', 'd', () => engine.dislike()),
+      register('audio', 's', () => engine.toggleShuffle()),
+      register('audio', 'r', () => engine.cycleRepeat()),
+    ];
+    return () => offs.forEach((off) => off());
+  });
 </script>
 
 <footer class="player" data-testid="player">
@@ -20,56 +60,140 @@
 
   <div class="meta">
     {#if track}
-      <div class="title">{track.title}</div>
-      <div class="sub">{track.artist_name ?? ''}</div>
+      {#if track.album_id}
+        <img class="cover" src={`/api/v1/covers/${track.album_id}?size=128`} alt="" />
+      {/if}
+      <div>
+        <div class="title">{track.title}</div>
+        <div class="sub">{track.artist_name ?? ''}</div>
+      </div>
+      <button class="icon" class:on={$player.liked} title="Лайк (L)" on:click={() => engine.like()}>♥</button
+      >
+      <button class="icon" title="Дизлайк (D)" on:click={() => engine.dislike()}>✕</button>
     {:else}
       <div class="sub">Ничего не играет</div>
     {/if}
   </div>
 
-  <div class="controls">
-    <button on:click={prev} aria-label="Предыдущий">⏮</button>
-    <button class="primary" on:click={togglePlay} aria-label="Играть/пауза">
-      {$player.playing ? '⏸' : '▶'}
-    </button>
-    <button on:click={next} aria-label="Следующий">⏭</button>
+  <div class="center">
+    <div class="controls">
+      <button
+        class="icon"
+        class:on={$player.shuffleMode}
+        title="Перемешать (S)"
+        on:click={() => engine.toggleShuffle()}>🔀</button
+      >
+      <button class="icon" title="Предыдущий" on:click={() => engine.previous()}>⏮</button>
+      <button class="primary" title="Play/Pause (Space)" on:click={() => engine.togglePlay()}
+        >{$player.isPlaying ? '⏸' : '▶'}</button
+      >
+      <button class="icon" title="Следующий" on:click={() => engine.next()}>⏭</button>
+      <button
+        class="icon"
+        class:on={$player.repeatMode !== 'off'}
+        title="Повтор (R): {$player.repeatMode}"
+        on:click={() => engine.cycleRepeat()}
+      >
+        {$player.repeatMode === 'track' ? '🔂' : '🔁'}
+      </button>
+    </div>
+    <div class="progress">
+      <span>{fmt($player.position)}</span>
+      <input
+        type="range"
+        min="0"
+        max={$player.duration || 0}
+        step="0.1"
+        value={$player.position}
+        on:change={onSeek}
+        aria-label="Прогресс"
+        disabled={!track}
+      />
+      <span>{fmt($player.duration)}</span>
+    </div>
   </div>
 
-  <div class="progress">
-    <span>{fmt($player.positionSeconds)}</span>
-    <input
-      type="range"
-      min="0"
-      max={$player.durationSeconds || 0}
-      value={$player.positionSeconds}
-      aria-label="Прогресс"
-      disabled={!track}
-    />
-    <span>{fmt($player.durationSeconds)}</span>
+  <div class="right">
+    <button class="icon" title="Эквалайзер" on:click={() => (showEq = !showEq)}>🎛</button>
+    <div class="vol" on:wheel={onWheelVolume} role="group" aria-label="Громкость">
+      <button class="icon" title="Mute (M)" on:click={() => engine.toggleMute()}
+        >{$player.muted ? '🔇' : '🔊'}</button
+      >
+      <input
+        type="range"
+        min={VOLUME_MIN()}
+        max={VOLUME_MAX()}
+        value={$player.volume}
+        on:input={onVolume}
+        aria-label="Громкость"
+      />
+      <span class="volnum">{Math.round($player.volume)}</span>
+    </div>
   </div>
+
+  {#if showEq}
+    <div class="eq card">
+      {#each EQ_BANDS as band, i}
+        <label class="band">
+          <input
+            type="range"
+            min="-12"
+            max="12"
+            step="1"
+            value={$player.equalizer[i]}
+            on:input={(e) => onEqBand(i, e)}
+          />
+          <span>{band >= 1000 ? band / 1000 + 'k' : band}</span>
+        </label>
+      {/each}
+    </div>
+  {/if}
 </footer>
 
 <style>
   .player {
     grid-area: player;
+    position: relative;
     display: grid;
-    grid-template-columns: 1fr auto 2fr;
+    grid-template-columns: 1.2fr auto 1fr;
     align-items: center;
     gap: 1rem;
     padding: 0 1rem;
     border-top: 1px solid var(--border);
     background: var(--bg-elevated);
   }
-  .meta .title {
-    font-weight: 600;
+  .meta {
+    display: flex;
+    align-items: center;
+    gap: 0.6rem;
+    min-width: 0;
   }
-  .meta .sub {
+  .cover {
+    width: 48px;
+    height: 48px;
+    border-radius: 4px;
+    object-fit: cover;
+  }
+  .title {
+    font-weight: 600;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  .sub {
     color: var(--text-secondary);
     font-size: 0.85rem;
   }
+  .center {
+    display: flex;
+    flex-direction: column;
+    gap: 0.25rem;
+    align-items: center;
+  }
   .controls {
     display: flex;
-    gap: 0.5rem;
+    gap: 0.4rem;
+    align-items: center;
   }
   .progress {
     display: flex;
@@ -79,6 +203,56 @@
     font-size: 0.8rem;
   }
   .progress input {
-    flex: 1;
+    width: 360px;
+  }
+  .right {
+    display: flex;
+    align-items: center;
+    gap: 0.6rem;
+    justify-content: flex-end;
+  }
+  .vol {
+    display: flex;
+    align-items: center;
+    gap: 0.4rem;
+  }
+  .vol input {
+    width: 120px;
+  }
+  .volnum {
+    width: 2.2rem;
+    text-align: right;
+    color: var(--text-secondary);
+    font-size: 0.8rem;
+  }
+  .icon {
+    border: none;
+    background: none;
+    font-size: 1rem;
+    padding: 0.2rem 0.35rem;
+    color: var(--text-primary);
+  }
+  .icon.on {
+    color: var(--accent);
+  }
+  .eq {
+    position: absolute;
+    right: 1rem;
+    bottom: calc(var(--player-height) + 8px);
+    display: flex;
+    gap: 0.5rem;
+  }
+  .band {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    font-size: 0.7rem;
+    color: var(--text-secondary);
+  }
+  .band input[type='range'] {
+    writing-mode: vertical-lr;
+    direction: rtl;
+    height: 90px;
+    width: 1.2rem;
   }
 </style>

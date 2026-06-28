@@ -1,0 +1,475 @@
+// AudioEngine: Web Audio graph + dual <audio> elements for gapless/crossfade,
+// ReplayGain, 10-band EQ coupled to the extended volume scale, queue control,
+// likes/dislikes and Media Session integration (SPEC §10–§13, §15).
+//
+// Graph (per element):  source → perElementGain(RG×fade) → EQ[10] → master → out
+// The EQ chain and master gain are shared; per-element gain enables crossfade
+// and carries each track's ReplayGain.
+
+import { get } from 'svelte/store';
+import { api } from '../api/client';
+import type { Track } from '../api/types';
+import { player, persistVolume, EQ_BANDS, type PlayerState } from '../stores/player';
+import { masterGain, computeEffectiveEq, clampVolume } from './volume';
+import { replayGainLinear } from './replaygain';
+import { nextIndex, prevIndex, shuffleRest, restoreOrder } from './queue';
+
+interface Deck {
+  el: HTMLAudioElement;
+  src: MediaElementAudioSourceNode;
+  gain: GainNode; // RG × fade
+}
+
+class AudioEngine {
+  private ctx: AudioContext | null = null;
+  private decks: Deck[] = [];
+  private eq: BiquadFilterNode[] = [];
+  private master: GainNode | null = null;
+  private active = 0; // index into decks
+  private prefetched = -1; // queue index currently preloaded on the idle deck
+  private crossfading = false;
+  private primary: HTMLAudioElement | null = null;
+  private secondary: HTMLAudioElement | null = null;
+
+  // attach wires the persistent primary <audio> (from Player.svelte) plus an
+  // internal secondary element. Safe to call once.
+  attach(primary: HTMLAudioElement): void {
+    if (this.primary) return;
+    this.primary = primary;
+    this.secondary = new Audio();
+    this.secondary.preload = 'auto';
+    primary.preload = 'auto';
+
+    for (const el of [primary, this.secondary]) {
+      el.addEventListener('timeupdate', () => this.onTimeUpdate(el));
+      el.addEventListener('loadedmetadata', () => this.onMeta(el));
+      el.addEventListener('ended', () => this.onEnded(el));
+    }
+  }
+
+  // ensureGraph lazily builds the Web Audio graph after the first user gesture.
+  private ensureGraph(): void {
+    if (this.ctx || !this.primary || !this.secondary) return;
+    const Ctx =
+      window.AudioContext ||
+      (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
+    this.ctx = new Ctx();
+    this.master = this.ctx.createGain();
+
+    // EQ chain.
+    this.eq = EQ_BANDS.map((freq) => {
+      const f = this.ctx!.createBiquadFilter();
+      f.type = 'peaking';
+      f.frequency.value = freq;
+      f.Q.value = 1.4;
+      f.gain.value = 0;
+      return f;
+    });
+    for (let i = 0; i < this.eq.length - 1; i++) this.eq[i].connect(this.eq[i + 1]);
+    this.eq[this.eq.length - 1].connect(this.master);
+    this.master.connect(this.ctx.destination);
+
+    for (const el of [this.primary, this.secondary]) {
+      const src = this.ctx.createMediaElementSource(el);
+      const gain = this.ctx.createGain();
+      src.connect(gain);
+      gain.connect(this.eq[0]);
+      this.decks.push({ el, src, gain });
+    }
+    this.applyVolume(get(player).volume);
+    this.applyEq(get(player).equalizer, get(player).volume);
+  }
+
+  private activeDeck(): Deck {
+    return this.decks[this.active];
+  }
+  private idleDeck(): Deck {
+    return this.decks[1 - this.active];
+  }
+
+  // ── Public actions ────────────────────────────────────────────────
+
+  async playQueue(tracks: Track[], start = 0): Promise<void> {
+    player.update((s) => ({
+      ...s,
+      queue: tracks,
+      originalQueue: tracks,
+      activeIndex: start,
+      shuffleMode: false,
+    }));
+    await this.loadActive(true);
+  }
+
+  async appendToQueue(tracks: Track[]): Promise<void> {
+    player.update((s) => ({
+      ...s,
+      queue: [...s.queue, ...tracks],
+      originalQueue: [...s.originalQueue, ...tracks],
+    }));
+  }
+
+  async playNextInQueue(track: Track): Promise<void> {
+    player.update((s) => {
+      const q = [...s.queue];
+      q.splice(s.activeIndex + 1, 0, track);
+      return { ...s, queue: q };
+    });
+  }
+
+  clearQueue(): void {
+    this.pause();
+    player.update((s) => ({ ...s, queue: [], originalQueue: [], activeIndex: -1, isPlaying: false }));
+  }
+
+  async setActiveIndex(i: number): Promise<void> {
+    const s = get(player);
+    if (i < 0 || i >= s.queue.length) return;
+    player.update((st) => ({ ...st, activeIndex: i }));
+    await this.loadActive(true);
+  }
+
+  async togglePlay(): Promise<void> {
+    const s = get(player);
+    if (s.isPlaying) this.pause();
+    else await this.play();
+  }
+
+  async play(): Promise<void> {
+    this.ensureGraph();
+    await this.ctx?.resume();
+    if (get(player).activeIndex < 0 && get(player).queue.length > 0) {
+      player.update((s) => ({ ...s, activeIndex: 0 }));
+      await this.loadActive(false);
+    }
+    try {
+      await this.activeDeck().el.play();
+      player.update((s) => ({ ...s, isPlaying: true }));
+    } catch {
+      /* autoplay blocked until a gesture */
+    }
+  }
+
+  pause(): void {
+    this.activeDeck()?.el.pause();
+    player.update((s) => ({ ...s, isPlaying: false }));
+  }
+
+  seek(seconds: number): void {
+    const d = this.activeDeck();
+    if (d) d.el.currentTime = Math.max(0, seconds);
+  }
+
+  seekBy(delta: number): void {
+    const d = this.activeDeck();
+    if (d) this.seek(d.el.currentTime + delta);
+  }
+
+  async next(): Promise<void> {
+    const s = get(player);
+    const i = nextIndex(s.activeIndex, s.queue.length, s.repeatMode === 'track' ? 'queue' : s.repeatMode);
+    if (i < 0) {
+      this.pause();
+      return;
+    }
+    player.update((st) => ({ ...st, activeIndex: i }));
+    await this.loadActive(true);
+  }
+
+  async previous(): Promise<void> {
+    const s = get(player);
+    // Restart current track if more than 3s in.
+    if (this.activeDeck() && this.activeDeck().el.currentTime > 3) {
+      this.seek(0);
+      return;
+    }
+    const i = prevIndex(s.activeIndex, s.queue.length, s.repeatMode);
+    player.update((st) => ({ ...st, activeIndex: i }));
+    await this.loadActive(true);
+  }
+
+  setVolume(v: number): void {
+    const vol = clampVolume(v);
+    player.update((s) => ({ ...s, volume: vol, muted: false }));
+    persistVolume(vol);
+    this.applyVolume(vol);
+    this.applyEq(get(player).equalizer, vol);
+  }
+
+  changeVolume(delta: number): void {
+    this.setVolume(get(player).volume + delta);
+  }
+
+  toggleMute(): void {
+    const s = get(player);
+    player.update((st) => ({ ...st, muted: !st.muted }));
+    if (this.master && this.ctx) {
+      this.master.gain.value = s.muted ? masterGain(s.volume) : 0;
+    }
+  }
+
+  setEqBand(index: number, db: number): void {
+    player.update((s) => {
+      const eq = [...s.equalizer];
+      eq[index] = db;
+      return { ...s, equalizer: eq };
+    });
+    this.applyEq(get(player).equalizer, get(player).volume);
+  }
+
+  setReplayGainMode(mode: PlayerState['replayGainMode']): void {
+    player.update((s) => ({ ...s, replayGainMode: mode }));
+    this.applyReplayGain();
+  }
+
+  setPlaybackMode(mode: PlayerState['playbackMode']): void {
+    player.update((s) => ({ ...s, playbackMode: mode }));
+  }
+
+  cycleRepeat(): void {
+    player.update((s) => ({
+      ...s,
+      repeatMode: s.repeatMode === 'off' ? 'track' : s.repeatMode === 'track' ? 'queue' : 'off',
+    }));
+  }
+
+  toggleShuffle(): void {
+    const s = get(player);
+    if (!s.shuffleMode) {
+      const shuffled = shuffleRest(s.queue, s.activeIndex, Math.random);
+      player.update((st) => ({ ...st, shuffleMode: true, queue: shuffled }));
+    } else {
+      const activeId = s.queue[s.activeIndex]?.id ?? null;
+      const { queue, index } = restoreOrder(s.originalQueue, activeId);
+      player.update((st) => ({
+        ...st,
+        shuffleMode: false,
+        queue,
+        activeIndex: index >= 0 ? index : st.activeIndex,
+      }));
+    }
+  }
+
+  async like(): Promise<void> {
+    const t = currentTrack();
+    if (!t) return;
+    await api.post(`/favorites/tracks/${t.id}`);
+    player.update((s) => ({ ...s, liked: true }));
+  }
+
+  // dislike — scenario A: remove from queue and advance.
+  async dislike(): Promise<void> {
+    const s = get(player);
+    const t = s.queue[s.activeIndex];
+    if (!t) return;
+    await api.post(`/dislikes/tracks/${t.id}`);
+    const newQueue = s.queue.filter((_, i) => i !== s.activeIndex);
+    if (newQueue.length === 0) {
+      this.clearQueue();
+      return;
+    }
+    const newIndex = Math.min(s.activeIndex, newQueue.length - 1);
+    player.update((st) => ({
+      ...st,
+      queue: newQueue,
+      originalQueue: st.originalQueue.filter((x) => x.id !== t.id),
+      activeIndex: newIndex,
+      liked: false,
+    }));
+    await this.loadActive(true);
+  }
+
+  // ── Internals ─────────────────────────────────────────────────────
+
+  private async loadActive(autoplay: boolean): Promise<void> {
+    this.ensureGraph();
+    const t = currentTrack();
+    if (!t) return;
+    const deck = this.activeDeck();
+    const url = await this.resolveURL(t.id);
+    deck.el.src = url;
+    deck.el.load();
+    this.applyReplayGain();
+    this.updateMediaSession(t);
+    this.refreshLiked(t.id);
+    this.prefetched = -1;
+    player.update((s) => ({ ...s, position: 0 }));
+    if (autoplay) await this.play();
+  }
+
+  private async resolveURL(trackID: string): Promise<string> {
+    const res = await api.get<{ url: string }>(`/audio/play-url/${trackID}`);
+    return res.url;
+  }
+
+  private applyVolume(v: number): void {
+    if (this.master) this.master.gain.value = masterGain(v);
+  }
+
+  private applyEq(userEq: number[], v: number): void {
+    if (!this.eq.length) return;
+    const eff = computeEffectiveEq(userEq, v);
+    this.eq.forEach((f, i) => (f.gain.value = eff[i] ?? 0));
+  }
+
+  private applyReplayGain(): void {
+    const s = get(player);
+    const t = s.queue[s.activeIndex];
+    const lin = t ? replayGainLinear(t, s.replayGainMode) : 1;
+    const d = this.activeDeck();
+    if (d) d.gain.gain.value = lin;
+  }
+
+  private onMeta(el: HTMLAudioElement): void {
+    if (el !== this.activeDeck()?.el) return;
+    player.update((s) => ({ ...s, duration: el.duration || 0 }));
+  }
+
+  private onTimeUpdate(el: HTMLAudioElement): void {
+    if (el !== this.activeDeck()?.el) return;
+    const pos = el.currentTime;
+    player.update((s) => ({ ...s, position: pos }));
+    this.maybePrefetch(pos, el.duration);
+  }
+
+  private upcomingIndex(s: PlayerState): number {
+    return nextIndex(s.activeIndex, s.queue.length, s.repeatMode === 'track' ? 'off' : s.repeatMode);
+  }
+
+  private maybePrefetch(pos: number, duration: number): void {
+    if (!duration || isNaN(duration)) return;
+    const s = get(player);
+    if (s.repeatMode === 'track') return;
+    const remaining = duration - pos;
+    const lead = s.playbackMode === 'crossfade' ? s.crossfadeSeconds + 5 : 10;
+    if (remaining > lead) return;
+
+    const upcoming = this.upcomingIndex(s);
+    if (upcoming < 0) return;
+    if (upcoming !== this.prefetched) {
+      this.prefetched = upcoming;
+      void this.resolveURL(s.queue[upcoming].id).then((url) => {
+        const idle = this.idleDeck();
+        idle.el.src = url;
+        idle.el.load();
+      });
+    }
+
+    // Begin the crossfade once inside the crossfade window.
+    if (s.playbackMode === 'crossfade' && !this.crossfading && remaining <= s.crossfadeSeconds) {
+      this.startCrossfade(upcoming, s);
+    }
+  }
+
+  private startCrossfade(upcoming: number, s: PlayerState): void {
+    if (!this.ctx) return;
+    this.crossfading = true;
+    const now = this.ctx.currentTime;
+    const cf = s.crossfadeSeconds;
+    const idle = this.idleDeck();
+    const act = this.activeDeck();
+    const rgNew = replayGainLinear(s.queue[upcoming], s.replayGainMode);
+
+    idle.el.currentTime = 0;
+    void idle.el.play();
+    // Equal-base linear ramps (SPEC §5).
+    idle.gain.gain.cancelScheduledValues(now);
+    idle.gain.gain.setValueAtTime(0, now);
+    idle.gain.gain.linearRampToValueAtTime(rgNew, now + cf);
+    act.gain.gain.cancelScheduledValues(now);
+    act.gain.gain.setValueAtTime(act.gain.gain.value, now);
+    act.gain.gain.linearRampToValueAtTime(0, now + cf);
+  }
+
+  private onEnded(el: HTMLAudioElement): void {
+    if (el !== this.activeDeck()?.el) return;
+    const s = get(player);
+    if (s.repeatMode === 'track') {
+      this.seek(0);
+      void this.play();
+      return;
+    }
+    // Gapless / crossfade: if the idle deck already holds the next track, swap
+    // to it without a gap; otherwise fall back to a normal load.
+    if (this.prefetched >= 0 && this.prefetched < s.queue.length) {
+      this.swapToIdle(this.prefetched);
+      return;
+    }
+    void this.next();
+  }
+
+  // swapToIdle promotes the prefetched idle deck to active without reloading.
+  private swapToIdle(index: number): void {
+    const old = this.activeDeck();
+    old.el.pause();
+    this.active = 1 - this.active;
+    this.crossfading = false;
+    this.prefetched = -1;
+
+    const deck = this.activeDeck();
+    player.update((st) => ({ ...st, activeIndex: index, position: 0 }));
+    // Ensure full gain on the now-active deck (crossfade may have ramped it).
+    const t = currentTrack();
+    if (deck && this.ctx) {
+      deck.gain.gain.cancelScheduledValues(this.ctx.currentTime);
+      deck.gain.gain.value = t ? replayGainLinear(t, get(player).replayGainMode) : 1;
+    }
+    // Reset the old deck's gain for future reuse.
+    if (old && this.ctx) {
+      old.gain.gain.cancelScheduledValues(this.ctx.currentTime);
+      old.gain.gain.value = 0;
+    }
+    if (deck && deck.el.paused) void deck.el.play();
+    player.update((st) => ({ ...st, isPlaying: true, duration: deck?.el.duration || 0 }));
+    if (t) {
+      this.updateMediaSession(t);
+      void this.refreshLiked(t.id);
+    }
+  }
+
+  private async refreshLiked(trackID: string): Promise<void> {
+    // best-effort; favorites list is small
+    try {
+      const res = await api.get<{ data: Track[] }>('/favorites/tracks', { limit: 200 });
+      const liked = res.data?.some((t) => t.id === trackID) ?? false;
+      player.update((s) => ({ ...s, liked }));
+    } catch {
+      /* ignore */
+    }
+  }
+
+  private updateMediaSession(t: Track): void {
+    if (!('mediaSession' in navigator)) return;
+    const artwork = t.album_id
+      ? [{ src: `/api/v1/covers/${t.album_id}?size=512`, sizes: '512x512', type: 'image/jpeg' }]
+      : [];
+    navigator.mediaSession.metadata = new MediaMetadata({
+      title: t.title,
+      artist: t.artist_name ?? '',
+      album: t.album_title ?? '',
+      artwork,
+    });
+    const ms = navigator.mediaSession;
+    ms.setActionHandler('play', () => void this.play());
+    ms.setActionHandler('pause', () => this.pause());
+    ms.setActionHandler('previoustrack', () => void this.previous());
+    ms.setActionHandler('nexttrack', () => void this.next());
+    ms.setActionHandler('seekbackward', () => this.seekBy(-10));
+    ms.setActionHandler('seekforward', () => this.seekBy(10));
+    ms.setActionHandler('seekto', (d) => {
+      if (d.seekTime != null) this.seek(d.seekTime);
+    });
+  }
+}
+
+export const engine = new AudioEngine();
+
+export function currentTrack(): Track | null {
+  const s = get(player);
+  return s.activeIndex >= 0 && s.activeIndex < s.queue.length ? s.queue[s.activeIndex] : null;
+}
+
+// Convenience bound actions for components.
+export const playQueue = (t: Track[], start = 0) => engine.playQueue(t, start);
+export const togglePlay = () => engine.togglePlay();
+export const next = () => engine.next();
+export const prev = () => engine.previous();

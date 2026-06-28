@@ -47,7 +47,7 @@
 | 05 | Базовый REST API + OpenAPI + поиск через PG FTS | `prompts/05-api-core.md` | ☑ |
 | 06 | Стриминг: аудио (Range), видео (raw + HLS), session-bound URLs | `prompts/06-streaming.md` | ☑ |
 | 07 | Фронтенд-каркас: SPA, persistent player, темы, hotkeys | `prompts/07-frontend-shell.md` | ☑ |
-| 08 | Аудио-плеер: воспроизведение, очередь, EQ, gapless, шкала громкости | `prompts/08-audio-player.md` | ☐ |
+| 08 | Аудио-плеер: воспроизведение, очередь, EQ, gapless, шкала громкости | `prompts/08-audio-player.md` | ☑ |
 | 09 | Видео-плеер: HLS, multi-audio, субтитры, главы, thumbnail seeking | `prompts/09-video-player.md` | ☐ |
 | 10 | Каталог и поиск: представления, фильтры, секции | `prompts/10-catalog-search.md` | ☐ |
 | 11 | Обычные плейлисты: CRUD, шаринг, импорт/экспорт | `prompts/11-playlists.md` | ☐ |

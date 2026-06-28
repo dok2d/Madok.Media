@@ -166,7 +166,7 @@ func (s *Store) tracksByAlbum(ctx context.Context, albumID, uid string) ([]Track
 
 const trackSelect = `
 	SELECT t.id, t.title, t.artist_id, ar.name, t.album_id, al.title, t.track_no, t.disc_no, t.year,
-		t.genre_id, t.duration_seconds, t.bitrate, t.format, t.bpm, t.created_at
+		t.genre_id, t.duration_seconds, t.bitrate, t.format, t.bpm, t.replaygain_track, t.replaygain_album, t.created_at
 	FROM tracks t
 	LEFT JOIN artists ar ON ar.id = t.artist_id
 	LEFT JOIN albums al ON al.id = t.album_id`
@@ -293,7 +293,8 @@ func scanTracks(rows interface {
 	for rows.Next() {
 		var t Track
 		if err := rows.Scan(&t.ID, &t.Title, &t.ArtistID, &t.ArtistName, &t.AlbumID, &t.AlbumTitle,
-			&t.TrackNo, &t.DiscNo, &t.Year, &t.GenreID, &t.DurationSeconds, &t.Bitrate, &t.Format, &t.BPM, &t.CreatedAt); err != nil {
+			&t.TrackNo, &t.DiscNo, &t.Year, &t.GenreID, &t.DurationSeconds, &t.Bitrate, &t.Format, &t.BPM,
+			&t.ReplayGainTrack, &t.ReplayGainAlbum, &t.CreatedAt); err != nil {
 			return nil, err
 		}
 		out = append(out, t)

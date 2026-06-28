@@ -2,7 +2,7 @@
   import { onMount } from 'svelte';
   import { api } from '../api/client';
   import type { Album, Track } from '../api/types';
-  import { playQueue } from '../stores/player';
+  import { playQueue } from '../audio/engine';
 
   export let params: { id?: string } = {};
 
