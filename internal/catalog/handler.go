@@ -23,6 +23,7 @@ func (s *Store) Routes(r chi.Router) {
 	r.Get("/api/v1/tracks", s.listTracks)
 	r.Get("/api/v1/tracks/{id}", s.getTrack)
 	r.Get("/api/v1/genres", s.listGenres)
+	r.Get("/api/v1/genres/{id}", s.getGenre)
 
 	r.Get("/api/v1/movies", s.listMovies)
 	r.Get("/api/v1/movies/{id}", s.getMovie)

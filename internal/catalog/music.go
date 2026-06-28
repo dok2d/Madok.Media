@@ -154,7 +154,7 @@ func (s *Store) tracksByAlbum(ctx context.Context, albumID, uid string) ([]Track
 	rows, err := s.pool.Query(ctx, trackSelect+`
 		WHERE t.deleted_at IS NULL AND t.album_id = $1
 		  AND NOT EXISTS (SELECT 1 FROM dislikes d WHERE d.track_id = t.id AND d.user_id = $2)
-		ORDER BY t.disc_no NULLS FIRST, t.track_no NULLS FIRST`, albumID, uid)
+		ORDER BY t.disc_no NULLS FIRST, t.track_no NULLS FIRST, t.title`, albumID, uid)
 	if err != nil {
 		return nil, err
 	}
@@ -266,6 +266,39 @@ func (s *Store) listGenres(w http.ResponseWriter, r *http.Request) {
 		out = append(out, g)
 	}
 	writeJSON(w, http.StatusOK, map[string]interface{}{"data": out})
+}
+
+func (s *Store) getGenre(w http.ResponseWriter, r *http.Request) {
+	id := chi.URLParam(r, "id")
+	ctx := r.Context()
+	var g Genre
+	if err := s.pool.QueryRow(ctx, `SELECT id, name FROM genres WHERE id=$1`, id).Scan(&g.ID, &g.Name); err != nil {
+		writeErr(w, http.StatusNotFound, "not_found", "genre not found")
+		return
+	}
+
+	albRows, err := s.pool.Query(ctx, `
+		SELECT al.id, al.title, al.artist_id, ar.name, al.year, al.genre_id, al.cover_path, al.description, al.created_at
+		FROM albums al LEFT JOIN artists ar ON ar.id = al.artist_id
+		WHERE al.genre_id = $1 ORDER BY ar.name NULLS LAST, al.year NULLS LAST, al.title`, id)
+	var albums []Album
+	if err == nil {
+		albums, _ = scanAlbums(albRows)
+		albRows.Close()
+	}
+
+	trkRows, err := s.pool.Query(ctx, trackSelect+`
+		WHERE t.deleted_at IS NULL AND t.genre_id = $1
+		  AND NOT EXISTS (SELECT 1 FROM dislikes d WHERE d.track_id = t.id AND d.user_id = $2)
+		ORDER BY ar.name NULLS LAST, al.title NULLS LAST, t.disc_no NULLS FIRST, t.track_no NULLS FIRST, t.title`,
+		id, userID(r))
+	var tracks []Track
+	if err == nil {
+		tracks, _ = scanTracks(trkRows)
+		trkRows.Close()
+	}
+
+	writeJSON(w, http.StatusOK, map[string]interface{}{"genre": g, "albums": albums, "tracks": tracks})
 }
 
 // ── Scan helpers ───────────────────────────────────────────────────
