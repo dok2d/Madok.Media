@@ -24,12 +24,12 @@ RUN npm run build
 # ── Stage 3: runtime ───────────────────────────────────────────────
 FROM alpine:3.20.3
 
-RUN apk add --no-cache \
-    ffmpeg==7.0.0-r0 \
-    essentia-streaming-extractor-music==1.0-4 \
-    taglib==1.13.1-r0 \
-    libtag-cxx==1.13.1-r0 && \
-    rm -rf /var/cache/apk/*
+# Runtime needs only ffmpeg/ffprobe (scanner metadata, HLS, subtitles, thumbnails);
+# the package set is pinned by the alpine:3.20.3 base tag. Tag-write is pure-Go,
+# so taglib is NOT required. essentia (BPM) is not packaged in Alpine and is
+# optional: BPM analysis stays disabled unless you supply ESSENTIA_BIN pointing to
+# an essentia_streaming_extractor_music binary you install/mount separately.
+RUN apk add --no-cache ffmpeg && rm -rf /var/cache/apk/*
 
 RUN addgroup -g 1000 appuser && \
     adduser -u 1000 -G appuser -s /bin/sh -D appuser
