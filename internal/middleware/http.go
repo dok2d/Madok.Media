@@ -108,7 +108,11 @@ func CSRFProtect(allowedOrigins []string) func(http.Handler) http.Handler {
 			}
 
 			origin := originOf(r)
-			if origin == "" || !allowed[strings.TrimRight(origin, "/")] {
+			// Same-origin requests (the bundled SPA calling its own API) are always
+			// allowed; allowedOrigins only needs to list ADDITIONAL cross-origin
+			// clients. Without this, a deployment with an empty CORS_ALLOWED_ORIGINS
+			// would 403 every state-changing request from its own web UI.
+			if origin == "" || (!sameOrigin(origin, r.Host) && !allowed[strings.TrimRight(origin, "/")]) {
 				w.Header().Set("Content-Type", "application/json")
 				w.WriteHeader(http.StatusForbidden)
 				_, _ = w.Write([]byte(`{"error":{"code":"csrf_denied","message":"cross-origin request rejected"}}`))
@@ -118,6 +122,23 @@ func CSRFProtect(allowedOrigins []string) func(http.Handler) http.Handler {
 			next.ServeHTTP(w, r)
 		})
 	}
+}
+
+// sameOrigin reports whether the request Origin's host[:port] matches the
+// request's own Host header — i.e. the request comes from the page served by
+// this same server. Scheme is intentionally ignored so the check still holds
+// behind a TLS-terminating reverse proxy (browser sees https, app sees http)
+// that preserves the original Host header.
+func sameOrigin(origin, host string) bool {
+	idx := strings.Index(origin, "://")
+	if idx == -1 || host == "" {
+		return false
+	}
+	oh := origin[idx+3:]
+	if slash := strings.IndexByte(oh, '/'); slash != -1 {
+		oh = oh[:slash]
+	}
+	return oh == host
 }
 
 // originOf derives the request origin from the Origin header, falling back to
