@@ -26,6 +26,47 @@ export interface PlayerState {
 export const EQ_BANDS = [31, 62, 125, 250, 500, 1000, 2000, 4000, 8000, 16000];
 
 const VOLUME_KEY = 'player.volume';
+const SETTINGS_KEY = 'player.settings';
+
+// Frontend session settings persisted to the browser (SPEC: client-side prefs).
+interface PersistedSettings {
+  repeatMode: RepeatMode;
+  shuffleMode: boolean;
+  playbackMode: PlaybackMode;
+  crossfadeSeconds: number;
+  equalizer: number[];
+  replayGainMode: ReplayGainMode;
+}
+
+const settingsDefaults: PersistedSettings = {
+  repeatMode: 'off',
+  shuffleMode: false,
+  playbackMode: 'gapless',
+  crossfadeSeconds: 3,
+  equalizer: new Array(EQ_BANDS.length).fill(0),
+  replayGainMode: 'track',
+};
+
+function loadSettings(): PersistedSettings {
+  try {
+    const raw = localStorage.getItem(SETTINGS_KEY);
+    if (!raw) return settingsDefaults;
+    const s = JSON.parse(raw) as Partial<PersistedSettings>;
+    return {
+      ...settingsDefaults,
+      ...s,
+      // guard equalizer length/shape
+      equalizer:
+        Array.isArray(s.equalizer) && s.equalizer.length === EQ_BANDS.length
+          ? s.equalizer
+          : settingsDefaults.equalizer,
+    };
+  } catch {
+    return settingsDefaults;
+  }
+}
+
+const persisted = loadSettings();
 
 export const player = writable<PlayerState>({
   queue: [],
@@ -36,15 +77,28 @@ export const player = writable<PlayerState>({
   isPlaying: false,
   volume: Number(localStorage.getItem(VOLUME_KEY) ?? '80'),
   muted: false,
-  repeatMode: 'off',
-  shuffleMode: false,
-  playbackMode: 'gapless',
-  crossfadeSeconds: 3,
-  equalizer: new Array(EQ_BANDS.length).fill(0),
-  replayGainMode: 'track',
+  repeatMode: persisted.repeatMode,
+  shuffleMode: persisted.shuffleMode,
+  playbackMode: persisted.playbackMode,
+  crossfadeSeconds: persisted.crossfadeSeconds,
+  equalizer: persisted.equalizer,
+  replayGainMode: persisted.replayGainMode,
   liked: false,
 });
 
 export function persistVolume(v: number): void {
   localStorage.setItem(VOLUME_KEY, String(v));
+}
+
+// persistSettings is called by the engine whenever a session setting changes.
+export function persistSettings(s: PlayerState): void {
+  const out: PersistedSettings = {
+    repeatMode: s.repeatMode,
+    shuffleMode: s.shuffleMode,
+    playbackMode: s.playbackMode,
+    crossfadeSeconds: s.crossfadeSeconds,
+    equalizer: s.equalizer,
+    replayGainMode: s.replayGainMode,
+  };
+  localStorage.setItem(SETTINGS_KEY, JSON.stringify(out));
 }

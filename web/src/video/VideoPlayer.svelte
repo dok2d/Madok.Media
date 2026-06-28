@@ -5,6 +5,8 @@
   import { selectAudioTrack, nextChapterTime, prevChapterTime, type Chapter } from './tracks';
   import { parseThumbnailVTT, thumbAt, type ThumbCue } from './thumbnails';
   import { getVideoResume, putVideoResume, markWatched } from '../api/history';
+  import { player } from '../stores/player';
+  import { engine } from '../audio/engine';
   import type HlsJs from 'hls.js';
 
   export let mediaType: 'movie' | 'episode';
@@ -23,7 +25,10 @@
   let playing = false;
   let position = 0;
   let duration = 0;
-  let volume = 1;
+  // Volume is global: the shared player store (0..100 extended scale) is the
+  // single source of truth; the <video> element uses a 0..1 mapping of it.
+  $: videoVol = Math.max(0, Math.min(1, $player.volume / 100));
+  $: if (video) video.volume = videoVol;
   let showControls = true;
   let showSettings = false;
   let isFullscreen = false;
@@ -125,8 +130,15 @@
     video.currentTime = Math.max(0, Math.min(duration, video.currentTime + d));
   }
   function changeVolume(d: number) {
-    volume = Math.max(0, Math.min(1, volume + d));
-    video.volume = volume;
+    engine.changeVolume(d * 100); // d on 0..1 → extended 0..100 scale
+  }
+  function onVolInput(e: Event) {
+    engine.setVolume(Number((e.currentTarget as HTMLInputElement).value) * 100);
+  }
+  function updateDuration() {
+    // hls.js sets the element duration after the level/playlist loads, so read it
+    // here (durationchange) as well as on loadedmetadata; ignore live (Infinity).
+    if (isFinite(video.duration) && video.duration > 0) duration = video.duration;
   }
   function toggleMute() {
     video.muted = !video.muted;
@@ -259,9 +271,10 @@
     on:pause={() => (playing = false)}
     on:timeupdate={onTimeUpdate}
     on:loadedmetadata={() => {
-      duration = video.duration;
+      updateDuration();
       applyAudioPreference();
     }}
+    on:durationchange={updateDuration}
     on:error={() => mode === 'raw' && setMode('hls')}
     class={'sub-' + subtitleSize.toLowerCase()}
   >
@@ -323,8 +336,8 @@
           min="0"
           max="1"
           step="0.05"
-          bind:value={volume}
-          on:input={() => (video.volume = volume)}
+          value={videoVol}
+          on:input={onVolInput}
           aria-label="Громкость"
         />
         <button on:click={() => (showSettings = !showSettings)} title="Настройки">⚙</button>

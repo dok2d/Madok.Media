@@ -9,7 +9,7 @@
 import { get } from 'svelte/store';
 import { api } from '../api/client';
 import type { Track } from '../api/types';
-import { player, persistVolume, EQ_BANDS, type PlayerState } from '../stores/player';
+import { player, persistVolume, persistSettings, EQ_BANDS, type PlayerState } from '../stores/player';
 import { masterGain, computeEffectiveEq, clampVolume } from './volume';
 import { replayGainLinear } from './replaygain';
 import { nextIndex, prevIndex, shuffleRest, restoreOrder } from './queue';
@@ -284,15 +284,18 @@ class AudioEngine {
       return { ...s, equalizer: eq };
     });
     this.applyEq(get(player).equalizer, get(player).volume);
+    persistSettings(get(player));
   }
 
   setReplayGainMode(mode: PlayerState['replayGainMode']): void {
     player.update((s) => ({ ...s, replayGainMode: mode }));
     this.applyReplayGain();
+    persistSettings(get(player));
   }
 
   setPlaybackMode(mode: PlayerState['playbackMode']): void {
     player.update((s) => ({ ...s, playbackMode: mode }));
+    persistSettings(get(player));
   }
 
   cycleRepeat(): void {
@@ -300,6 +303,7 @@ class AudioEngine {
       ...s,
       repeatMode: s.repeatMode === 'off' ? 'track' : s.repeatMode === 'track' ? 'queue' : 'off',
     }));
+    persistSettings(get(player));
   }
 
   toggleShuffle(): void {
@@ -317,6 +321,7 @@ class AudioEngine {
         activeIndex: index >= 0 ? index : st.activeIndex,
       }));
     }
+    persistSettings(get(player));
   }
 
   async like(): Promise<void> {
