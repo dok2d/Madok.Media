@@ -1,0 +1,194 @@
+// Package admin implements stage 15 admin-only endpoints: dashboard aggregates,
+// failed-file management, and unidentified-track tag editing (with tag-write).
+package admin
+
+import (
+	"context"
+	"log/slog"
+	"path/filepath"
+
+	"github.com/dok/streaming-media-service/internal/metadata"
+	"github.com/jackc/pgx/v5/pgxpool"
+)
+
+type Store struct {
+	pool      *pgxpool.Pool
+	log       *slog.Logger
+	backupDir string
+}
+
+func NewStore(pool *pgxpool.Pool, log *slog.Logger, backupDir string) *Store {
+	return &Store{pool: pool, log: log, backupDir: backupDir}
+}
+
+type Dashboard struct {
+	Users          int64 `json:"users"`
+	ActiveWeek     int64 `json:"active_users_week"`
+	Tracks         int64 `json:"tracks"`
+	Movies         int64 `json:"movies"`
+	Series         int64 `json:"series"`
+	Episodes       int64 `json:"episodes"`
+	FailedFiles    int64 `json:"failed_files"`
+	PendingScrobbles int64 `json:"pending_scrobbles"`
+	Unidentified   int64 `json:"unidentified"`
+}
+
+func (s *Store) dashboard(ctx context.Context) (*Dashboard, error) {
+	var d Dashboard
+	err := s.pool.QueryRow(ctx, `
+		SELECT
+			(SELECT count(*) FROM users),
+			(SELECT count(DISTINCT user_id) FROM sessions WHERE last_seen_at > now() - interval '7 days'),
+			(SELECT count(*) FROM tracks WHERE deleted_at IS NULL),
+			(SELECT count(*) FROM movies WHERE deleted_at IS NULL),
+			(SELECT count(*) FROM series),
+			(SELECT count(*) FROM episodes WHERE deleted_at IS NULL),
+			(SELECT count(*) FROM failed_files WHERE ignored = false),
+			(SELECT count(*) FROM lastfm_pending_scrobbles WHERE failed = false),
+			(SELECT count(*) FROM tracks WHERE is_identified = false AND deleted_at IS NULL)
+	`).Scan(&d.Users, &d.ActiveWeek, &d.Tracks, &d.Movies, &d.Series, &d.Episodes, &d.FailedFiles, &d.PendingScrobbles, &d.Unidentified)
+	if err != nil {
+		return nil, err
+	}
+	return &d, nil
+}
+
+type FailedFile struct {
+	ID         string `json:"id"`
+	Path       string `json:"path"`
+	MediaType  string `json:"media_type"`
+	Error      string `json:"error"`
+	Attempts   int    `json:"attempts"`
+	Ignored    bool   `json:"ignored"`
+}
+
+func (s *Store) listFailed(ctx context.Context, includeIgnored bool) ([]FailedFile, error) {
+	q := `SELECT id, path, media_type, error, attempts, ignored FROM failed_files`
+	if !includeIgnored {
+		q += ` WHERE ignored = false`
+	}
+	q += ` ORDER BY attempted_at DESC LIMIT 500`
+	rows, err := s.pool.Query(ctx, q)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := []FailedFile{}
+	for rows.Next() {
+		var f FailedFile
+		if err := rows.Scan(&f.ID, &f.Path, &f.MediaType, &f.Error, &f.Attempts, &f.Ignored); err != nil {
+			return nil, err
+		}
+		out = append(out, f)
+	}
+	return out, rows.Err()
+}
+
+func (s *Store) retryFailed(ctx context.Context, id string) error {
+	_, err := s.pool.Exec(ctx, `UPDATE failed_files SET attempts=0, ignored=false WHERE id=$1`, id)
+	return err
+}
+func (s *Store) ignoreFailed(ctx context.Context, id string) error {
+	_, err := s.pool.Exec(ctx, `UPDATE failed_files SET ignored=true WHERE id=$1`, id)
+	return err
+}
+
+type UnidentifiedTrack struct {
+	ID         string  `json:"id"`
+	Path       string  `json:"path"`
+	Title      string  `json:"title"`
+	Artist     *string `json:"artist"`
+	Album      *string `json:"album"`
+	Year       *int    `json:"year"`
+	AlbumID    *string `json:"album_id"`
+}
+
+func (s *Store) listUnidentified(ctx context.Context, limit, offset int) ([]UnidentifiedTrack, error) {
+	rows, err := s.pool.Query(ctx, `
+		SELECT t.id, t.path, t.title, ar.name, al.title, t.year, t.album_id
+		FROM tracks t LEFT JOIN artists ar ON ar.id=t.artist_id LEFT JOIN albums al ON al.id=t.album_id
+		WHERE t.is_identified = false AND t.deleted_at IS NULL
+		ORDER BY t.created_at DESC LIMIT $1 OFFSET $2`, limit, offset)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := []UnidentifiedTrack{}
+	for rows.Next() {
+		var u UnidentifiedTrack
+		if err := rows.Scan(&u.ID, &u.Path, &u.Title, &u.Artist, &u.Album, &u.Year, &u.AlbumID); err != nil {
+			return nil, err
+		}
+		out = append(out, u)
+	}
+	return out, rows.Err()
+}
+
+// TrackEdit holds the editable fields for a manual tag fix.
+type TrackEdit struct {
+	Title  string `json:"title"`
+	Artist string `json:"artist"`
+	Album  string `json:"album"`
+	Genre  string `json:"genre"`
+	Year   int    `json:"year"`
+}
+
+// patchTrack updates the DB and writes the conservative tags back into the file.
+func (s *Store) patchTrack(ctx context.Context, id string, e TrackEdit) error {
+	var path string
+	if err := s.pool.QueryRow(ctx, `SELECT path FROM tracks WHERE id=$1`, id).Scan(&path); err != nil {
+		return err
+	}
+
+	var artistID, albumID, genreID *string
+	if e.Artist != "" {
+		artistID, _ = s.upsertSimple(ctx, `INSERT INTO artists (name, sort_name) VALUES ($1, lower($1)) ON CONFLICT (name) DO UPDATE SET name=EXCLUDED.name RETURNING id`, e.Artist)
+	}
+	if e.Album != "" {
+		albumID, _ = s.upsertAlbum(ctx, e.Album, artistID)
+	}
+	if e.Genre != "" {
+		genreID, _ = s.upsertSimple(ctx, `INSERT INTO genres (name) VALUES ($1) ON CONFLICT (name) DO UPDATE SET name=EXCLUDED.name RETURNING id`, e.Genre)
+	}
+
+	_, err := s.pool.Exec(ctx, `
+		UPDATE tracks SET
+			title = COALESCE(NULLIF($2,''), title),
+			artist_id = COALESCE($3, artist_id),
+			album_id = COALESCE($4, album_id),
+			genre_id = COALESCE($5, genre_id),
+			year = COALESCE(NULLIF($6,0), year),
+			is_identified = true, updated_at = now()
+		WHERE id = $1`, id, e.Title, artistID, albumID, genreID, e.Year)
+	if err != nil {
+		return err
+	}
+
+	// Conservative tag-write to the file (best-effort; unsupported formats ignored).
+	if metadata.SupportsTagWrite(filepath.FromSlash(path)) {
+		if werr := metadata.WriteTags(filepath.FromSlash(path), metadata.Tags{
+			Title: e.Title, Artist: e.Artist, Album: e.Album, Genre: e.Genre, Year: e.Year,
+		}, s.backupDir); werr != nil {
+			s.log.Warn("tag-write during admin edit failed", "track", id, "error", werr)
+		}
+	}
+	return nil
+}
+
+func (s *Store) upsertSimple(ctx context.Context, query, name string) (*string, error) {
+	var id string
+	if err := s.pool.QueryRow(ctx, query, name).Scan(&id); err != nil {
+		return nil, err
+	}
+	return &id, nil
+}
+
+func (s *Store) upsertAlbum(ctx context.Context, title string, artistID *string) (*string, error) {
+	var id string
+	if err := s.pool.QueryRow(ctx,
+		`INSERT INTO albums (title, artist_id) VALUES ($1,$2) ON CONFLICT (artist_id, title) DO UPDATE SET title=EXCLUDED.title RETURNING id`,
+		title, artistID).Scan(&id); err != nil {
+		return nil, err
+	}
+	return &id, nil
+}

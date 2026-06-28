@@ -1,0 +1,116 @@
+<script lang="ts">
+  import { onMount, onDestroy } from 'svelte';
+  import { api } from '../api/client';
+
+  interface Status {
+    is_running: boolean;
+    current_root: string;
+    progress_percent: number;
+    failed_count: number;
+    last_full_scan_at: string;
+    last_incremental_scan_at: string;
+  }
+  interface Failed {
+    id: string;
+    path: string;
+    media_type: string;
+    error: string;
+    attempts: number;
+  }
+
+  let status: Status | null = null;
+  let failed: Failed[] = [];
+  let error = '';
+  let timer: ReturnType<typeof setInterval>;
+
+  async function loadStatus() {
+    try {
+      status = await api.get<Status>('/admin/scan/status');
+    } catch (e) {
+      error = (e as Error).message;
+    }
+  }
+  async function loadFailed() {
+    failed = (await api.get<{ data: Failed[] }>('/admin/failed-files')).data ?? [];
+  }
+  async function start() {
+    await api.post('/admin/scan/start');
+    await loadStatus();
+  }
+  async function stop() {
+    await api.post('/admin/scan/stop');
+    await loadStatus();
+  }
+  async function retry(id: string) {
+    await api.post(`/admin/failed-files/${id}/retry`);
+    await loadFailed();
+  }
+  async function ignore(id: string) {
+    await api.post(`/admin/failed-files/${id}/ignore`);
+    await loadFailed();
+  }
+
+  onMount(() => {
+    loadStatus();
+    loadFailed();
+    timer = setInterval(loadStatus, 2000);
+  });
+  onDestroy(() => clearInterval(timer));
+</script>
+
+<h1>Сканер</h1>
+<p><a href="#/admin">← Дашборд</a></p>
+{#if error}<p class="err">{error}</p>{/if}
+
+{#if status}
+  <div class="card">
+    <p>
+      Статус: {status.is_running
+        ? `выполняется (${status.current_root}, ${status.progress_percent.toFixed(0)}%)`
+        : 'простаивает'}
+    </p>
+    <p class="muted">Ошибок: {status.failed_count}</p>
+    <div class="bar">
+      <button class="primary" on:click={start} disabled={status.is_running}>Запустить</button>
+      <button on:click={stop} disabled={!status.is_running}>Остановить</button>
+    </div>
+  </div>
+{/if}
+
+<h2>Failed-файлы ({failed.length})</h2>
+<table>
+  <tbody>
+    {#each failed as f (f.id)}
+      <tr>
+        <td>{f.path}</td>
+        <td class="muted">{f.error}</td>
+        <td>{f.attempts}</td>
+        <td>
+          <button on:click={() => retry(f.id)}>Повторить</button>
+          <button on:click={() => ignore(f.id)}>Игнор</button>
+        </td>
+      </tr>
+    {/each}
+  </tbody>
+</table>
+
+<style>
+  .err {
+    color: var(--danger);
+  }
+  .muted {
+    color: var(--text-secondary);
+  }
+  .bar {
+    display: flex;
+    gap: 0.5rem;
+  }
+  table {
+    width: 100%;
+    border-collapse: collapse;
+  }
+  td {
+    padding: 0.4rem 0.5rem;
+    border-bottom: 1px solid var(--border);
+  }
+</style>

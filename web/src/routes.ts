@@ -23,6 +23,10 @@ import SmartBuilder from './routes/SmartBuilder.svelte';
 import PlaylistDetail from './routes/PlaylistDetail.svelte';
 import Profile from './routes/Profile.svelte';
 import Admin from './routes/Admin.svelte';
+import AdminUsers from './routes/AdminUsers.svelte';
+import AdminInvites from './routes/AdminInvites.svelte';
+import AdminScanner from './routes/AdminScanner.svelte';
+import AdminUnidentified from './routes/AdminUnidentified.svelte';
 import NotFound from './routes/NotFound.svelte';
 
 export const routes: Record<string, ComponentType> = {
@@ -50,5 +54,9 @@ export const routes: Record<string, ComponentType> = {
   '/playlists/:id': PlaylistDetail,
   '/profile': Profile,
   '/admin': Admin,
+  '/admin/users': AdminUsers,
+  '/admin/invites': AdminInvites,
+  '/admin/scanner': AdminScanner,
+  '/admin/unidentified': AdminUnidentified,
   '*': NotFound,
 };

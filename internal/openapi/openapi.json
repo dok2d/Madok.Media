@@ -364,6 +364,24 @@
         "responses": { "200": { "description": "Updated", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/UserSettings" } } } } }
       }
     },
+    "/api/v1/admin/dashboard": {
+      "get": { "tags": ["admin"], "summary": "Aggregate counters for the admin dashboard", "security": [{"cookieAuth":[]},{"bearerAuth":[]}], "responses": {"200":{"description":"OK"},"403":{"description":"Admin only"}} }
+    },
+    "/api/v1/admin/failed-files": {
+      "get": { "tags": ["admin"], "summary": "List failed files", "security": [{"cookieAuth":[]},{"bearerAuth":[]}], "parameters": [{"name":"all","in":"query","schema":{"type":"boolean"}}], "responses": {"200":{"description":"OK"},"403":{"description":"Admin only"}} }
+    },
+    "/api/v1/admin/failed-files/{id}/retry": {
+      "post": { "tags": ["admin"], "summary": "Reset attempts so a file is retried", "security": [{"cookieAuth":[]},{"bearerAuth":[]}], "parameters": [{"name":"id","in":"path","required":true,"schema":{"type":"string"}}], "responses": {"200":{"description":"OK"}} }
+    },
+    "/api/v1/admin/failed-files/{id}/ignore": {
+      "post": { "tags": ["admin"], "summary": "Mark a failed file handled", "security": [{"cookieAuth":[]},{"bearerAuth":[]}], "parameters": [{"name":"id","in":"path","required":true,"schema":{"type":"string"}}], "responses": {"200":{"description":"OK"}} }
+    },
+    "/api/v1/admin/unidentified": {
+      "get": { "tags": ["admin"], "summary": "List unidentified tracks", "security": [{"cookieAuth":[]},{"bearerAuth":[]}], "responses": {"200":{"description":"OK"}} }
+    },
+    "/api/v1/admin/tracks/{id}": {
+      "patch": { "tags": ["admin"], "summary": "Manually edit track tags (DB + tag-write)", "security": [{"cookieAuth":[]},{"bearerAuth":[]}], "parameters": [{"name":"id","in":"path","required":true,"schema":{"type":"string"}}], "responses": {"200":{"description":"Updated"}} }
+    },
     "/api/v1/admin/invites": {
       "post": {
         "tags": ["admin"],

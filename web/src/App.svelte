@@ -36,6 +36,8 @@
   $: if ($authReady) {
     if (!$user && !isPublic($location)) push('/login');
     if ($user && isPublic($location)) push('/music');
+    // Admin routes require the admin role (backend also enforces 403).
+    if ($user && $user.role !== 'admin' && $location.startsWith('/admin')) push('/music');
   }
 </script>
 

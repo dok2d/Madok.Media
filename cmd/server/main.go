@@ -14,6 +14,7 @@ import (
 
 	chixmw "github.com/go-chi/chi/v5/middleware"
 
+	"github.com/dok/streaming-media-service/internal/admin"
 	"github.com/dok/streaming-media-service/internal/auth"
 	"github.com/dok/streaming-media-service/internal/catalog"
 	"github.com/dok/streaming-media-service/internal/config"
@@ -164,6 +165,14 @@ func main() {
 	if lastfmSvc.Enabled() {
 		go lastfmSvc.RunWorker(cleanupCtx)
 	}
+
+	// Admin panel endpoints (stage 15) — require admin role.
+	adminStore := admin.NewStore(appDB.Pool(), log, cfg.TagBackupDir)
+	router.Group(func(ar chi.Router) {
+		ar.Use(authHandler.RequireAuth)
+		ar.Use(authHandler.RequireAdmin)
+		adminStore.Routes(ar)
+	})
 
 	// Frontend SPA (stage 07) — serves built assets with index.html fallback.
 	router.NotFound(webui.Handler(cfg.WebDir))
