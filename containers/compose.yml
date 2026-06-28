@@ -55,6 +55,13 @@ services:
       - tmp_hls:/tmp/hls
     networks:
       - internal
+    # Rootless podman drops the host user's supplementary groups inside the user
+    # namespace, so group permissions on bind-mounted media (e.g. 770 www-data)
+    # would be denied even when the podman user is in that group. keep-groups
+    # preserves those groups so the container can read group-readable media.
+    # (Requires the crun runtime; with runc, chmod o+rX the media instead.)
+    group_add:
+      - keep-groups
     # no depends_on (see proxy) — app crash-restarts until db accepts connections.
 
   db:
