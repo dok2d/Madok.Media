@@ -1,12 +1,135 @@
 <script lang="ts">
+  import { onMount } from 'svelte';
+  import { push } from 'svelte-spa-router';
+  import { api } from '../api/client';
+  import type { Track } from '../api/types';
+  import { engine } from '../audio/engine';
+  import TrackList from '../lib/TrackList.svelte';
+
   export let params: { id?: string } = {};
+
+  interface PL {
+    id: string;
+    name: string;
+    cover_path?: string;
+  }
+  let pl: PL | null = null;
+  let tracks: Track[] = [];
+  let editable = false;
+  let error = '';
+  let editingName = false;
+  let nameDraft = '';
+
+  async function load() {
+    try {
+      const res = await api.get<{ playlist: PL; tracks: Track[]; editable: boolean }>(
+        '/playlists/' + params.id,
+      );
+      pl = res.playlist;
+      tracks = res.tracks ?? [];
+      editable = res.editable;
+      nameDraft = pl.name;
+    } catch (e) {
+      error = (e as Error).message;
+    }
+  }
+
+  async function saveName() {
+    editingName = false;
+    if (pl && nameDraft.trim() && nameDraft !== pl.name) {
+      await api.patch('/playlists/' + pl.id, { name: nameDraft.trim() });
+      pl.name = nameDraft.trim();
+    }
+  }
+
+  async function remove() {
+    if (!pl || !confirm('Удалить плейлист?')) return;
+    await api.del('/playlists/' + pl.id);
+    push('/playlists');
+  }
+
+  async function share() {
+    const userId = prompt('ID пользователя для шаринга:');
+    if (userId && pl) await api.post(`/playlists/${pl.id}/share`, { user_ids: [userId] });
+  }
+
+  function exportUrl(): string {
+    return `/api/v1/playlists/${params.id}/export?format=txt`;
+  }
+
+  function playAll() {
+    engine.playQueue(tracks, 0);
+  }
+  function shuffleAll() {
+    engine.playQueue(tracks, 0);
+    engine.toggleShuffle();
+  }
+
+  onMount(load);
 </script>
 
-<h1>Плейлист {params.id}</h1>
-<p class="muted">Содержимое плейлиста — этап 11.</p>
+{#if error}<p class="err">{error}</p>{/if}
+{#if pl}
+  <div class="head">
+    {#if pl.cover_path}<img class="cover" src={`/api/v1/covers/${pl.cover_path}?size=512`} alt="" />{/if}
+    <div>
+      {#if editingName && editable}
+        <input
+          bind:value={nameDraft}
+          on:blur={saveName}
+          on:keydown={(e) => e.key === 'Enter' && saveName()}
+        />
+      {:else}
+        <h1 on:dblclick={() => editable && (editingName = true)}>{pl.name}</h1>
+      {/if}
+      <p class="muted">{tracks.length} трек(ов)</p>
+      <div class="actions">
+        <button class="primary" on:click={playAll} disabled={!tracks.length}>▶ Воспроизвести</button>
+        <button on:click={shuffleAll} disabled={!tracks.length}>🔀 Перемешать</button>
+        <a class="btn" href={exportUrl()} download>Экспорт</a>
+        {#if editable}
+          <button on:click={share}>Поделиться</button>
+          <button class="danger" on:click={remove}>Удалить</button>
+        {/if}
+      </div>
+    </div>
+  </div>
+
+  <TrackList {tracks} context={{ type: 'playlist', id: pl.id }} on:changed={load} />
+{/if}
 
 <style>
+  .err {
+    color: var(--danger);
+  }
   .muted {
     color: var(--text-secondary);
+  }
+  .head {
+    display: flex;
+    gap: 1rem;
+    align-items: flex-end;
+    margin-bottom: 1rem;
+  }
+  .cover {
+    width: 160px;
+    height: 160px;
+    border-radius: 8px;
+    object-fit: cover;
+  }
+  .actions {
+    display: flex;
+    gap: 0.5rem;
+    margin-top: 0.5rem;
+    align-items: center;
+  }
+  .btn {
+    border: 1px solid var(--border);
+    border-radius: 6px;
+    padding: 0.4rem 0.8rem;
+    color: var(--text-primary);
+  }
+  .danger {
+    color: var(--danger);
   }
 </style>

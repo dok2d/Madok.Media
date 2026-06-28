@@ -1,0 +1,335 @@
+// Package playlists implements stage 11: user playlists CRUD, track membership
+// and ordering, sharing, custom covers, and txt/m3u import/export.
+package playlists
+
+import (
+	"context"
+	"fmt"
+	"log/slog"
+	"strings"
+
+	"github.com/dok/streaming-media-service/internal/metadata"
+	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgxpool"
+)
+
+type Store struct {
+	pool   *pgxpool.Pool
+	log    *slog.Logger
+	covers *metadata.CoverStore
+}
+
+func NewStore(pool *pgxpool.Pool, log *slog.Logger, covers *metadata.CoverStore) *Store {
+	return &Store{pool: pool, log: log, covers: covers}
+}
+
+type Playlist struct {
+	ID         string  `json:"id"`
+	OwnerID    string  `json:"owner_id"`
+	Name       string  `json:"name"`
+	CoverPath  *string `json:"cover_path,omitempty"`
+	Position   int     `json:"position"`
+	IsSmart    bool    `json:"is_smart"`
+	Shared     bool    `json:"shared"` // true when listed via a share, not ownership
+	TrackCount int     `json:"track_count"`
+}
+
+// ── Access control ─────────────────────────────────────────────────
+
+func (s *Store) isOwner(ctx context.Context, plID, uid string) (bool, error) {
+	var owner string
+	err := s.pool.QueryRow(ctx, `SELECT owner_id FROM playlists WHERE id=$1`, plID).Scan(&owner)
+	if err == pgx.ErrNoRows {
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	return owner == uid, nil
+}
+
+func (s *Store) canView(ctx context.Context, plID, uid string) (bool, error) {
+	var n int
+	err := s.pool.QueryRow(ctx, `
+		SELECT count(*) FROM playlists p
+		LEFT JOIN playlist_shares sh ON sh.playlist_id = p.id AND sh.shared_with_user_id = $2
+		WHERE p.id = $1 AND (p.owner_id = $2 OR sh.shared_with_user_id IS NOT NULL)`, plID, uid).Scan(&n)
+	return n > 0, err
+}
+
+// ── Queries ────────────────────────────────────────────────────────
+
+// list returns the user's own playlists plus playlists shared with them.
+func (s *Store) list(ctx context.Context, uid string) ([]Playlist, error) {
+	rows, err := s.pool.Query(ctx, `
+		SELECT p.id, p.owner_id, p.name, p.cover_path, p.position, p.is_smart,
+			(p.owner_id <> $1) AS shared,
+			(SELECT count(*) FROM playlist_tracks pt WHERE pt.playlist_id = p.id) AS cnt
+		FROM playlists p
+		LEFT JOIN playlist_shares sh ON sh.playlist_id = p.id AND sh.shared_with_user_id = $1
+		WHERE p.owner_id = $1 OR sh.shared_with_user_id IS NOT NULL
+		ORDER BY shared, p.position, p.name`, uid)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := []Playlist{}
+	for rows.Next() {
+		var p Playlist
+		if err := rows.Scan(&p.ID, &p.OwnerID, &p.Name, &p.CoverPath, &p.Position, &p.IsSmart, &p.Shared, &p.TrackCount); err != nil {
+			return nil, err
+		}
+		out = append(out, p)
+	}
+	return out, rows.Err()
+}
+
+func (s *Store) get(ctx context.Context, plID string) (*Playlist, error) {
+	var p Playlist
+	err := s.pool.QueryRow(ctx, `
+		SELECT id, owner_id, name, cover_path, position, is_smart,
+			(SELECT count(*) FROM playlist_tracks pt WHERE pt.playlist_id = id)
+		FROM playlists WHERE id=$1`, plID).
+		Scan(&p.ID, &p.OwnerID, &p.Name, &p.CoverPath, &p.Position, &p.IsSmart, &p.TrackCount)
+	if err != nil {
+		return nil, err
+	}
+	return &p, nil
+}
+
+func (s *Store) create(ctx context.Context, uid, name string, initial []string) (string, error) {
+	tx, err := s.pool.Begin(ctx)
+	if err != nil {
+		return "", err
+	}
+	defer tx.Rollback(ctx) //nolint:errcheck
+
+	var id string
+	if err := tx.QueryRow(ctx,
+		`INSERT INTO playlists (owner_id, name, is_smart) VALUES ($1,$2,false) RETURNING id`, uid, name).Scan(&id); err != nil {
+		return "", err
+	}
+	for i, trackID := range initial {
+		if _, err := tx.Exec(ctx,
+			`INSERT INTO playlist_tracks (playlist_id, track_id, position) VALUES ($1,$2,$3)
+			 ON CONFLICT DO NOTHING`, id, trackID, i); err != nil {
+			return "", err
+		}
+	}
+	return id, tx.Commit(ctx)
+}
+
+func (s *Store) addTracks(ctx context.Context, plID string, trackIDs []string) error {
+	tx, err := s.pool.Begin(ctx)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback(ctx) //nolint:errcheck
+	var pos int
+	if err := tx.QueryRow(ctx, `SELECT COALESCE(max(position)+1, 0) FROM playlist_tracks WHERE playlist_id=$1`, plID).Scan(&pos); err != nil {
+		return err
+	}
+	for _, t := range trackIDs {
+		if _, err := tx.Exec(ctx,
+			`INSERT INTO playlist_tracks (playlist_id, track_id, position) VALUES ($1,$2,$3) ON CONFLICT DO NOTHING`,
+			plID, t, pos); err != nil {
+			return err
+		}
+		pos++
+	}
+	return tx.Commit(ctx)
+}
+
+func (s *Store) removeTrack(ctx context.Context, plID, trackID string) error {
+	_, err := s.pool.Exec(ctx, `DELETE FROM playlist_tracks WHERE playlist_id=$1 AND track_id=$2`, plID, trackID)
+	return err
+}
+
+// reorder rewrites positions to match the given track order (in a transaction,
+// deleting then reinserting to respect the (playlist_id, position) unique index).
+func (s *Store) reorder(ctx context.Context, plID string, trackIDs []string) error {
+	tx, err := s.pool.Begin(ctx)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback(ctx) //nolint:errcheck
+	if _, err := tx.Exec(ctx, `DELETE FROM playlist_tracks WHERE playlist_id=$1`, plID); err != nil {
+		return err
+	}
+	for i, t := range trackIDs {
+		if _, err := tx.Exec(ctx,
+			`INSERT INTO playlist_tracks (playlist_id, track_id, position) VALUES ($1,$2,$3)`, plID, t, i); err != nil {
+			return err
+		}
+	}
+	return tx.Commit(ctx)
+}
+
+func (s *Store) rename(ctx context.Context, plID, name string) error {
+	_, err := s.pool.Exec(ctx, `UPDATE playlists SET name=$2, updated_at=now() WHERE id=$1`, plID, name)
+	return err
+}
+
+func (s *Store) del(ctx context.Context, plID string) error {
+	_, err := s.pool.Exec(ctx, `DELETE FROM playlists WHERE id=$1`, plID)
+	return err
+}
+
+func (s *Store) share(ctx context.Context, plID string, userIDs []string) error {
+	for _, u := range userIDs {
+		if _, err := s.pool.Exec(ctx,
+			`INSERT INTO playlist_shares (playlist_id, shared_with_user_id) VALUES ($1,$2) ON CONFLICT DO NOTHING`,
+			plID, u); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func (s *Store) unshare(ctx context.Context, plID, userID string) error {
+	_, err := s.pool.Exec(ctx, `DELETE FROM playlist_shares WHERE playlist_id=$1 AND shared_with_user_id=$2`, plID, userID)
+	return err
+}
+
+// ── Import parsing (pure) ──────────────────────────────────────────
+
+type ImportLine struct {
+	Raw    string
+	Artist string
+	Title  string
+	Path   string
+}
+
+// ParseImport extracts structured candidates from txt/m3u content.
+func ParseImport(content, format string) []ImportLine {
+	var out []ImportLine
+	for _, raw := range strings.Split(content, "\n") {
+		line := strings.TrimSpace(strings.TrimRight(raw, "\r"))
+		if line == "" {
+			continue
+		}
+		if format == "m3u" {
+			if strings.HasPrefix(line, "#") {
+				continue // directives/comments
+			}
+			out = append(out, ImportLine{Raw: line, Path: line})
+			continue
+		}
+		// txt
+		if strings.Contains(line, "/") && !strings.Contains(line, " - ") {
+			out = append(out, ImportLine{Raw: line, Path: line})
+			continue
+		}
+		parts := strings.Split(line, " - ")
+		for i := range parts {
+			parts[i] = strings.TrimSpace(parts[i])
+		}
+		switch len(parts) {
+		case 2:
+			out = append(out, ImportLine{Raw: line, Artist: parts[0], Title: parts[1]})
+		case 3:
+			out = append(out, ImportLine{Raw: line, Artist: parts[0], Title: parts[2]})
+		default:
+			out = append(out, ImportLine{Raw: line})
+		}
+	}
+	return out
+}
+
+// matchLine resolves an ImportLine to a track id, or "" if not found.
+func (s *Store) matchLine(ctx context.Context, l ImportLine) string {
+	var id string
+	if l.Path != "" {
+		if err := s.pool.QueryRow(ctx, `SELECT id FROM tracks WHERE path=$1 AND deleted_at IS NULL LIMIT 1`, l.Path).Scan(&id); err == nil {
+			return id
+		}
+	}
+	if l.Artist != "" && l.Title != "" {
+		if err := s.pool.QueryRow(ctx, `
+			SELECT t.id FROM tracks t JOIN artists a ON a.id = t.artist_id
+			WHERE lower(a.name)=lower($1) AND lower(t.title)=lower($2) AND t.deleted_at IS NULL LIMIT 1`,
+			l.Artist, l.Title).Scan(&id); err == nil {
+			return id
+		}
+	}
+	return ""
+}
+
+// PlaylistTrack mirrors the catalog Track shape the frontend already consumes.
+type PlaylistTrack struct {
+	ID              string   `json:"id"`
+	Title           string   `json:"title"`
+	ArtistID        *string  `json:"artist_id,omitempty"`
+	ArtistName      *string  `json:"artist_name,omitempty"`
+	AlbumID         *string  `json:"album_id,omitempty"`
+	AlbumTitle      *string  `json:"album_title,omitempty"`
+	DurationSeconds *float64 `json:"duration_seconds,omitempty"`
+}
+
+func (s *Store) tracks(ctx context.Context, plID string) ([]PlaylistTrack, error) {
+	rows, err := s.pool.Query(ctx, `
+		SELECT t.id, t.title, t.artist_id, ar.name, t.album_id, al.title, t.duration_seconds
+		FROM playlist_tracks pt
+		JOIN tracks t ON t.id = pt.track_id
+		LEFT JOIN artists ar ON ar.id = t.artist_id
+		LEFT JOIN albums al ON al.id = t.album_id
+		WHERE pt.playlist_id = $1 AND t.deleted_at IS NULL
+		ORDER BY pt.position`, plID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := []PlaylistTrack{}
+	for rows.Next() {
+		var t PlaylistTrack
+		if err := rows.Scan(&t.ID, &t.Title, &t.ArtistID, &t.ArtistName, &t.AlbumID, &t.AlbumTitle, &t.DurationSeconds); err != nil {
+			return nil, err
+		}
+		out = append(out, t)
+	}
+	return out, rows.Err()
+}
+
+func (s *Store) setCover(ctx context.Context, plID, coverPath string) error {
+	_, err := s.pool.Exec(ctx, `UPDATE playlists SET cover_path=$2, updated_at=now() WHERE id=$1`, plID, coverPath)
+	return err
+}
+
+func (s *Store) setPlaylistOrder(ctx context.Context, uid string, ids []string) error {
+	tx, err := s.pool.Begin(ctx)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback(ctx) //nolint:errcheck
+	for i, id := range ids {
+		if _, err := tx.Exec(ctx, `UPDATE playlists SET position=$3 WHERE id=$1 AND owner_id=$2`, id, uid, i); err != nil {
+			return err
+		}
+	}
+	return tx.Commit(ctx)
+}
+
+func (s *Store) exportText(ctx context.Context, plID string) (string, error) {
+	rows, err := s.pool.Query(ctx, `
+		SELECT COALESCE(a.name,''), t.title FROM playlist_tracks pt
+		JOIN tracks t ON t.id = pt.track_id
+		LEFT JOIN artists a ON a.id = t.artist_id
+		WHERE pt.playlist_id=$1 ORDER BY pt.position`, plID)
+	if err != nil {
+		return "", err
+	}
+	defer rows.Close()
+	var b strings.Builder
+	for rows.Next() {
+		var artist, title string
+		if err := rows.Scan(&artist, &title); err != nil {
+			return "", err
+		}
+		if artist != "" {
+			fmt.Fprintf(&b, "%s - %s\n", artist, title)
+		} else {
+			fmt.Fprintf(&b, "%s\n", title)
+		}
+	}
+	return b.String(), rows.Err()
+}

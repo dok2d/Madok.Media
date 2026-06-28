@@ -23,6 +23,7 @@ import (
 	"github.com/dok/streaming-media-service/internal/metadata"
 	ratemw "github.com/dok/streaming-media-service/internal/middleware"
 	"github.com/dok/streaming-media-service/internal/openapi"
+	"github.com/dok/streaming-media-service/internal/playlists"
 	"github.com/dok/streaming-media-service/internal/scanner"
 	"github.com/dok/streaming-media-service/internal/streaming"
 	"github.com/dok/streaming-media-service/internal/webui"
@@ -134,6 +135,13 @@ func main() {
 	} else {
 		coverStore.Routes(router)
 	}
+
+	// Playlists (stage 11) — require a session.
+	playlistStore := playlists.NewStore(appDB.Pool(), log, coverStore)
+	router.Group(func(pr chi.Router) {
+		pr.Use(authHandler.RequireAuth)
+		playlistStore.Routes(pr)
+	})
 
 	// Frontend SPA (stage 07) — serves built assets with index.html fallback.
 	router.NotFound(webui.Handler(cfg.WebDir))

@@ -134,6 +134,42 @@
       "post": { "tags": ["dislikes"], "summary": "Dislike a track (also removes from favorites)", "security": [{"cookieAuth":[]},{"bearerAuth":[]}], "parameters": [{"name":"id","in":"path","required":true,"schema":{"type":"string"}}], "responses": {"200":{"description":"Disliked"},"401":{"description":"Unauthorized"}} },
       "delete": { "tags": ["dislikes"], "summary": "Remove dislike", "security": [{"cookieAuth":[]},{"bearerAuth":[]}], "parameters": [{"name":"id","in":"path","required":true,"schema":{"type":"string"}}], "responses": {"200":{"description":"Removed"},"401":{"description":"Unauthorized"}} }
     },
+    "/api/v1/playlists": {
+      "get": { "tags": ["playlists"], "summary": "List own + shared playlists", "security": [{"cookieAuth":[]},{"bearerAuth":[]}], "responses": {"200":{"description":"OK"},"401":{"description":"Unauthorized"}} },
+      "post": { "tags": ["playlists"], "summary": "Create playlist", "security": [{"cookieAuth":[]},{"bearerAuth":[]}], "requestBody": {"required": true, "content": {"application/json": {"schema": {"type":"object","required":["name"],"properties":{"name":{"type":"string"},"initial_tracks":{"type":"array","items":{"type":"string"}}}}}}}, "responses": {"201":{"description":"Created"},"401":{"description":"Unauthorized"}} }
+    },
+    "/api/v1/playlists/import": {
+      "post": { "tags": ["playlists"], "summary": "Import a playlist (txt/m3u)", "security": [{"cookieAuth":[]},{"bearerAuth":[]}], "requestBody": {"content": {"application/json": {"schema": {"type":"object","properties":{"name":{"type":"string"},"content":{"type":"string"},"format":{"type":"string","enum":["txt","m3u"]}}}}}}, "responses": {"200":{"description":"matched/unmatched summary"},"401":{"description":"Unauthorized"}} }
+    },
+    "/api/v1/playlists/{id}": {
+      "get": { "tags": ["playlists"], "summary": "Playlist details + tracks", "security": [{"cookieAuth":[]},{"bearerAuth":[]}], "parameters": [{"name":"id","in":"path","required":true,"schema":{"type":"string"}}], "responses": {"200":{"description":"OK"},"404":{"description":"Not found"}} },
+      "patch": { "tags": ["playlists"], "summary": "Rename / reorder (owner)", "security": [{"cookieAuth":[]},{"bearerAuth":[]}], "parameters": [{"name":"id","in":"path","required":true,"schema":{"type":"string"}}], "responses": {"200":{"description":"OK"},"403":{"description":"Forbidden"}} },
+      "delete": { "tags": ["playlists"], "summary": "Delete (owner)", "security": [{"cookieAuth":[]},{"bearerAuth":[]}], "parameters": [{"name":"id","in":"path","required":true,"schema":{"type":"string"}}], "responses": {"200":{"description":"Deleted"},"403":{"description":"Forbidden"}} }
+    },
+    "/api/v1/playlists/{id}/tracks": {
+      "post": { "tags": ["playlists"], "summary": "Add track(s)", "security": [{"cookieAuth":[]},{"bearerAuth":[]}], "parameters": [{"name":"id","in":"path","required":true,"schema":{"type":"string"}}], "responses": {"200":{"description":"Added"},"403":{"description":"Forbidden"}} }
+    },
+    "/api/v1/playlists/{id}/tracks/{track_id}": {
+      "delete": { "tags": ["playlists"], "summary": "Remove a track", "security": [{"cookieAuth":[]},{"bearerAuth":[]}], "parameters": [{"name":"id","in":"path","required":true,"schema":{"type":"string"}},{"name":"track_id","in":"path","required":true,"schema":{"type":"string"}}], "responses": {"200":{"description":"Removed"}} }
+    },
+    "/api/v1/playlists/{id}/tracks/order": {
+      "put": { "tags": ["playlists"], "summary": "Reorder tracks", "security": [{"cookieAuth":[]},{"bearerAuth":[]}], "parameters": [{"name":"id","in":"path","required":true,"schema":{"type":"string"}}], "responses": {"200":{"description":"Reordered"}} }
+    },
+    "/api/v1/playlists/{id}/cover": {
+      "post": { "tags": ["playlists"], "summary": "Upload a custom cover (multipart)", "security": [{"cookieAuth":[]},{"bearerAuth":[]}], "parameters": [{"name":"id","in":"path","required":true,"schema":{"type":"string"}}], "responses": {"200":{"description":"OK"}} }
+    },
+    "/api/v1/playlists/{id}/share": {
+      "post": { "tags": ["playlists"], "summary": "Share with users", "security": [{"cookieAuth":[]},{"bearerAuth":[]}], "parameters": [{"name":"id","in":"path","required":true,"schema":{"type":"string"}}], "responses": {"200":{"description":"Shared"}} }
+    },
+    "/api/v1/playlists/{id}/share/{user_id}": {
+      "delete": { "tags": ["playlists"], "summary": "Revoke a share", "security": [{"cookieAuth":[]},{"bearerAuth":[]}], "parameters": [{"name":"id","in":"path","required":true,"schema":{"type":"string"}},{"name":"user_id","in":"path","required":true,"schema":{"type":"string"}}], "responses": {"200":{"description":"OK"}} }
+    },
+    "/api/v1/playlists/{id}/export": {
+      "get": { "tags": ["playlists"], "summary": "Export as txt", "security": [{"cookieAuth":[]},{"bearerAuth":[]}], "parameters": [{"name":"id","in":"path","required":true,"schema":{"type":"string"}},{"name":"format","in":"query","schema":{"type":"string","enum":["txt"]}}], "responses": {"200":{"description":"text/plain"}} }
+    },
+    "/api/v1/users/me/playlist-order": {
+      "patch": { "tags": ["playlists"], "summary": "Reorder playlists in profile", "security": [{"cookieAuth":[]},{"bearerAuth":[]}], "responses": {"200":{"description":"OK"}} }
+    },
     "/api/v1/search": {
       "get": { "tags": ["search"], "summary": "Full-text search across resources", "security": [{"cookieAuth":[]},{"bearerAuth":[]}], "parameters": [{"name":"q","in":"query","required":true,"schema":{"type":"string"}},{"name":"type","in":"query","schema":{"type":"string","enum":["all","artist","album","track","movie","series"]}},{"name":"limit","in":"query","schema":{"type":"integer"}}], "responses": {"200":{"description":"OK"},"400":{"description":"Missing query"},"401":{"description":"Unauthorized"}} }
     },
