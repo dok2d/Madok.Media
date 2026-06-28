@@ -4,9 +4,11 @@ services:
   proxy:
     image: caddy:2.8.4-alpine
     restart: unless-stopped
+    # Default to high ports so rootless podman can bind them (privileged
+    # <1024 require net.ipv4.ip_unprivileged_port_start). Override via .env.
     ports:
-      - "80:80"
-      - "443:443"
+      - "${HTTP_PORT:-9000}:80"
+      - "${HTTPS_PORT:-9001}:443"
     volumes:
       - ./Caddyfile:/etc/caddy/Caddyfile:ro
       - caddy_data:/data
@@ -45,8 +47,9 @@ services:
       METRICS_TOKEN: "${METRICS_TOKEN:-}"
       SHUTDOWN_TIMEOUT: "${SHUTDOWN_TIMEOUT:-30s}"
     volumes:
-      - /opt/media/audio:/opt/media/audio:ro
-      - /opt/media/video:/opt/media/video:ro
+      # Host media roots are configurable; defaults match a single /opt/media tree.
+      - ${MEDIA_AUDIO_HOST:-/opt/media/audio}:/opt/media/audio:ro
+      - ${MEDIA_VIDEO_HOST:-/opt/media/video}:/opt/media/video:ro
       - cache_covers:/var/cache/covers
       - tmp_hls:/tmp/hls
     networks:
