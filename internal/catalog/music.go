@@ -165,11 +165,14 @@ func (s *Store) tracksByAlbum(ctx context.Context, albumID, uid string) ([]Track
 // ── Tracks ─────────────────────────────────────────────────────────
 
 const trackSelect = `
-	SELECT t.id, t.title, t.artist_id, ar.name, t.album_id, al.title, t.track_no, t.disc_no, t.year,
+	SELECT t.id, COALESCE(o.title, t.title), t.artist_id, COALESCE(o.artist, ar.name),
+		t.album_id, COALESCE(o.album, al.title),
+		COALESCE(o.track_no, t.track_no), COALESCE(o.disc_no, t.disc_no), COALESCE(o.year, t.year),
 		t.genre_id, t.duration_seconds, t.bitrate, t.format, t.bpm, t.replaygain_track, t.replaygain_album, t.created_at
 	FROM tracks t
 	LEFT JOIN artists ar ON ar.id = t.artist_id
-	LEFT JOIN albums al ON al.id = t.album_id`
+	LEFT JOIN albums al ON al.id = t.album_id
+	LEFT JOIN track_overrides o ON o.track_id = t.id`
 
 func (s *Store) listTracks(w http.ResponseWriter, r *http.Request) {
 	p := parseList(r, trackSort, "title")

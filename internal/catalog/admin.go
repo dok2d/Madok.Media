@@ -1,0 +1,165 @@
+package catalog
+
+import (
+	"encoding/json"
+	"net/http"
+
+	"github.com/go-chi/chi/v5"
+)
+
+// AdminRoutes registers admin-only catalog editing/deletion endpoints. The caller
+// wraps them with RequireAuth + RequireAdmin.
+func (s *Store) AdminRoutes(r chi.Router) {
+	r.Put("/api/v1/admin/tracks/{id}", s.adminEditTrack)
+	r.Delete("/api/v1/admin/tracks/{id}", s.adminDeleteTrack)
+	r.Put("/api/v1/admin/albums/{id}", s.adminEditAlbum)
+	r.Delete("/api/v1/admin/albums/{id}", s.adminDeleteAlbum)
+	r.Put("/api/v1/admin/movies/{id}", s.adminEditMovie)
+	r.Delete("/api/v1/admin/movies/{id}", s.adminDeleteMovie)
+}
+
+// strPtr treats "" as "clear this override" (NULL).
+func strPtr(s string) *string {
+	if s == "" {
+		return nil
+	}
+	return &s
+}
+func intPtr(n int) *int {
+	if n == 0 {
+		return nil
+	}
+	return &n
+}
+
+// ── Tracks: overrides stored in track_overrides (files are never modified) ──
+
+func (s *Store) adminEditTrack(w http.ResponseWriter, r *http.Request) {
+	id := chi.URLParam(r, "id")
+	var req struct {
+		Title   string `json:"title"`
+		Artist  string `json:"artist"`
+		Album   string `json:"album"`
+		Genre   string `json:"genre"`
+		Year    int    `json:"year"`
+		TrackNo int    `json:"track_no"`
+		DiscNo  int    `json:"disc_no"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		writeErr(w, http.StatusBadRequest, "invalid_request", "malformed body")
+		return
+	}
+	_, err := s.pool.Exec(r.Context(), `
+		INSERT INTO track_overrides (track_id, title, artist, album, genre, year, track_no, disc_no, updated_at)
+		VALUES ($1,$2,$3,$4,$5,$6,$7,$8, now())
+		ON CONFLICT (track_id) DO UPDATE SET
+			title=EXCLUDED.title, artist=EXCLUDED.artist, album=EXCLUDED.album, genre=EXCLUDED.genre,
+			year=EXCLUDED.year, track_no=EXCLUDED.track_no, disc_no=EXCLUDED.disc_no, updated_at=now()`,
+		id, strPtr(req.Title), strPtr(req.Artist), strPtr(req.Album), strPtr(req.Genre),
+		intPtr(req.Year), intPtr(req.TrackNo), intPtr(req.DiscNo))
+	if err != nil {
+		writeErr(w, http.StatusInternalServerError, "db_error", err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]string{"status": "updated"})
+}
+
+func (s *Store) adminDeleteTrack(w http.ResponseWriter, r *http.Request) {
+	id := chi.URLParam(r, "id")
+	var err error
+	if r.URL.Query().Get("hard") == "true" {
+		_, err = s.pool.Exec(r.Context(), `DELETE FROM tracks WHERE id=$1`, id)
+	} else {
+		_, err = s.pool.Exec(r.Context(), `UPDATE tracks SET deleted_at=now(), updated_at=now() WHERE id=$1`, id)
+	}
+	if err != nil {
+		writeErr(w, http.StatusInternalServerError, "db_error", err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]string{"status": "deleted"})
+}
+
+// ── Albums: real DB entities, edited directly ──
+
+func (s *Store) adminEditAlbum(w http.ResponseWriter, r *http.Request) {
+	id := chi.URLParam(r, "id")
+	var req struct {
+		Title       string `json:"title"`
+		Year        int    `json:"year"`
+		Description string `json:"description"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		writeErr(w, http.StatusBadRequest, "invalid_request", "malformed body")
+		return
+	}
+	_, err := s.pool.Exec(r.Context(), `
+		UPDATE albums SET title=COALESCE(NULLIF($2,''), title), year=$3, description=NULLIF($4,''), updated_at=now()
+		WHERE id=$1`, id, req.Title, intPtr(req.Year), req.Description)
+	if err != nil {
+		writeErr(w, http.StatusInternalServerError, "db_error", err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]string{"status": "updated"})
+}
+
+func (s *Store) adminDeleteAlbum(w http.ResponseWriter, r *http.Request) {
+	id := chi.URLParam(r, "id")
+	ctx := r.Context()
+	hard := r.URL.Query().Get("hard") == "true"
+	if hard {
+		if _, err := s.pool.Exec(ctx, `DELETE FROM tracks WHERE album_id=$1`, id); err != nil {
+			writeErr(w, http.StatusInternalServerError, "db_error", err.Error())
+			return
+		}
+		if _, err := s.pool.Exec(ctx, `DELETE FROM albums WHERE id=$1`, id); err != nil {
+			writeErr(w, http.StatusInternalServerError, "db_error", err.Error())
+			return
+		}
+	} else {
+		// Soft delete: hide the album's tracks from the catalog.
+		if _, err := s.pool.Exec(ctx,
+			`UPDATE tracks SET deleted_at=now(), updated_at=now() WHERE album_id=$1`, id); err != nil {
+			writeErr(w, http.StatusInternalServerError, "db_error", err.Error())
+			return
+		}
+	}
+	writeJSON(w, http.StatusOK, map[string]string{"status": "deleted"})
+}
+
+// ── Movies / music videos ──
+
+func (s *Store) adminEditMovie(w http.ResponseWriter, r *http.Request) {
+	id := chi.URLParam(r, "id")
+	var req struct {
+		Title       string `json:"title"`
+		Year        int    `json:"year"`
+		Description string `json:"description"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		writeErr(w, http.StatusBadRequest, "invalid_request", "malformed body")
+		return
+	}
+	_, err := s.pool.Exec(r.Context(), `
+		UPDATE movies SET title=COALESCE(NULLIF($2,''), title), year=$3, description=NULLIF($4,''), updated_at=now()
+		WHERE id=$1`, id, req.Title, intPtr(req.Year), req.Description)
+	if err != nil {
+		writeErr(w, http.StatusInternalServerError, "db_error", err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]string{"status": "updated"})
+}
+
+func (s *Store) adminDeleteMovie(w http.ResponseWriter, r *http.Request) {
+	id := chi.URLParam(r, "id")
+	var err error
+	if r.URL.Query().Get("hard") == "true" {
+		_, err = s.pool.Exec(r.Context(), `DELETE FROM movies WHERE id=$1`, id)
+	} else {
+		_, err = s.pool.Exec(r.Context(), `UPDATE movies SET deleted_at=now(), updated_at=now() WHERE id=$1`, id)
+	}
+	if err != nil {
+		writeErr(w, http.StatusInternalServerError, "db_error", err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]string{"status": "deleted"})
+}

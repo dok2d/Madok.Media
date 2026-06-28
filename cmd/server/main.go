@@ -129,6 +129,12 @@ func main() {
 		cr.Use(authHandler.RequireAuth)
 		catalogStore.Routes(cr)
 	})
+	// Admin-only catalog editing/deletion (metadata overrides, soft/hard delete).
+	router.Group(func(cr chi.Router) {
+		cr.Use(authHandler.RequireAuth)
+		cr.Use(authHandler.RequireAdmin)
+		catalogStore.AdminRoutes(cr)
+	})
 
 	// Streaming (stage 06) — token/session-protected media delivery.
 	streamStore := streaming.NewStore(appDB.Pool(), log, authHandler, cfg.SessionCookieSecret,
