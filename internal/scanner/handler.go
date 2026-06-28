@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"log/slog"
 	"net/http"
+	"path/filepath"
 	"sync"
 	"time"
 )
@@ -49,9 +50,25 @@ func (h *Handler) Start(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	// Optional ?type=audio|video|all and ?path=<subdir within a media root>.
+	q := r.URL.Query()
+	var kinds []string
+	switch q.Get("type") {
+	case "audio":
+		kinds = []string{"audio"}
+	case "video":
+		kinds = []string{"video"}
+	}
+	path := q.Get("path")
+	if path != "" && !h.engine.UnderAnyRoot(path) {
+		writeJSONError(w, http.StatusBadRequest, "invalid_path", "path is outside the media roots")
+		return
+	}
+	opts := ScanOpts{Incremental: false, Kinds: kinds, Path: path}
+
 	// Run detached from the request context so the 60s HTTP timeout can't abort it.
 	go func() {
-		if err := h.engine.RunOnce(context.Background(), false); err != nil {
+		if err := h.engine.RunScan(context.Background(), opts); err != nil {
 			h.log.Error("manual scan failed", "error", err)
 		} else {
 			h.log.Info("manual scan completed")
@@ -61,6 +78,33 @@ func (h *Handler) Start(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(http.StatusAccepted)
 	_ = json.NewEncoder(w).Encode(map[string]string{"status": "started"})
+}
+
+// Browse lists media-root subdirectories for the scan directory picker.
+// GET /api/v1/admin/scan/browse?path=<dir>  (empty path → the media roots)
+func (h *Handler) Browse(w http.ResponseWriter, r *http.Request) {
+	path := r.URL.Query().Get("path")
+	type entry struct {
+		Name string `json:"name"`
+		Path string `json:"path"`
+	}
+	out := []entry{}
+	if path == "" {
+		for _, rt := range h.engine.Roots() {
+			out = append(out, entry{Name: rt.Name, Path: rt.Path})
+		}
+	} else {
+		dirs, err := h.engine.BrowseDirs(path)
+		if err != nil {
+			writeJSONError(w, http.StatusBadRequest, "invalid_path", err.Error())
+			return
+		}
+		for _, d := range dirs {
+			out = append(out, entry{Name: filepath.Base(d), Path: d})
+		}
+	}
+	w.Header().Set("Content-Type", "application/json")
+	_ = json.NewEncoder(w).Encode(map[string]interface{}{"path": path, "dirs": out})
 }
 
 // Stop cancels an in-progress scan.

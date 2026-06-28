@@ -1,6 +1,7 @@
 <script lang="ts">
   import { onMount, onDestroy } from 'svelte';
   import { api } from '../api/client';
+  import TreeNode from '../lib/TreeNode.svelte';
 
   interface Status {
     is_running: boolean;
@@ -23,6 +24,13 @@
   let error = '';
   let timer: ReturnType<typeof setInterval>;
 
+  // Directory picker (limited to media roots by the server).
+  let roots: { name: string; path: string }[] = [];
+  let selectedPath = '';
+  function pick(p: string) {
+    selectedPath = selectedPath === p ? '' : p; // toggle off if re-clicked
+  }
+
   async function loadStatus() {
     try {
       status = await api.get<Status>('/admin/scan/status');
@@ -33,8 +41,14 @@
   async function loadFailed() {
     failed = (await api.get<{ data: Failed[] }>('/admin/failed-files')).data ?? [];
   }
-  async function start() {
-    await api.post('/admin/scan/start');
+  async function loadRoots() {
+    roots = (await api.get<{ dirs: { name: string; path: string }[] }>('/admin/scan/browse')).dirs ?? [];
+  }
+  async function start(type: 'audio' | 'video' | 'all') {
+    const q: Record<string, string> = {};
+    if (type !== 'all') q.type = type;
+    if (selectedPath) q.path = selectedPath;
+    await api.post('/admin/scan/start?' + new URLSearchParams(q).toString());
     await loadStatus();
   }
   async function stop() {
@@ -53,6 +67,7 @@
   onMount(() => {
     loadStatus();
     loadFailed();
+    loadRoots();
     timer = setInterval(loadStatus, 2000);
   });
   onDestroy(() => clearInterval(timer));
@@ -70,8 +85,27 @@
         : 'простаивает'}
     </p>
     <p class="muted">Ошибок: {status.failed_count}</p>
+
+    <div class="picker">
+      <p class="muted">
+        Папка: {selectedPath || 'вся медиатека'}
+        {#if selectedPath}<button class="link" on:click={() => (selectedPath = '')}>сбросить</button>{/if}
+      </p>
+      <div class="tree">
+        {#each roots as r (r.path)}
+          <TreeNode name={r.name} path={r.path} {selectedPath} onSelect={pick} />
+        {/each}
+      </div>
+    </div>
+
     <div class="bar">
-      <button class="primary" on:click={start} disabled={status.is_running}>Запустить</button>
+      <button class="primary" on:click={() => start('audio')} disabled={status.is_running}
+        >Сканировать аудио</button
+      >
+      <button class="primary" on:click={() => start('video')} disabled={status.is_running}
+        >Сканировать видео</button
+      >
+      <button on:click={() => start('all')} disabled={status.is_running}>Всё</button>
       <button on:click={stop} disabled={!status.is_running}>Остановить</button>
     </div>
   </div>
@@ -104,6 +138,23 @@
   .bar {
     display: flex;
     gap: 0.5rem;
+    flex-wrap: wrap;
+  }
+  .picker {
+    margin: 0.5rem 0;
+  }
+  .tree {
+    max-height: 240px;
+    overflow: auto;
+    border: 1px solid var(--border);
+    border-radius: 6px;
+    padding: 0.5rem;
+  }
+  .link {
+    border: none;
+    background: none;
+    color: var(--accent);
+    cursor: pointer;
   }
   table {
     width: 100%;

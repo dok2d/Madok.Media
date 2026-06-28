@@ -7,6 +7,8 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"sort"
+	"strings"
 	"sync"
 	"time"
 
@@ -236,7 +238,7 @@ func (e *Engine) runLoop(ctx context.Context) {
 		e.log.Info("resuming interrupted scan", "root", root)
 		incremental = true
 	}
-	if err := e.runScan(ctx, incremental); err != nil {
+	if err := e.runScan(ctx, ScanOpts{Incremental: incremental}); err != nil {
 		e.log.Error("initial scan failed", "error", err)
 	}
 
@@ -248,16 +250,69 @@ func (e *Engine) runLoop(ctx context.Context) {
 			return
 		case t := <-ticker.C:
 			e.log.Info("periodic scan triggered", "time", t.Format(time.RFC3339))
-			if err := e.runScan(ctx, true); err != nil {
+			if err := e.runScan(ctx, ScanOpts{Incremental: true}); err != nil {
 				e.log.Error("periodic scan failed", "error", err)
 			}
 		}
 	}
 }
 
-// RunOnce triggers a manual scan. incremental=false forces a full re-index.
+// RunOnce triggers a manual full scan of both roots.
 func (e *Engine) RunOnce(ctx context.Context, incremental bool) error {
-	return e.runScan(ctx, incremental)
+	return e.runScan(ctx, ScanOpts{Incremental: incremental})
+}
+
+// RunScan triggers a manual scan with explicit options (kind/path selection).
+func (e *Engine) RunScan(ctx context.Context, opts ScanOpts) error {
+	return e.runScan(ctx, opts)
+}
+
+// Roots returns the configured media roots (for the directory-picker UI).
+func (e *Engine) Roots() []mediaRoot {
+	var out []mediaRoot
+	if e.cfg.AudioRoot != "" {
+		out = append(out, mediaRoot{Name: "audio", Path: e.cfg.AudioRoot})
+	}
+	if e.cfg.VideoRoot != "" {
+		out = append(out, mediaRoot{Name: "video", Path: e.cfg.VideoRoot})
+	}
+	return out
+}
+
+// UnderAnyRoot reports whether path is within a configured media root.
+func (e *Engine) UnderAnyRoot(path string) bool {
+	return pathUnder(path, e.cfg.AudioRoot) || pathUnder(path, e.cfg.VideoRoot)
+}
+
+// BrowseDirs lists immediate subdirectories of dir, restricted to media roots
+// (prevents browsing the rest of the container filesystem).
+func (e *Engine) BrowseDirs(dir string) ([]string, error) {
+	clean := filepath.Clean(dir)
+	if !e.UnderAnyRoot(clean) {
+		return nil, fmt.Errorf("path outside media roots")
+	}
+	entries, err := os.ReadDir(clean)
+	if err != nil {
+		return nil, err
+	}
+	dirs := []string{}
+	for _, en := range entries {
+		if en.IsDir() && !strings.HasPrefix(en.Name(), ".") {
+			dirs = append(dirs, filepath.Join(clean, en.Name()))
+		}
+	}
+	sort.Strings(dirs)
+	return dirs, nil
+}
+
+// pathUnder reports whether p is root or lives inside root (slash-normalised).
+func pathUnder(p, root string) bool {
+	if root == "" {
+		return false
+	}
+	p = filepath.ToSlash(filepath.Clean(p))
+	root = filepath.ToSlash(filepath.Clean(root))
+	return p == root || strings.HasPrefix(p, strings.TrimRight(root, "/")+"/")
 }
 
 // isCatalogEmpty reports whether there is no indexed media yet.
@@ -276,7 +331,27 @@ func (e *Engine) isCatalogEmpty(ctx context.Context) bool {
 
 // ──────────────── Core scanning logic ────────────────
 
-func (e *Engine) runScan(parentCtx context.Context, incremental bool) error {
+// ScanOpts selects what a scan covers. Zero value = full scan of both roots.
+type ScanOpts struct {
+	Incremental bool
+	Kinds       []string // subset of {"audio","video"}; empty = both
+	Path        string   // optional subdirectory; only its subtree is scanned
+}
+
+func (e *Engine) wantKind(opts ScanOpts, name string) bool {
+	if len(opts.Kinds) == 0 {
+		return true
+	}
+	for _, k := range opts.Kinds {
+		if k == name {
+			return true
+		}
+	}
+	return false
+}
+
+func (e *Engine) runScan(parentCtx context.Context, opts ScanOpts) error {
+	incremental := opts.Incremental
 	// Per-scan cancellable context so the Stop endpoint can interrupt cleanly.
 	ctx, cancel := context.WithCancel(parentCtx)
 	defer cancel()
@@ -302,7 +377,7 @@ func (e *Engine) runScan(parentCtx context.Context, incremental bool) error {
 		_ = e.persistScanState(parentCtx, "", false, 100.0)
 	}()
 
-	e.log.Info("scan started", "incremental", incremental)
+	e.log.Info("scan started", "incremental", incremental, "kinds", opts.Kinds, "path", opts.Path)
 
 	rootDirs := []mediaRoot{
 		{Name: "audio", Path: e.cfg.AudioRoot},
@@ -310,17 +385,29 @@ func (e *Engine) runScan(parentCtx context.Context, incremental bool) error {
 	}
 
 	for _, root := range rootDirs {
-		if root.Path == "" {
-			continue
-		}
-		if _, err := os.Stat(root.Path); os.IsNotExist(err) {
-			e.log.Warn("media root does not exist, skipping", "root", root.Name)
+		if root.Path == "" || !e.wantKind(opts, root.Name) {
 			continue
 		}
 
-		files, err := walkWithEmptyFilter(root.Path, e.log)
+		// Optionally limit the scan to a subdirectory (must be under this root).
+		walkRoot := root.Path
+		subdir := false
+		if opts.Path != "" {
+			if !pathUnder(opts.Path, root.Path) {
+				continue // the chosen path doesn't belong to this root
+			}
+			walkRoot = opts.Path
+			subdir = true
+		}
+
+		if _, err := os.Stat(walkRoot); os.IsNotExist(err) {
+			e.log.Warn("scan path does not exist, skipping", "root", root.Name, "path", walkRoot)
+			continue
+		}
+
+		files, err := walkWithEmptyFilter(walkRoot, e.log)
 		if err != nil {
-			return fmt.Errorf("walk %s: %w", root.Path, err)
+			return fmt.Errorf("walk %s: %w", walkRoot, err)
 		}
 
 		e.mu.Lock()
@@ -331,8 +418,11 @@ func (e *Engine) runScan(parentCtx context.Context, incremental bool) error {
 
 		// Mark files that vanished from disk as deleted BEFORE processing, so a
 		// moved file (seen as new below) can match its now-soft-deleted row by
-		// hash_head and be treated as a rename rather than a fresh insert.
-		e.removeDeletedFiles(ctx, root.Name)
+		// hash_head and be treated as a rename. Skip for subdir scans — they must
+		// not soft-delete everything outside the chosen subtree.
+		if !subdir {
+			e.removeDeletedFiles(ctx, root.Name)
+		}
 
 		total := len(files)
 		e.log.Info("scanning directory", "root", root.Name, "file_count", total)

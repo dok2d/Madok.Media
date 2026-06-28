@@ -231,6 +231,7 @@ func main() {
 			r.Use(authHandler.RequireAuth)
 			r.Use(authHandler.RequireAdmin)
 			r.Get("/api/v1/admin/scan/status", scannerHandler.Status)
+			r.Get("/api/v1/admin/scan/browse", scannerHandler.Browse)
 			r.Post("/api/v1/admin/scan/start", scannerHandler.Start)
 			r.Post("/api/v1/admin/scan/stop", scannerHandler.Stop)
 		})
