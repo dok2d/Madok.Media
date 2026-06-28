@@ -1,55 +1,97 @@
 <script lang="ts">
-  import { onMount } from 'svelte';
+  import { querystring, push } from 'svelte-spa-router';
   import { api } from '../api/client';
   import type { ListResponse, Track } from '../api/types';
-  import { playQueue } from '../audio/engine';
+  import { engine } from '../audio/engine';
+  import TrackList from '../lib/TrackList.svelte';
+  import { parseQuery, buildHash } from '../lib/url';
 
   let tracks: Track[] = [];
   let error = '';
+  let loading = false;
+  let sort = 'title';
+  let order = 'asc';
+  let bpmFrom = '';
+  let bpmTo = '';
 
-  onMount(async () => {
+  // Re-load whenever the query string changes (shareable URLs).
+  $: load($querystring ?? '');
+
+  async function load(qs: string) {
+    const q = parseQuery(qs);
+    sort = q.sort ?? 'title';
+    order = q.order ?? 'asc';
+    bpmFrom = q.bpm_from ?? '';
+    bpmTo = q.bpm_to ?? '';
+    loading = true;
+    error = '';
     try {
-      const res = await api.get<ListResponse<Track>>('/tracks', { limit: 100 });
+      const res = await api.get<ListResponse<Track>>('/tracks', {
+        limit: 200,
+        sort,
+        order,
+        bpm_from: bpmFrom,
+        bpm_to: bpmTo,
+      });
       tracks = res.data ?? [];
     } catch (e) {
       error = (e as Error).message;
+    } finally {
+      loading = false;
     }
-  });
+  }
+
+  function apply() {
+    push(buildHash('/music/tracks', { sort, order, bpm_from: bpmFrom, bpm_to: bpmTo }).slice(1));
+  }
 </script>
 
-<h1>Треки</h1>
+<div class="head">
+  <h1>Треки</h1>
+  <div class="filters">
+    <select bind:value={sort} on:change={apply}>
+      <option value="title">По названию</option>
+      <option value="recently_added">Недавно добавленные</option>
+      <option value="bpm">По BPM</option>
+    </select>
+    <select bind:value={order} on:change={apply}>
+      <option value="asc">↑</option>
+      <option value="desc">↓</option>
+    </select>
+    <input type="number" placeholder="BPM от" bind:value={bpmFrom} on:change={apply} />
+    <input type="number" placeholder="BPM до" bind:value={bpmTo} on:change={apply} />
+    <button class="primary" on:click={() => engine.playQueue(tracks, 0)} disabled={!tracks.length}
+      >▶ Всё</button
+    >
+  </div>
+</div>
+
 {#if error}<p class="err">{error}</p>{/if}
-<table>
-  <tbody>
-    {#each tracks as t, i}
-      <tr>
-        <td><button class="link" on:click={() => playQueue(tracks, i)}>▶</button></td>
-        <td>{t.title}</td>
-        <td class="muted">{t.artist_name ?? ''}</td>
-        <td class="muted">{t.album_title ?? ''}</td>
-      </tr>
-    {/each}
-  </tbody>
-</table>
+{#if loading}<p class="muted">Загрузка…</p>{:else}<TrackList
+    {tracks}
+    on:changed={() => load($querystring ?? '')}
+  />{/if}
 
 <style>
+  .head {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 0.5rem;
+  }
+  .filters {
+    display: flex;
+    gap: 0.5rem;
+    align-items: center;
+  }
+  .filters input {
+    width: 6rem;
+  }
   .err {
     color: var(--danger);
   }
   .muted {
     color: var(--text-secondary);
-  }
-  table {
-    width: 100%;
-    border-collapse: collapse;
-  }
-  td {
-    padding: 0.35rem 0.5rem;
-    border-bottom: 1px solid var(--border);
-  }
-  .link {
-    border: none;
-    background: none;
-    color: var(--accent);
   }
 </style>

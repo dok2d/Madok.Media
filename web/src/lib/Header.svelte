@@ -1,24 +1,76 @@
 <script lang="ts">
+  import { onMount } from 'svelte';
   import { push } from 'svelte-spa-router';
   import { theme, setTheme, type Theme } from '../stores/theme';
   import { user } from '../stores/auth';
+  import { api } from '../api/client';
+  import { register } from '../stores/hotkeys';
 
   let q = '';
+  let input: HTMLInputElement;
+  let suggestions: string[] = [];
+  let open = false;
+  let debounce: ReturnType<typeof setTimeout>;
+
+  function onInput() {
+    clearTimeout(debounce);
+    debounce = setTimeout(async () => {
+      if (q.trim().length < 2) {
+        suggestions = [];
+        open = false;
+        return;
+      }
+      try {
+        const res = await api.get<{ suggestions: string[] }>('/search/suggest', { q: q.trim() });
+        suggestions = res.suggestions ?? [];
+        open = suggestions.length > 0;
+      } catch {
+        suggestions = [];
+      }
+    }, 300);
+  }
+
+  function go(query: string) {
+    open = false;
+    if (query.trim()) push('/search?q=' + encodeURIComponent(query.trim()));
+  }
   function submitSearch(e: Event) {
     e.preventDefault();
-    if (q.trim()) push('/search?q=' + encodeURIComponent(q.trim()));
+    go(q);
   }
+
   function cycleTheme() {
     const order: Theme[] = ['light', 'dark', 'system'];
-    const idx = order.indexOf($theme);
-    setTheme(order[(idx + 1) % order.length]);
+    setTheme(order[(order.indexOf($theme) + 1) % order.length]);
   }
+
+  onMount(() => {
+    const off = register('global', '/', () => input?.focus());
+    return off;
+  });
 </script>
 
 <header class="header">
   <a class="logo" href="#/music">♪ Media</a>
-  <form class="search" on:submit={submitSearch}>
-    <input type="search" placeholder="Поиск…" bind:value={q} aria-label="Поиск" data-testid="global-search" />
+  <form class="search" on:submit={submitSearch} autocomplete="off">
+    <input
+      bind:this={input}
+      type="search"
+      placeholder="Поиск… ( / )"
+      bind:value={q}
+      on:input={onInput}
+      on:focus={() => (open = suggestions.length > 0)}
+      aria-label="Поиск"
+      data-testid="global-search"
+    />
+    {#if open}
+      <div class="suggest card">
+        {#each suggestions as s}
+          <button type="button" on:click={() => go(s)}>{s}</button>
+        {/each}
+        <button type="button" class="all" on:click={() => go(q)}>Все результаты «{q}»</button>
+      </div>
+    {/if}
   </form>
   <div class="right">
     <button on:click={cycleTheme} title="Тема: {$theme}">
@@ -44,9 +96,37 @@
   }
   .search {
     flex: 1;
+    position: relative;
   }
   .search input {
     width: min(480px, 100%);
+  }
+  .suggest {
+    position: absolute;
+    top: 100%;
+    left: 0;
+    width: min(480px, 100%);
+    z-index: 20;
+    display: flex;
+    flex-direction: column;
+    padding: 0.25rem;
+    margin-top: 0.25rem;
+  }
+  .suggest button {
+    text-align: left;
+    background: none;
+    border: none;
+    padding: 0.4rem 0.5rem;
+    color: var(--text-primary);
+    cursor: pointer;
+    border-radius: 4px;
+  }
+  .suggest button:hover {
+    background: var(--bg-secondary);
+  }
+  .suggest .all {
+    border-top: 1px solid var(--border);
+    color: var(--accent);
   }
   .right {
     display: flex;

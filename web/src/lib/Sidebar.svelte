@@ -24,6 +24,8 @@
     {
       title: 'Моё',
       items: [
+        { href: '#/favorites/tracks', label: 'Избранное' },
+        { href: '#/dislikes/tracks', label: 'Дизлайкнутое' },
         { href: '#/playlists', label: 'Плейлисты' },
         { href: '#/profile', label: 'Профиль' },
       ],

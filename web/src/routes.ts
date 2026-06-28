@@ -16,6 +16,8 @@ import SeriesList from './routes/SeriesList.svelte';
 import SeriesDetail from './routes/SeriesDetail.svelte';
 import EpisodeDetail from './routes/EpisodeDetail.svelte';
 import Search from './routes/Search.svelte';
+import Favorites from './routes/Favorites.svelte';
+import Dislikes from './routes/Dislikes.svelte';
 import Playlists from './routes/Playlists.svelte';
 import PlaylistDetail from './routes/PlaylistDetail.svelte';
 import Profile from './routes/Profile.svelte';
@@ -40,6 +42,8 @@ export const routes: Record<string, ComponentType> = {
   '/video/series/:id': SeriesDetail,
   '/video/episodes/:id': EpisodeDetail,
   '/search': Search,
+  '/favorites/tracks': Favorites,
+  '/dislikes/tracks': Dislikes,
   '/playlists': Playlists,
   '/playlists/:id': PlaylistDetail,
   '/profile': Profile,

@@ -2,7 +2,8 @@
   import { onMount } from 'svelte';
   import { api } from '../api/client';
   import type { Album, Track } from '../api/types';
-  import { playQueue } from '../audio/engine';
+  import { engine } from '../audio/engine';
+  import TrackList from '../lib/TrackList.svelte';
 
   export let params: { id?: string } = {};
 
@@ -23,17 +24,23 @@
 
 {#if error}<p class="err">{error}</p>{/if}
 {#if album}
-  <h1>{album.title}</h1>
-  <p class="muted">
-    {album.artist_name ?? ''}{#if album.year}
-      · {album.year}{/if}
-  </p>
-  <button class="primary" on:click={() => playQueue(tracks, 0)} disabled={!tracks.length}>▶ Слушать</button>
-  <ol>
-    {#each tracks as t, i}
-      <li><button class="link" on:click={() => playQueue(tracks, i)}>{t.title}</button></li>
-    {/each}
-  </ol>
+  <div class="header">
+    {#if album.id}<img class="cover" src={`/api/v1/covers/${album.id}?size=512`} alt="" />{/if}
+    <div>
+      <h1>{album.title}</h1>
+      <p class="muted">
+        {album.artist_name ?? ''}{#if album.year}
+          · {album.year}{/if}
+      </p>
+      <div class="actions">
+        <button class="primary" on:click={() => engine.playQueue(tracks, 0)} disabled={!tracks.length}
+          >▶ Воспроизвести</button
+        >
+        <button on:click={() => engine.appendToQueue(tracks)} disabled={!tracks.length}>В очередь</button>
+      </div>
+    </div>
+  </div>
+  <TrackList {tracks} />
 {/if}
 
 <style>
@@ -43,10 +50,21 @@
   .muted {
     color: var(--text-secondary);
   }
-  .link {
-    border: none;
-    background: none;
-    color: var(--text-primary);
-    cursor: pointer;
+  .header {
+    display: flex;
+    gap: 1rem;
+    margin-bottom: 1rem;
+    align-items: flex-end;
+  }
+  .cover {
+    width: 160px;
+    height: 160px;
+    border-radius: 8px;
+    object-fit: cover;
+  }
+  .actions {
+    display: flex;
+    gap: 0.5rem;
+    margin-top: 0.5rem;
   }
 </style>
