@@ -1,6 +1,7 @@
 package scanner
 
 import (
+	"bytes"
 	"encoding/json"
 	"fmt"
 	"os/exec"
@@ -122,12 +123,20 @@ type chapterItem struct {
 // ──────────────── Probe execution ────────────────
 
 func probeFile(path string) (*probeResult, error) {
-	cmd := exec.Command("ffprobe", "-v", "quiet", "-print_format", "json",
+	// -v error (not quiet) so genuine failures surface; capture stderr separately
+	// from stdout so the JSON document stays parseable.
+	cmd := exec.Command("ffprobe", "-v", "error", "-print_format", "json",
 		"-show_format", "-show_streams", "-show_chapters", path)
 
-	out, err := cmd.CombinedOutput()
+	var stderr bytes.Buffer
+	cmd.Stderr = &stderr
+	out, err := cmd.Output()
 	if err != nil {
-		return nil, fmt.Errorf("ffprobe %s: %w [output: %s]", path, err, truncate(string(out), 256))
+		msg := strings.TrimSpace(stderr.String())
+		if msg == "" {
+			msg = "(no stderr)"
+		}
+		return nil, fmt.Errorf("ffprobe %s: %w [%s]", path, err, truncate(msg, 256))
 	}
 
 	var result probeResult
