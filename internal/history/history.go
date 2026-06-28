@@ -1,0 +1,134 @@
+// Package history implements stage 13: listening-event recording, cross-session
+// resume state (audio queue + per-video position), and watched marking.
+package history
+
+import (
+	"context"
+	"encoding/json"
+	"log/slog"
+
+	"github.com/jackc/pgx/v5/pgxpool"
+)
+
+type Store struct {
+	pool *pgxpool.Pool
+	log  *slog.Logger
+}
+
+func NewStore(pool *pgxpool.Pool, log *slog.Logger) *Store {
+	return &Store{pool: pool, log: log}
+}
+
+// Completed reports whether played time crosses the 90% threshold (SPEC §13).
+func Completed(playedSeconds, durationSeconds float64) bool {
+	return durationSeconds > 0 && playedSeconds >= 0.9*durationSeconds
+}
+
+func nullStr(s string) interface{} {
+	if s == "" {
+		return nil
+	}
+	return s
+}
+
+func (s *Store) startEvent(ctx context.Context, uid, trackID, ctxType, ctxID string) (string, error) {
+	var id string
+	err := s.pool.QueryRow(ctx, `
+		INSERT INTO listening_events (user_id, track_id, context_type, context_id, played_seconds, completed)
+		VALUES ($1, $2, $3, $4, 0, false) RETURNING id`,
+		uid, trackID, nullStr(ctxType), nullStr(ctxID)).Scan(&id)
+	return id, err
+}
+
+func (s *Store) progressEvent(ctx context.Context, uid, eventID string, played float64) error {
+	_, err := s.pool.Exec(ctx,
+		`UPDATE listening_events SET played_seconds=$3 WHERE id=$1 AND user_id=$2`, eventID, uid, played)
+	return err
+}
+
+func (s *Store) completeEvent(ctx context.Context, uid, eventID string, played float64) error {
+	// Determine completion from the track's duration.
+	var dur *float64
+	_ = s.pool.QueryRow(ctx, `
+		SELECT t.duration_seconds FROM listening_events le JOIN tracks t ON t.id = le.track_id
+		WHERE le.id=$1`, eventID).Scan(&dur)
+	completed := false
+	if dur != nil {
+		completed = Completed(played, *dur)
+	}
+	_, err := s.pool.Exec(ctx,
+		`UPDATE listening_events SET played_seconds=$3, completed=$4 WHERE id=$1 AND user_id=$2`,
+		eventID, uid, played, completed)
+	return err
+}
+
+// ── Audio resume ───────────────────────────────────────────────────
+
+type AudioResume struct {
+	Queue           json.RawMessage `json:"queue"`
+	ActiveIndex     int             `json:"active_index"`
+	PositionSeconds float64         `json:"position_seconds"`
+}
+
+func (s *Store) getResumeAudio(ctx context.Context, uid string) (*AudioResume, error) {
+	var r AudioResume
+	var queue []byte
+	err := s.pool.QueryRow(ctx,
+		`SELECT queue, active_index, position_seconds FROM resume_positions WHERE user_id=$1`, uid).
+		Scan(&queue, &r.ActiveIndex, &r.PositionSeconds)
+	if err != nil {
+		return &AudioResume{Queue: json.RawMessage("[]"), ActiveIndex: -1}, nil
+	}
+	if queue == nil {
+		queue = []byte("[]")
+	}
+	r.Queue = queue
+	return &r, nil
+}
+
+func (s *Store) putResumeAudio(ctx context.Context, uid string, r AudioResume) error {
+	q := r.Queue
+	if len(q) == 0 {
+		q = json.RawMessage("[]")
+	}
+	_, err := s.pool.Exec(ctx, `
+		INSERT INTO resume_positions (user_id, queue, active_index, position_seconds, updated_at)
+		VALUES ($1, $2, $3, $4, now())
+		ON CONFLICT (user_id) DO UPDATE SET
+			queue=EXCLUDED.queue, active_index=EXCLUDED.active_index,
+			position_seconds=EXCLUDED.position_seconds, updated_at=now()`,
+		uid, []byte(q), r.ActiveIndex, r.PositionSeconds)
+	return err
+}
+
+// ── Video resume ───────────────────────────────────────────────────
+
+func (s *Store) getResumeVideo(ctx context.Context, uid, mtype, mid string) (float64, error) {
+	var pos float64
+	err := s.pool.QueryRow(ctx,
+		`SELECT position_seconds FROM video_resume_positions WHERE user_id=$1 AND media_type=$2 AND media_id=$3`,
+		uid, mtype, mid).Scan(&pos)
+	if err != nil {
+		return 0, nil
+	}
+	return pos, nil
+}
+
+func (s *Store) putResumeVideo(ctx context.Context, uid, mtype, mid string, pos float64) error {
+	_, err := s.pool.Exec(ctx, `
+		INSERT INTO video_resume_positions (user_id, media_type, media_id, position_seconds, updated_at)
+		VALUES ($1,$2,$3,$4,now())
+		ON CONFLICT (user_id, media_type, media_id) DO UPDATE SET
+			position_seconds=EXCLUDED.position_seconds, updated_at=now()`,
+		uid, mtype, mid, pos)
+	return err
+}
+
+func (s *Store) markWatched(ctx context.Context, uid, episodeID string, pos float64) error {
+	_, err := s.pool.Exec(ctx, `
+		INSERT INTO watched_episodes (user_id, episode_id, watched_at, position_seconds)
+		VALUES ($1,$2,now(),$3)
+		ON CONFLICT (user_id, episode_id) DO UPDATE SET watched_at=now(), position_seconds=EXCLUDED.position_seconds`,
+		uid, episodeID, pos)
+	return err
+}

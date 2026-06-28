@@ -19,6 +19,7 @@ import (
 	"github.com/dok/streaming-media-service/internal/config"
 	"github.com/dok/streaming-media-service/internal/db"
 	"github.com/dok/streaming-media-service/internal/handler"
+	"github.com/dok/streaming-media-service/internal/history"
 	"github.com/dok/streaming-media-service/internal/logging"
 	"github.com/dok/streaming-media-service/internal/metadata"
 	ratemw "github.com/dok/streaming-media-service/internal/middleware"
@@ -142,6 +143,15 @@ func main() {
 		pr.Use(authHandler.RequireAuth)
 		playlistStore.Routes(pr)
 	})
+
+	// History + resume (stage 13) — require a session.
+	historyStore := history.NewStore(appDB.Pool(), log)
+	router.Group(func(hr chi.Router) {
+		hr.Use(authHandler.RequireAuth)
+		historyStore.Routes(hr)
+	})
+	// Auto-create monthly listening_events partitions.
+	go db.RunPartitionMaintenance(cleanupCtx, appDB.Pool(), log)
 
 	// Frontend SPA (stage 07) — serves built assets with index.html fallback.
 	router.NotFound(webui.Handler(cfg.WebDir))

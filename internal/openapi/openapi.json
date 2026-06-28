@@ -228,6 +228,26 @@
     "/api/v1/video/thumbnails/{media_type}/{name}": {
       "get": { "tags": ["streaming"], "summary": "Sprite sheet (<id>.jpg) or scrubbing cues (<id>.vtt)", "security": [{"cookieAuth":[]},{"bearerAuth":[]}], "parameters": [{"name":"media_type","in":"path","required":true,"schema":{"type":"string"}},{"name":"name","in":"path","required":true,"schema":{"type":"string"}}], "responses": {"200":{"description":"JPEG or WebVTT"},"401":{"description":"Unauthorized"}} }
     },
+    "/api/v1/events/listening/start": {
+      "post": { "tags": ["history"], "summary": "Begin a listening event", "security": [{"cookieAuth":[]},{"bearerAuth":[]}], "responses": {"200":{"description":"event_id"},"401":{"description":"Unauthorized"}} }
+    },
+    "/api/v1/events/listening/{id}": {
+      "patch": { "tags": ["history"], "summary": "Report played_seconds (every 5s)", "security": [{"cookieAuth":[]},{"bearerAuth":[]}], "parameters": [{"name":"id","in":"path","required":true,"schema":{"type":"string"}}], "responses": {"204":{"description":"Updated"}} }
+    },
+    "/api/v1/events/listening/{id}/complete": {
+      "patch": { "tags": ["history"], "summary": "Finalise event (completed if ≥90%)", "security": [{"cookieAuth":[]},{"bearerAuth":[]}], "parameters": [{"name":"id","in":"path","required":true,"schema":{"type":"string"}}], "responses": {"204":{"description":"Completed"}} }
+    },
+    "/api/v1/users/me/resume/audio": {
+      "get": { "tags": ["history"], "summary": "Last saved audio queue + position", "security": [{"cookieAuth":[]},{"bearerAuth":[]}], "responses": {"200":{"description":"OK"}} },
+      "put": { "tags": ["history"], "summary": "Save audio resume state", "security": [{"cookieAuth":[]},{"bearerAuth":[]}], "responses": {"204":{"description":"Saved"}} }
+    },
+    "/api/v1/users/me/resume/video/{type}/{id}": {
+      "get": { "tags": ["history"], "summary": "Last position for a video", "security": [{"cookieAuth":[]},{"bearerAuth":[]}], "parameters": [{"name":"type","in":"path","required":true,"schema":{"type":"string"}},{"name":"id","in":"path","required":true,"schema":{"type":"string"}}], "responses": {"200":{"description":"OK"}} },
+      "put": { "tags": ["history"], "summary": "Save video position", "security": [{"cookieAuth":[]},{"bearerAuth":[]}], "parameters": [{"name":"type","in":"path","required":true,"schema":{"type":"string"}},{"name":"id","in":"path","required":true,"schema":{"type":"string"}}], "responses": {"204":{"description":"Saved"}} }
+    },
+    "/api/v1/episodes/{id}/watched": {
+      "post": { "tags": ["history"], "summary": "Mark an episode watched", "security": [{"cookieAuth":[]},{"bearerAuth":[]}], "parameters": [{"name":"id","in":"path","required":true,"schema":{"type":"string"}}], "responses": {"200":{"description":"OK"}} }
+    },
     "/api/v1/covers/{id}": {
       "get": {
         "tags": ["covers"],

@@ -198,7 +198,7 @@ func (s *Store) sectionMostPlayed(w http.ResponseWriter, r *http.Request) {
 	limit := clampLimit(atoiOr(r.URL.Query().Get("limit"), 50))
 	uid := userID(r)
 	rows, err := s.pool.Query(r.Context(), trackSelect+`
-		JOIN (SELECT track_id, count(*) AS plays FROM listening_events WHERE user_id=$1 GROUP BY track_id) le
+		JOIN (SELECT track_id, count(*) AS plays FROM listening_events WHERE user_id=$1 AND completed=true GROUP BY track_id) le
 		  ON le.track_id = t.id
 		WHERE t.deleted_at IS NULL ORDER BY le.plays DESC LIMIT $2`, uid, limit)
 	if err != nil {

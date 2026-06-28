@@ -33,6 +33,7 @@
 
   onMount(() => {
     engine.attach(audioEl);
+    void engine.restoreSession();
     hotkeyContext.set('audio');
 
     const offs = [

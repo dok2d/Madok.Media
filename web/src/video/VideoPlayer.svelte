@@ -4,6 +4,7 @@
   import { hotkeyContext, register } from '../stores/hotkeys';
   import { selectAudioTrack, nextChapterTime, prevChapterTime, type Chapter } from './tracks';
   import { parseThumbnailVTT, thumbAt, type ThumbCue } from './thumbnails';
+  import { getVideoResume, putVideoResume, markWatched } from '../api/history';
   import type HlsJs from 'hls.js';
 
   export let mediaType: 'movie' | 'episode';
@@ -34,6 +35,11 @@
   let thumbCues: ThumbCue[] = [];
   let hover: { x: number; cue: ThumbCue } | null = null;
 
+  let resumeAt = 0;
+  let showResume = false;
+  let lastReport = 0;
+  let watchedSent = false;
+
   let hideTimer: ReturnType<typeof setTimeout>;
 
   async function loadData() {
@@ -55,7 +61,37 @@
     } catch {
       /* previews optional */
     }
+    try {
+      resumeAt = await getVideoResume(mediaType, mediaId);
+      showResume = resumeAt > 5;
+    } catch {
+      /* no resume */
+    }
     await attachSource();
+  }
+
+  function resumePlayback() {
+    showResume = false;
+    if (resumeAt > 0) video.currentTime = resumeAt;
+    video.play();
+  }
+  function startOver() {
+    showResume = false;
+    resumeAt = 0;
+    video.play();
+  }
+
+  function onTimeUpdate() {
+    position = video.currentTime;
+    const now = Date.now();
+    if (now - lastReport >= 5000) {
+      lastReport = now;
+      putVideoResume(mediaType, mediaId, position);
+    }
+    if (!watchedSent && mediaType === 'episode' && duration > 0 && position >= 0.9 * duration) {
+      watchedSent = true;
+      markWatched(mediaId);
+    }
   }
 
   async function attachSource() {
@@ -200,6 +236,7 @@
     hotkeyContext.set('audio');
     document.removeEventListener('fullscreenchange', onFsChange);
     clearTimeout(hideTimer);
+    if (video && position > 0) putVideoResume(mediaType, mediaId, position, true);
     if (hls) hls.destroy();
   });
 
@@ -220,7 +257,7 @@
     on:dblclick={toggleFullscreen}
     on:play={() => (playing = true)}
     on:pause={() => (playing = false)}
-    on:timeupdate={() => (position = video.currentTime)}
+    on:timeupdate={onTimeUpdate}
     on:loadedmetadata={() => {
       duration = video.duration;
       applyAudioPreference();
@@ -238,6 +275,18 @@
       />
     {/each}
   </video>
+
+  {#if showResume}
+    <div class="resume">
+      <div class="resume-box card">
+        <p>Продолжить с {fmt(resumeAt)}?</p>
+        <div class="resume-actions">
+          <button class="primary" on:click={resumePlayback}>Продолжить</button>
+          <button on:click={startOver}>С начала</button>
+        </div>
+      </div>
+    </div>
+  {/if}
 
   {#if showControls}
     <div class="bar">
@@ -365,6 +414,18 @@
     height: 100%;
     background: var(--accent);
     border-radius: 3px;
+  }
+  .resume {
+    position: absolute;
+    inset: 0;
+    display: grid;
+    place-items: center;
+    background: rgba(0, 0, 0, 0.4);
+  }
+  .resume-actions {
+    display: flex;
+    gap: 0.5rem;
+    margin-top: 0.5rem;
   }
   .thumb {
     position: absolute;

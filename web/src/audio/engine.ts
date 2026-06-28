@@ -13,6 +13,13 @@ import { player, persistVolume, EQ_BANDS, type PlayerState } from '../stores/pla
 import { masterGain, computeEffectiveEq, clampVolume } from './volume';
 import { replayGainLinear } from './replaygain';
 import { nextIndex, prevIndex, shuffleRest, restoreOrder } from './queue';
+import {
+  startListening,
+  progressListening,
+  completeListening,
+  putAudioResume,
+  getAudioResume,
+} from '../api/history';
 
 interface Deck {
   el: HTMLAudioElement;
@@ -30,6 +37,9 @@ class AudioEngine {
   private crossfading = false;
   private primary: HTMLAudioElement | null = null;
   private secondary: HTMLAudioElement | null = null;
+  private eventID: string | null = null; // active listening_events id
+  private lastReport = 0; // ms timestamp of last 5s report
+  private pendingSeek = 0; // seek target applied once metadata loads (resume)
 
   // attach wires the persistent primary <audio> (from Player.svelte) plus an
   // internal secondary element. Safe to call once.
@@ -44,6 +54,35 @@ class AudioEngine {
       el.addEventListener('timeupdate', () => this.onTimeUpdate(el));
       el.addEventListener('loadedmetadata', () => this.onMeta(el));
       el.addEventListener('ended', () => this.onEnded(el));
+    }
+
+    // Final state on tab close (SPEC §13): beacon the completion + resume.
+    const flush = () => {
+      const s = get(player);
+      if (this.eventID) completeListening(this.eventID, s.position, true);
+      if (s.queue.length > 0) putAudioResume(s.queue, s.activeIndex, s.position, true);
+    };
+    window.addEventListener('beforeunload', flush);
+    document.addEventListener('visibilitychange', () => {
+      if (document.visibilityState === 'hidden') flush();
+    });
+  }
+
+  // restoreSession reloads the last queue + position without autoplaying.
+  async restoreSession(): Promise<void> {
+    try {
+      const r = await getAudioResume();
+      if (!r.queue || r.queue.length === 0) return;
+      this.pendingSeek = r.position_seconds || 0;
+      player.update((s) => ({
+        ...s,
+        queue: r.queue,
+        originalQueue: r.queue,
+        activeIndex: r.active_index >= 0 ? r.active_index : 0,
+      }));
+      await this.loadActive(false);
+    } catch {
+      /* no saved session */
     }
   }
 
@@ -144,6 +183,15 @@ class AudioEngine {
     try {
       await this.activeDeck().el.play();
       player.update((s) => ({ ...s, isPlaying: true }));
+      // Begin a listening event lazily on first playback of the current track.
+      const t = currentTrack();
+      if (t && !this.eventID) {
+        try {
+          this.eventID = await startListening(t.id);
+        } catch {
+          /* history is best-effort */
+        }
+      }
     } catch {
       /* autoplay blocked until a gesture */
     }
@@ -281,6 +329,11 @@ class AudioEngine {
   // ── Internals ─────────────────────────────────────────────────────
 
   private async loadActive(autoplay: boolean): Promise<void> {
+    // Finalize the previous track's listening event before switching.
+    if (this.eventID) {
+      completeListening(this.eventID, get(player).position);
+      this.eventID = null;
+    }
     this.ensureGraph();
     const t = currentTrack();
     if (!t) return;
@@ -322,6 +375,10 @@ class AudioEngine {
   private onMeta(el: HTMLAudioElement): void {
     if (el !== this.activeDeck()?.el) return;
     player.update((s) => ({ ...s, duration: el.duration || 0 }));
+    if (this.pendingSeek > 0) {
+      el.currentTime = this.pendingSeek;
+      this.pendingSeek = 0;
+    }
   }
 
   private onTimeUpdate(el: HTMLAudioElement): void {
@@ -329,6 +386,15 @@ class AudioEngine {
     const pos = el.currentTime;
     player.update((s) => ({ ...s, position: pos }));
     this.maybePrefetch(pos, el.duration);
+
+    // Every ~5s: report progress + persist resume state (SPEC §13).
+    const nowMs = Date.now();
+    if (nowMs - this.lastReport >= 5000) {
+      this.lastReport = nowMs;
+      const s = get(player);
+      if (this.eventID) progressListening(this.eventID, pos);
+      if (s.queue.length > 0) putAudioResume(s.queue, s.activeIndex, pos);
+    }
   }
 
   private upcomingIndex(s: PlayerState): number {
