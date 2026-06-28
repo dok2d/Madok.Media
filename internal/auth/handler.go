@@ -94,14 +94,21 @@ func writeError(w http.ResponseWriter, status int, code, msg string) {
 }
 
 func (h *Handler) setSessionCookie(w http.ResponseWriter, token string) {
-	http.SetCookie(w, &http.Cookie{
+	c := &http.Cookie{
 		Name:     "session",
 		Value:    token,
 		Path:     "/",
 		HttpOnly: true,
 		Secure:   h.cfg.SessionCookieSecure,
 		SameSite: http.SameSiteLaxMode,
-	})
+	}
+	// Persist the cookie across browser restarts for the lifetime of the server
+	// session (Max-Age = SESSION_TTL). Without Max-Age it would be a session
+	// cookie cleared when the browser closes, defeating a long SESSION_TTL.
+	if h.cfg.SessionTTL > 0 {
+		c.MaxAge = int(h.cfg.SessionTTL.Seconds())
+	}
+	http.SetCookie(w, c)
 }
 
 func (h *Handler) clearSessionCookie(w http.ResponseWriter) {
