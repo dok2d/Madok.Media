@@ -285,13 +285,18 @@ func (e *Engine) processVideo(ctx context.Context, fi *FileInfo, incremental boo
 			return e.handleRename(ctx, table, id, fi)
 		}
 
-		seriesInfo, isSeriesEp := ParseSeriesPath(fi.Path, e.cfg.VideoRoot)
 		fi.Action = ActionNew
+		// A video under the AUDIO root is a music video (Music section), never a
+		// series episode.
+		if e.underAudioRoot(fi.Path) {
+			return e.insertMovie(ctx, fi, true)
+		}
+		seriesInfo, isSeriesEp := ParseSeriesPath(fi.Path, e.cfg.VideoRoot)
 		if isSeriesEp {
 			fi.Series = seriesInfo
 			return e.insertEpisode(ctx, fi)
 		}
-		return e.insertMovie(ctx, fi)
+		return e.insertMovie(ctx, fi, false)
 	}
 
 	if incremental && !existingMtime.IsZero() && existingMtime.Equal(fi.MTime) {
@@ -323,7 +328,17 @@ func (e *Engine) lookupVideo(ctx context.Context, dbPath string) (mediaType, med
 	return "", "", time.Time{}, false, nil
 }
 
-func (e *Engine) insertMovie(ctx context.Context, fi *FileInfo) error {
+// underAudioRoot reports whether a path lives under the configured audio root.
+func (e *Engine) underAudioRoot(path string) bool {
+	root := filepath.ToSlash(e.cfg.AudioRoot)
+	if root == "" {
+		return false
+	}
+	p := filepath.ToSlash(path)
+	return p == root || strings.HasPrefix(p, strings.TrimRight(root, "/")+"/")
+}
+
+func (e *Engine) insertMovie(ctx context.Context, fi *FileInfo, isMusicVideo bool) error {
 	info, err := ExtractVideoInfo(fi.Path)
 	if err != nil {
 		e.log.Warn("failed to extract video info", "file", fi.Path, "error", err)
@@ -343,14 +358,14 @@ func (e *Engine) insertMovie(ctx context.Context, fi *FileInfo) error {
 	dbPath := filepath.ToSlash(fi.Path)
 	var movieID string
 	err = e.pool.QueryRow(ctx, `
-		INSERT INTO movies (path, size, mtime, hash_head, title, year, duration_seconds, deleted_at)
-		VALUES ($1, $2, $3, $4, $5, $6, $7, NULL)
+		INSERT INTO movies (path, size, mtime, hash_head, title, year, duration_seconds, is_music_video, deleted_at)
+		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, NULL)
 		ON CONFLICT (path) DO UPDATE SET
 			size = EXCLUDED.size, mtime = EXCLUDED.mtime, hash_head = EXCLUDED.hash_head,
 			title = EXCLUDED.title, year = EXCLUDED.year, duration_seconds = EXCLUDED.duration_seconds,
-			updated_at = now(), deleted_at = NULL
+			is_music_video = EXCLUDED.is_music_video, updated_at = now(), deleted_at = NULL
 		RETURNING id`,
-		dbPath, fi.Size, fi.MTime, fi.HashHead, title, nullInt(year), info.Duration,
+		dbPath, fi.Size, fi.MTime, fi.HashHead, title, nullInt(year), info.Duration, isMusicVideo,
 	).Scan(&movieID)
 	if err != nil {
 		return fmt.Errorf("insert movie %s: %w", fi.Path, err)
@@ -441,8 +456,8 @@ func (e *Engine) updateVideo(ctx context.Context, mediaType, mediaID string, fi 
 		}
 		_, err = e.pool.Exec(ctx, `
 			UPDATE movies SET size=$1, mtime=$2, hash_head=$3, title=$4, duration_seconds=$5,
-				updated_at=now(), deleted_at=NULL WHERE id=$6`,
-			fi.Size, fi.MTime, fi.HashHead, title, info.Duration, mediaID)
+				is_music_video=$6, updated_at=now(), deleted_at=NULL WHERE id=$7`,
+			fi.Size, fi.MTime, fi.HashHead, title, info.Duration, e.underAudioRoot(fi.Path), mediaID)
 	case "episode":
 		if title == "" {
 			title = filenameWithoutExt(fi.Path)

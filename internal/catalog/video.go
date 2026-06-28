@@ -12,11 +12,26 @@ var movieSort = map[string]string{"title": "title", "year": "year", "recently_ad
 var seriesSort = map[string]string{"title": "title", "recently_added": "created_at", "": "title"}
 
 func (s *Store) listMovies(w http.ResponseWriter, r *http.Request) {
+	s.listMoviesFiltered(w, r, false) // Video section: real movies only
+}
+
+// listMusicVideos serves video files found under the audio root (Music section).
+func (s *Store) listMusicVideos(w http.ResponseWriter, r *http.Request) {
+	s.listMoviesFiltered(w, r, true)
+}
+
+func (s *Store) listMoviesFiltered(w http.ResponseWriter, r *http.Request, musicVideo bool) {
 	p := parseList(r, movieSort, "title")
 	ctx := r.Context()
 	q := r.URL.Query()
 
-	where, args := "WHERE deleted_at IS NULL", []interface{}{}
+	where := "WHERE deleted_at IS NULL"
+	if musicVideo {
+		where += " AND is_music_video = true"
+	} else {
+		where += " AND is_music_video = false"
+	}
+	args := []interface{}{}
 	if v := q.Get("genre_id"); v != "" {
 		args = append(args, v)
 		where += fmt.Sprintf(" AND genre_id = $%d", len(args))
