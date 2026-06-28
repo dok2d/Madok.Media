@@ -29,6 +29,7 @@ type AudioMetadata struct {
 	BPM             *int     // embedded BPM/TBPM tag if present
 	ReplayGainTrk   *float64 // REPLAYGAIN_TRACK_GAIN in dB
 	ReplayGainAlb   *float64 // REPLAYGAIN_ALBUM_GAIN in dB
+	HasCover        bool     // an embedded attached picture (cover art) is present
 }
 
 // VideoInfo extracted from a video file via ffprobe.
@@ -182,6 +183,10 @@ func ExtractAudioTags(path string) (*AudioMetadata, error) {
 	for i := range probe.Streams {
 		s := &probe.Streams[i]
 
+		if s.Disposition.AttachedPic != 0 || s.CodecType == "video" {
+			m.HasCover = true // embedded cover art (APIC / FLAC picture / cover stream)
+		}
+
 		switch s.CodecType {
 		case "audio":
 			if primaryStream == nil {
@@ -255,6 +260,25 @@ func ExtractAudioTags(path string) (*AudioMetadata, error) {
 	}
 
 	return m, nil
+}
+
+// ExtractEmbeddedCover returns the bytes of the first attached picture (cover
+// art) in the file, using ffmpeg to copy the embedded image stream to stdout.
+// Returns (nil, nil) when there is no usable cover.
+func ExtractEmbeddedCover(path string) ([]byte, error) {
+	cmd := exec.Command("ffmpeg", "-v", "error", "-i", path,
+		"-an", "-map", "0:v:0", "-c", "copy", "-frames:v", "1", "-f", "image2pipe", "-")
+	var stderr bytes.Buffer
+	cmd.Stderr = &stderr
+	out, err := cmd.Output()
+	if err != nil {
+		return nil, fmt.Errorf("ffmpeg cover extract %s: %w [%s]", path, err,
+			truncate(strings.TrimSpace(stderr.String()), 200))
+	}
+	if len(out) == 0 {
+		return nil, nil
+	}
+	return out, nil
 }
 
 // ──────────────── Video extraction ────────────────

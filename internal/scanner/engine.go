@@ -70,10 +70,18 @@ type FileInfo struct {
 
 // Engine orchestrates media scanning: periodic full scans, incremental updates,
 // rename detection, and progress tracking.
+// CoverSink stores embedded cover art extracted during scanning. *metadata.CoverStore
+// satisfies it; kept as an interface to avoid a scanner→metadata import cycle.
+type CoverSink interface {
+	Generate(id string, src []byte) error
+	Has(id string, size int) bool
+}
+
 type Engine struct {
-	cfg  Config
-	pool *pgxpool.Pool
-	log  *slog.Logger
+	cfg    Config
+	pool   *pgxpool.Pool
+	log    *slog.Logger
+	covers CoverSink // optional; set via SetCoverSink
 
 	mu          sync.Mutex
 	isRunning   bool
@@ -102,6 +110,9 @@ func NewEngine(cfg Config, pool *pgxpool.Pool, log *slog.Logger) (*Engine, error
 		done:            make(chan struct{}),
 	}, nil
 }
+
+// SetCoverSink wires the cover store so embedded album art is extracted on scan.
+func (e *Engine) SetCoverSink(c CoverSink) { e.covers = c }
 
 // ScanPath indexes a single media file (used by the inotify watcher). It is a
 // no-op for non-media files, files under a `.empty` subtree, or paths that no

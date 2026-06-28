@@ -217,6 +217,9 @@ func main() {
 	if err != nil {
 		log.Warn("scanner engine init failed", "error", err)
 	} else {
+		if coverStore != nil {
+			engine.SetCoverSink(coverStore) // extract embedded album art on scan
+		}
 		scannerHandler := scanner.NewHandler(engine, log)
 		router.Group(func(r chi.Router) {
 			r.Use(authHandler.RequireAuth)

@@ -120,8 +120,36 @@ func (e *Engine) insertNewTrack(ctx context.Context, fi *FileInfo) error {
 		return fmt.Errorf("insert track %s: %w", fi.Path, err)
 	}
 
+	e.maybeExtractCover(ctx, fi.Path, tags, albumID)
 	e.log.Debug("indexed audio file", "file", fi.Path, "title", tags.Title)
 	return nil
+}
+
+// maybeExtractCover pulls embedded album art from the file into the cover store
+// (once per album) and records it on the album. Best-effort; failures are logged.
+func (e *Engine) maybeExtractCover(ctx context.Context, path string, tags *AudioMetadata, albumID *string) {
+	if e.covers == nil || albumID == nil || tags == nil || !tags.HasCover {
+		return
+	}
+	if e.covers.Has(*albumID, 512) {
+		return // album already has a cover (this scan, a prior scan, or enrichment)
+	}
+	data, err := ExtractEmbeddedCover(path)
+	if err != nil || len(data) == 0 {
+		if err != nil {
+			e.log.Debug("embedded cover extract failed", "file", path, "error", err)
+		}
+		return
+	}
+	if err := e.covers.Generate(*albumID, data); err != nil {
+		e.log.Warn("embedded cover generate failed", "album", *albumID, "error", err)
+		return
+	}
+	if _, err := e.pool.Exec(ctx,
+		`UPDATE albums SET cover_path=$1, updated_at=now() WHERE id=$2 AND cover_path IS NULL`,
+		*albumID, *albumID); err != nil {
+		e.log.Warn("set album cover_path failed", "album", *albumID, "error", err)
+	}
 }
 
 func (e *Engine) updateTrack(ctx context.Context, fi *FileInfo) error {
@@ -166,6 +194,7 @@ func (e *Engine) updateTrack(ctx context.Context, fi *FileInfo) error {
 	if err != nil {
 		return fmt.Errorf("update track %s: %w", fi.Path, err)
 	}
+	e.maybeExtractCover(ctx, fi.Path, tags, albumID)
 	return nil
 }
 
