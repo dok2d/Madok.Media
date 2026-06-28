@@ -20,6 +20,7 @@ import (
 	"github.com/dok/streaming-media-service/internal/db"
 	"github.com/dok/streaming-media-service/internal/handler"
 	"github.com/dok/streaming-media-service/internal/history"
+	"github.com/dok/streaming-media-service/internal/lastfm"
 	"github.com/dok/streaming-media-service/internal/logging"
 	"github.com/dok/streaming-media-service/internal/metadata"
 	ratemw "github.com/dok/streaming-media-service/internal/middleware"
@@ -152,6 +153,17 @@ func main() {
 	})
 	// Auto-create monthly listening_events partitions.
 	go db.RunPartitionMaintenance(cleanupCtx, appDB.Pool(), log)
+
+	// Last.fm scrobbling (stage 14) — hooks into history; offline retry worker.
+	lastfmSvc := lastfm.NewService(appDB.Pool(), log, lastfm.NewClient(cfg.LastfmAPIKey, cfg.LastfmAPISecret), cfg.SessionCookieSecret)
+	historyStore.SetScrobbler(lastfmSvc)
+	router.Group(func(lr chi.Router) {
+		lr.Use(authHandler.RequireAuth)
+		lastfmSvc.Routes(lr)
+	})
+	if lastfmSvc.Enabled() {
+		go lastfmSvc.RunWorker(cleanupCtx)
+	}
 
 	// Frontend SPA (stage 07) — serves built assets with index.html fallback.
 	router.NotFound(webui.Handler(cfg.WebDir))

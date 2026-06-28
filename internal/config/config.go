@@ -45,6 +45,10 @@ type Config struct {
 
 	// Frontend (stage 07).
 	WebDir string `mapstructure:"web_dir"`
+
+	// Last.fm (stage 14).
+	LastfmAPIKey    string `mapstructure:"lastfm_api_key"`
+	LastfmAPISecret string `mapstructure:"lastfm_api_secret"`
 }
 
 func Load() *Config {
@@ -85,6 +89,9 @@ func Load() *Config {
 		HLSIdleTimeout: parseDuration(envOr("HLS_IDLE_TIMEOUT", "5m")),
 
 		WebDir: envOr("WEB_DIR", "./web/dist"),
+
+		LastfmAPIKey:    envOr("LASTFM_API_KEY", ""),
+		LastfmAPISecret: envOr("LASTFM_API_SECRET", ""),
 	}
 	return c
 }

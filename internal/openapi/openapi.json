@@ -245,6 +245,16 @@
       "get": { "tags": ["history"], "summary": "Last position for a video", "security": [{"cookieAuth":[]},{"bearerAuth":[]}], "parameters": [{"name":"type","in":"path","required":true,"schema":{"type":"string"}},{"name":"id","in":"path","required":true,"schema":{"type":"string"}}], "responses": {"200":{"description":"OK"}} },
       "put": { "tags": ["history"], "summary": "Save video position", "security": [{"cookieAuth":[]},{"bearerAuth":[]}], "parameters": [{"name":"type","in":"path","required":true,"schema":{"type":"string"}},{"name":"id","in":"path","required":true,"schema":{"type":"string"}}], "responses": {"204":{"description":"Saved"}} }
     },
+    "/api/v1/users/me/lastfm/status": {
+      "get": { "tags": ["lastfm"], "summary": "Last.fm connection status", "security": [{"cookieAuth":[]},{"bearerAuth":[]}], "responses": {"200":{"description":"{enabled, connected}"}} }
+    },
+    "/api/v1/users/me/lastfm/auth-url": {
+      "post": { "tags": ["lastfm"], "summary": "Get the Last.fm authorization URL", "security": [{"cookieAuth":[]},{"bearerAuth":[]}], "responses": {"200":{"description":"{url}"},"503":{"description":"Last.fm disabled"}} }
+    },
+    "/api/v1/users/me/lastfm/session": {
+      "post": { "tags": ["lastfm"], "summary": "Exchange request token for a session key", "security": [{"cookieAuth":[]},{"bearerAuth":[]}], "responses": {"200":{"description":"connected"},"502":{"description":"Last.fm error"}} },
+      "delete": { "tags": ["lastfm"], "summary": "Disconnect Last.fm", "security": [{"cookieAuth":[]},{"bearerAuth":[]}], "responses": {"200":{"description":"disconnected"}} }
+    },
     "/api/v1/episodes/{id}/watched": {
       "post": { "tags": ["history"], "summary": "Mark an episode watched", "security": [{"cookieAuth":[]},{"bearerAuth":[]}], "parameters": [{"name":"id","in":"path","required":true,"schema":{"type":"string"}}], "responses": {"200":{"description":"OK"}} }
     },

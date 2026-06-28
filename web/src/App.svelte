@@ -8,16 +8,27 @@
   import Header from './lib/Header.svelte';
   import Sidebar from './lib/Sidebar.svelte';
   import Player from './lib/Player.svelte';
+  import { api } from './api/client';
 
   const PUBLIC = ['/login', '/register'];
   function isPublic(loc: string): boolean {
     return PUBLIC.some((p) => loc === p || loc.startsWith(p + '/') || loc.startsWith(p + '?'));
   }
 
-  onMount(() => {
+  onMount(async () => {
     applyTheme($theme);
     installHotkeys();
-    bootstrap();
+    await bootstrap();
+    // Last.fm web-auth callback returns to "/" with ?token=...
+    const token = new URLSearchParams(window.location.search).get('token');
+    if (token) {
+      try {
+        await api.post('/users/me/lastfm/session', { token });
+      } catch {
+        /* ignore */
+      }
+      history.replaceState(null, '', window.location.pathname + window.location.hash);
+    }
   });
 
   // Route guard: redirect unauthenticated users to /login, and authenticated

@@ -6,18 +6,29 @@ import (
 	"context"
 	"encoding/json"
 	"log/slog"
+	"time"
 
 	"github.com/jackc/pgx/v5/pgxpool"
 )
 
+// Scrobbler receives audio play hooks (implemented by the lastfm service).
+type Scrobbler interface {
+	NowPlaying(ctx context.Context, userID, trackID string)
+	MaybeScrobble(ctx context.Context, userID, trackID string, playedSeconds float64, startedAt time.Time)
+}
+
 type Store struct {
-	pool *pgxpool.Pool
-	log  *slog.Logger
+	pool      *pgxpool.Pool
+	log       *slog.Logger
+	scrobbler Scrobbler
 }
 
 func NewStore(pool *pgxpool.Pool, log *slog.Logger) *Store {
 	return &Store{pool: pool, log: log}
 }
+
+// SetScrobbler wires an optional scrobbler (no-op if nil).
+func (s *Store) SetScrobbler(sc Scrobbler) { s.scrobbler = sc }
 
 // Completed reports whether played time crosses the 90% threshold (SPEC §13).
 func Completed(playedSeconds, durationSeconds float64) bool {
@@ -37,6 +48,9 @@ func (s *Store) startEvent(ctx context.Context, uid, trackID, ctxType, ctxID str
 		INSERT INTO listening_events (user_id, track_id, context_type, context_id, played_seconds, completed)
 		VALUES ($1, $2, $3, $4, 0, false) RETURNING id`,
 		uid, trackID, nullStr(ctxType), nullStr(ctxID)).Scan(&id)
+	if err == nil && s.scrobbler != nil {
+		s.scrobbler.NowPlaying(ctx, uid, trackID) // audio "now playing"
+	}
 	return id, err
 }
 
@@ -47,11 +61,14 @@ func (s *Store) progressEvent(ctx context.Context, uid, eventID string, played f
 }
 
 func (s *Store) completeEvent(ctx context.Context, uid, eventID string, played float64) error {
-	// Determine completion from the track's duration.
+	// Determine completion from the track's duration, and capture start time + track for scrobbling.
 	var dur *float64
+	var trackID string
+	var startedAt time.Time
 	_ = s.pool.QueryRow(ctx, `
-		SELECT t.duration_seconds FROM listening_events le JOIN tracks t ON t.id = le.track_id
-		WHERE le.id=$1`, eventID).Scan(&dur)
+		SELECT t.duration_seconds, le.track_id, le.started_at
+		FROM listening_events le JOIN tracks t ON t.id = le.track_id
+		WHERE le.id=$1`, eventID).Scan(&dur, &trackID, &startedAt)
 	completed := false
 	if dur != nil {
 		completed = Completed(played, *dur)
@@ -59,6 +76,9 @@ func (s *Store) completeEvent(ctx context.Context, uid, eventID string, played f
 	_, err := s.pool.Exec(ctx,
 		`UPDATE listening_events SET played_seconds=$3, completed=$4 WHERE id=$1 AND user_id=$2`,
 		eventID, uid, played, completed)
+	if err == nil && s.scrobbler != nil && trackID != "" {
+		s.scrobbler.MaybeScrobble(ctx, uid, trackID, played, startedAt)
+	}
 	return err
 }
 
