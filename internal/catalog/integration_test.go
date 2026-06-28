@@ -12,9 +12,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/dok/streaming-media-service/internal/auth"
-	"github.com/dok/streaming-media-service/internal/config"
-	"github.com/dok/streaming-media-service/internal/middleware"
+	"github.com/dok/madok-media/internal/auth"
+	"github.com/dok/madok-media/internal/config"
+	"github.com/dok/madok-media/internal/middleware"
 	"github.com/go-chi/chi/v5"
 	"github.com/golang-migrate/migrate/v4"
 	_ "github.com/golang-migrate/migrate/v4/database/postgres"

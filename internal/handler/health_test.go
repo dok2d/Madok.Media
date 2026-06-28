@@ -109,4 +109,3 @@ func TestReadyz_noPinger(t *testing.T) {
 		t.Errorf("status = %d, want 503 when no pinger configured", resp.StatusCode)
 	}
 }
-

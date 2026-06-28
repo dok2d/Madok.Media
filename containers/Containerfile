@@ -8,7 +8,7 @@ COPY go.mod go.sum ./
 RUN go mod download
 COPY . .
 # Pure-Go build (no cgo) → static binary that runs on alpine.
-RUN CGO_ENABLED=0 go build -o /streaming-media-service ./cmd/server
+RUN CGO_ENABLED=0 go build -o /madok-media ./cmd/server
 
 # ── Stage 2: frontend builder ──────────────────────────────────────
 FROM node:20.18.0-alpine3.20 AS webbuilder
@@ -35,7 +35,7 @@ RUN addgroup -g 1000 appuser && \
     adduser -u 1000 -G appuser -s /bin/sh -D appuser
 
 WORKDIR /app
-COPY --from=gobuilder /streaming-media-service /usr/local/bin/streaming-media-service
+COPY --from=gobuilder /madok-media /usr/local/bin/madok-media
 COPY migrations /app/migrations
 COPY --from=webbuilder /web/dist /app/web/dist
 
@@ -49,4 +49,4 @@ EXPOSE 8080
 HEALTHCHECK --interval=30s --timeout=3s --start-period=5s --retries=3 \
     CMD wget -qO- http://localhost:8080/healthz || exit 1
 
-ENTRYPOINT ["streaming-media-service"]
+ENTRYPOINT ["madok-media"]

@@ -1,6 +1,6 @@
 .PHONY: build run test clean migrate-up migrate-down docker-build docker-up docker-down lint
 
-APP_NAME := streaming-media-service
+APP_NAME := madok-media
 BUILD_DIR := /tmp/build
 
 build: ## Build the application binary
@@ -46,7 +46,7 @@ migrate-force: ## Force migration version (emergency only)
 
 # ── Docker / Podman helpers ───────────────────────────────────────────
 docker-build: ## Build podman image
-	podman build --tag streaming-media-service:latest -f containers/Containerfile ..
+	podman build --tag madok-media:latest -f containers/Containerfile ..
 
 docker-up: docker-build ## Start all services via compose
 	podman-compose -f containers/compose.yml up -d

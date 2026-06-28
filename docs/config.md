@@ -38,7 +38,7 @@
 | `API_RATE_LIMIT` | `600` | Общий лимит запросов к `/api/*` на IP в минуту. |
 | `ACCOUNT_LOCK_MAX` | `5` | Число неудачных логинов подряд до блокировки аккаунта. |
 | `ACCOUNT_LOCK_DURATION` | `15m` | Длительность блокировки аккаунта (Go duration). |
-| `BOOTSTRAP_ADMIN_USERNAME` | *(пусто)* | Имя первого админа. Для CLI `./server bootstrap-admin` или авто-bootstrap при старте (если админов ещё нет). |
+| `BOOTSTRAP_ADMIN_USERNAME` | *(пусто)* | Имя первого админа. Для CLI `madok-media bootstrap-admin` или авто-bootstrap при старте (если админов ещё нет). |
 | `BOOTSTRAP_ADMIN_PASSWORD` | *(пусто)* | Пароль первого админа. Если задан вместе с username — авто-bootstrap при старте; иначе CLI генерирует пароль. Мин. 12 символов. |
 
 ## Переменные БД (для compose.yml)

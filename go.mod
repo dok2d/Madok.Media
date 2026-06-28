@@ -1,4 +1,4 @@
-module github.com/dok/streaming-media-service
+module github.com/dok/madok-media
 
 go 1.22.5
 

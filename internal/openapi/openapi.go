@@ -25,7 +25,7 @@ const swaggerUI = `<!DOCTYPE html>
 <html lang="en">
 <head>
   <meta charset="UTF-8">
-  <title>Streaming Media Service — API docs</title>
+  <title>Madok.Media — API docs</title>
   <link rel="stylesheet" href="/api/v1/swagger/swagger-ui.css">
 </head>
 <body>

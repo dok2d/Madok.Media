@@ -75,7 +75,7 @@ type httpClient struct {
 func newHTTPClient(log *slog.Logger) *httpClient {
 	return &httpClient{
 		hc:        &http.Client{Timeout: 15 * time.Second},
-		userAgent: "streaming-media-service/1.0 (+https://example.com)",
+		userAgent: "madok-media/1.0 (+https://example.com)",
 		log:       log,
 	}
 }

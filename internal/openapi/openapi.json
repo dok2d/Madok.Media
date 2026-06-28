@@ -1,7 +1,7 @@
 {
   "openapi": "3.0.3",
   "info": {
-    "title": "Streaming Media Service API",
+    "title": "Madok.Media API",
     "version": "0.2.0",
     "description": "API for the self-hosted streaming media service. This document currently covers stage 02 (authentication, users, invites, settings). Full code-first generation via swaggo is scheduled for stage 05 (api-core)."
   },

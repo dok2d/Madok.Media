@@ -12,7 +12,7 @@
 
 ```bash
 git clone <repo-url>
-cd streaming-media-service
+cd madok-media
 ```
 
 ### 2. Настроить окружение
@@ -58,7 +58,7 @@ curl -k https://localhost/readyz
 ### 5. Логи
 
 ```bash
-podman logs -f streaming-media-service-app-1
+podman logs -f madok-media_app_1
 ```
 
 Логи приложения выводятся в structured JSON на stdout.

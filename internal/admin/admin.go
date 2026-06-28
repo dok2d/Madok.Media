@@ -7,7 +7,7 @@ import (
 	"log/slog"
 	"path/filepath"
 
-	"github.com/dok/streaming-media-service/internal/metadata"
+	"github.com/dok/madok-media/internal/metadata"
 	"github.com/jackc/pgx/v5/pgxpool"
 )
 

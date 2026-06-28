@@ -14,10 +14,10 @@ type RateLimiter struct {
 	log         *slog.Logger
 
 	// Config
-	ipLimit        int           // requests per window
-	windowSize     time.Duration
-	burstSize      int           // burst allowance above limit
-	accountFailMax int           // max failed logins before lockout
+	ipLimit         int // requests per window
+	windowSize      time.Duration
+	burstSize       int           // burst allowance above limit
+	accountFailMax  int           // max failed logins before lockout
 	lockoutDuration time.Duration // how long to lock out after failMax failures
 
 	// Global API rate limit

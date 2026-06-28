@@ -5,7 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 
-	"github.com/dok/streaming-media-service/internal/playlists/smart"
+	"github.com/dok/madok-media/internal/playlists/smart"
 )
 
 // createSmart inserts a smart playlist (playlists.is_smart=true + smart_playlists row).

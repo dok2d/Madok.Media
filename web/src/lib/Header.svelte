@@ -51,7 +51,7 @@
 </script>
 
 <header class="header">
-  <a class="logo" href="#/music">♪ Media</a>
+  <a class="logo" href="#/music">♪ Madok.Media</a>
   <form class="search" on:submit={submitSearch} autocomplete="off">
     <input
       bind:this={input}

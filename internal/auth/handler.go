@@ -14,8 +14,8 @@ import (
 	"strings"
 	"time"
 
-	"github.com/dok/streaming-media-service/internal/config"
-	"github.com/dok/streaming-media-service/internal/middleware"
+	"github.com/dok/madok-media/internal/config"
+	"github.com/dok/madok-media/internal/middleware"
 	"github.com/go-chi/chi/v5"
 )
 

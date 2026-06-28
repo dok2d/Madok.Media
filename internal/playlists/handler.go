@@ -6,8 +6,8 @@ import (
 	"io"
 	"net/http"
 
-	"github.com/dok/streaming-media-service/internal/auth"
-	"github.com/dok/streaming-media-service/internal/playlists/smart"
+	"github.com/dok/madok-media/internal/auth"
+	"github.com/dok/madok-media/internal/playlists/smart"
 	"github.com/go-chi/chi/v5"
 )
 

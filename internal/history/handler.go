@@ -4,7 +4,7 @@ import (
 	"encoding/json"
 	"net/http"
 
-	"github.com/dok/streaming-media-service/internal/auth"
+	"github.com/dok/madok-media/internal/auth"
 	"github.com/go-chi/chi/v5"
 )
 
