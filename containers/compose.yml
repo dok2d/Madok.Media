@@ -14,8 +14,9 @@ services:
     networks:
       - public
       - internal
-    depends_on:
-      - app
+    # NB: no `depends_on` — podman-compose 1.0.6 + podman 4.9.3 mis-build the
+    # transitive --requires graph (proxy→app→db) and fail to start the proxy.
+    # restart: unless-stopped makes ordering self-heal instead.
 
   app:
     build:
@@ -50,8 +51,7 @@ services:
       - tmp_hls:/tmp/hls
     networks:
       - internal
-    depends_on:
-      - db
+    # no depends_on (see proxy) — app crash-restarts until db accepts connections.
 
   db:
     # Debian-based image (NOT alpine/musl): glibc UTF-8 locales are required for
@@ -95,8 +95,7 @@ services:
       - pg_backups:/backups
     networks:
       - internal
-    depends_on:
-      - db
+    # no depends_on (see proxy) — backup loop retries pg_dump until db is up.
 
 networks:
   public:
