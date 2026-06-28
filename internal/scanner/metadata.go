@@ -174,7 +174,7 @@ func ExtractAudioTags(path string) (*AudioMetadata, error) {
 
 	tags := make(map[string]string)
 	for k, v := range probe.Format.Tags {
-		tags[strings.ToLower(k)] = v
+		tags[strings.ToLower(k)] = fixMojibake(v)
 	}
 
 	var primaryStream *streamInfo
@@ -190,7 +190,7 @@ func ExtractAudioTags(path string) (*AudioMetadata, error) {
 			for k, v := range s.Tags {
 				lk := strings.ToLower(k)
 				if _, exists := tags[lk]; !exists {
-					tags[lk] = v
+					tags[lk] = fixMojibake(v)
 				}
 			}
 		}
@@ -270,11 +270,11 @@ func ExtractVideoInfo(path string) (*VideoInfo, error) {
 
 	dur, _ := parseDuration(probe.Format.Duration)
 	v.Duration = dur
-	v.Title = probe.Format.Tags["title"] // ffprobe usually puts title in format.tags for MKV/MP4
+	v.Title = fixMojibake(probe.Format.Tags["title"]) // ffprobe usually puts title in format.tags for MKV/MP4
 
 	tags := make(map[string]string)
 	for k, val := range probe.Format.Tags {
-		tags[strings.ToLower(k)] = val
+		tags[strings.ToLower(k)] = fixMojibake(val)
 	}
 
 	codecs := make([]string, 0)
