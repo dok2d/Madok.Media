@@ -164,6 +164,15 @@
     "/api/v1/playlists/{id}/share/{user_id}": {
       "delete": { "tags": ["playlists"], "summary": "Revoke a share", "security": [{"cookieAuth":[]},{"bearerAuth":[]}], "parameters": [{"name":"id","in":"path","required":true,"schema":{"type":"string"}},{"name":"user_id","in":"path","required":true,"schema":{"type":"string"}}], "responses": {"200":{"description":"OK"}} }
     },
+    "/api/v1/playlists/preview": {
+      "post": { "tags": ["playlists"], "summary": "Preview smart-playlist rules without saving", "security": [{"cookieAuth":[]},{"bearerAuth":[]}], "responses": {"200":{"description":"matching tracks"},"400":{"description":"Invalid rules"}} }
+    },
+    "/api/v1/playlists/{id}/preview": {
+      "post": { "tags": ["playlists"], "summary": "Preview a stored smart playlist", "security": [{"cookieAuth":[]},{"bearerAuth":[]}], "parameters": [{"name":"id","in":"path","required":true,"schema":{"type":"string"}}], "responses": {"200":{"description":"OK"}} }
+    },
+    "/api/v1/playlists/{id}/freeze": {
+      "post": { "tags": ["playlists"], "summary": "Freeze a smart playlist into a regular one", "security": [{"cookieAuth":[]},{"bearerAuth":[]}], "parameters": [{"name":"id","in":"path","required":true,"schema":{"type":"string"}}], "responses": {"200":{"description":"Frozen"},"403":{"description":"Forbidden"}} }
+    },
     "/api/v1/playlists/{id}/export": {
       "get": { "tags": ["playlists"], "summary": "Export as txt", "security": [{"cookieAuth":[]},{"bearerAuth":[]}], "parameters": [{"name":"id","in":"path","required":true,"schema":{"type":"string"}},{"name":"format","in":"query","schema":{"type":"string","enum":["txt"]}}], "responses": {"200":{"description":"text/plain"}} }
     },

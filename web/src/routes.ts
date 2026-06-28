@@ -19,6 +19,7 @@ import Search from './routes/Search.svelte';
 import Favorites from './routes/Favorites.svelte';
 import Dislikes from './routes/Dislikes.svelte';
 import Playlists from './routes/Playlists.svelte';
+import SmartBuilder from './routes/SmartBuilder.svelte';
 import PlaylistDetail from './routes/PlaylistDetail.svelte';
 import Profile from './routes/Profile.svelte';
 import Admin from './routes/Admin.svelte';
@@ -45,6 +46,7 @@ export const routes: Record<string, ComponentType> = {
   '/favorites/tracks': Favorites,
   '/dislikes/tracks': Dislikes,
   '/playlists': Playlists,
+  '/playlists/new-smart': SmartBuilder,
   '/playlists/:id': PlaylistDetail,
   '/profile': Profile,
   '/admin': Admin,

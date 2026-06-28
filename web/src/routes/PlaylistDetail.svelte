@@ -12,6 +12,7 @@
     id: string;
     name: string;
     cover_path?: string;
+    is_smart?: boolean;
   }
   let pl: PL | null = null;
   let tracks: Track[] = [];
@@ -53,6 +54,16 @@
     if (userId && pl) await api.post(`/playlists/${pl.id}/share`, { user_ids: [userId] });
   }
 
+  async function freeze() {
+    if (
+      !pl ||
+      !confirm('Текущий список треков будет зафиксирован. Правила больше не применяются. Продолжить?')
+    )
+      return;
+    await api.post(`/playlists/${pl.id}/freeze`);
+    await load();
+  }
+
   function exportUrl(): string {
     return `/api/v1/playlists/${params.id}/export?format=txt`;
   }
@@ -80,14 +91,21 @@
           on:keydown={(e) => e.key === 'Enter' && saveName()}
         />
       {:else}
-        <h1 on:dblclick={() => editable && (editingName = true)}>{pl.name}</h1>
+        <h1 on:dblclick={() => editable && (editingName = true)}>
+          {#if pl.is_smart}🪄
+          {/if}{pl.name}
+        </h1>
       {/if}
-      <p class="muted">{tracks.length} трек(ов)</p>
+      <p class="muted">
+        {tracks.length} трек(ов){#if pl.is_smart}
+          · пересчитывается автоматически{/if}
+      </p>
       <div class="actions">
         <button class="primary" on:click={playAll} disabled={!tracks.length}>▶ Воспроизвести</button>
         <button on:click={shuffleAll} disabled={!tracks.length}>🔀 Перемешать</button>
         <a class="btn" href={exportUrl()} download>Экспорт</a>
         {#if editable}
+          {#if pl.is_smart}<button on:click={freeze}>Заморозить</button>{/if}
           <button on:click={share}>Поделиться</button>
           <button class="danger" on:click={remove}>Удалить</button>
         {/if}

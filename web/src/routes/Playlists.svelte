@@ -6,6 +6,7 @@
     id: string;
     name: string;
     shared: boolean;
+    is_smart: boolean;
     track_count: number;
     cover_path?: string;
   }
@@ -65,6 +66,7 @@
 <form class="create" on:submit|preventDefault={create}>
   <input placeholder="Новый плейлист" bind:value={newName} />
   <button class="primary" type="submit" disabled={creating}>Создать</button>
+  <a class="btn" href="#/playlists/new-smart">🪄 Smart</a>
   <button type="button" on:click={() => (showImport = !showImport)}>Импорт</button>
 </form>
 
@@ -95,7 +97,10 @@
   <ul class="list">
     {#each playlists as p (p.id)}
       <li>
-        <a href={'#/playlists/' + p.id}>{p.name}</a>
+        <a href={'#/playlists/' + p.id}
+          >{#if p.is_smart}🪄
+          {/if}{p.name}</a
+        >
         <span class="muted">{p.track_count} трек(ов)</span>
         {#if p.shared}<span class="badge">общий</span>{/if}
       </li>

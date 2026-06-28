@@ -7,6 +7,7 @@ import (
 	"net/http"
 
 	"github.com/dok/streaming-media-service/internal/auth"
+	"github.com/dok/streaming-media-service/internal/playlists/smart"
 	"github.com/go-chi/chi/v5"
 )
 
@@ -29,6 +30,9 @@ func (s *Store) Routes(r chi.Router) {
 	r.Get("/api/v1/playlists", s.handleList)
 	r.Post("/api/v1/playlists", s.handleCreate)
 	r.Post("/api/v1/playlists/import", s.handleImport)
+	r.Post("/api/v1/playlists/preview", s.handlePreviewRules)
+	r.Post("/api/v1/playlists/{id}/preview", s.handlePreview)
+	r.Post("/api/v1/playlists/{id}/freeze", s.handleFreeze)
 	r.Get("/api/v1/playlists/{id}", s.handleGet)
 	r.Patch("/api/v1/playlists/{id}", s.handlePatch)
 	r.Delete("/api/v1/playlists/{id}", s.handleDelete)
@@ -66,19 +70,78 @@ func (s *Store) handleList(w http.ResponseWriter, r *http.Request) {
 
 func (s *Store) handleCreate(w http.ResponseWriter, r *http.Request) {
 	var req struct {
-		Name          string   `json:"name"`
-		InitialTracks []string `json:"initial_tracks"`
+		Name          string          `json:"name"`
+		InitialTracks []string        `json:"initial_tracks"`
+		IsSmart       bool            `json:"is_smart"`
+		Rules         json.RawMessage `json:"rules"`
 	}
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil || req.Name == "" {
 		writeErr(w, http.StatusBadRequest, "invalid_request", "name is required")
 		return
 	}
-	id, err := s.create(r.Context(), uid(r), req.Name, req.InitialTracks)
+	var id string
+	var err error
+	if req.IsSmart {
+		if len(req.Rules) == 0 {
+			writeErr(w, http.StatusBadRequest, "invalid_request", "smart playlist requires rules")
+			return
+		}
+		id, err = s.createSmart(r.Context(), uid(r), req.Name, req.Rules)
+	} else {
+		id, err = s.create(r.Context(), uid(r), req.Name, req.InitialTracks)
+	}
 	if err != nil {
-		writeErr(w, http.StatusInternalServerError, "db_error", err.Error())
+		writeErr(w, http.StatusBadRequest, "invalid_request", err.Error())
 		return
 	}
 	writeJSON(w, http.StatusCreated, map[string]string{"id": id})
+}
+
+func (s *Store) handlePreviewRules(w http.ResponseWriter, r *http.Request) {
+	var rs smart.RuleSet
+	if err := json.NewDecoder(r.Body).Decode(&rs); err != nil {
+		writeErr(w, http.StatusBadRequest, "invalid_request", "malformed rules")
+		return
+	}
+	limit := 20
+	rs.Limit = &limit
+	tracks, err := s.evaluate(r.Context(), rs, uid(r))
+	if err != nil {
+		writeErr(w, http.StatusBadRequest, "invalid_rules", err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]interface{}{"tracks": tracks})
+}
+
+func (s *Store) handlePreview(w http.ResponseWriter, r *http.Request) {
+	id := chi.URLParam(r, "id")
+	if ok, _ := s.canView(r.Context(), id, uid(r)); !ok {
+		writeErr(w, http.StatusNotFound, "not_found", "playlist not found")
+		return
+	}
+	rs, err := s.smartRules(r.Context(), id)
+	if err != nil {
+		writeErr(w, http.StatusNotFound, "not_found", "not a smart playlist")
+		return
+	}
+	tracks, err := s.evaluate(r.Context(), rs, uid(r))
+	if err != nil {
+		writeErr(w, http.StatusInternalServerError, "eval_error", err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]interface{}{"tracks": tracks})
+}
+
+func (s *Store) handleFreeze(w http.ResponseWriter, r *http.Request) {
+	id := chi.URLParam(r, "id")
+	if !s.requireOwner(w, r, id) {
+		return
+	}
+	if err := s.freeze(r.Context(), id, uid(r)); err != nil {
+		writeErr(w, http.StatusInternalServerError, "freeze_error", err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]string{"status": "frozen"})
 }
 
 func (s *Store) handleGet(w http.ResponseWriter, r *http.Request) {
@@ -93,7 +156,15 @@ func (s *Store) handleGet(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusNotFound, "not_found", "playlist not found")
 		return
 	}
-	tracks, err := s.tracks(r.Context(), id)
+	var tracks []PlaylistTrack
+	if pl.IsSmart {
+		// Smart playlists are recomputed on every open.
+		if rs, rerr := s.smartRules(r.Context(), id); rerr == nil {
+			tracks, err = s.evaluate(r.Context(), rs, uid(r))
+		}
+	} else {
+		tracks, err = s.tracks(r.Context(), id)
+	}
 	if err != nil {
 		writeErr(w, http.StatusInternalServerError, "db_error", err.Error())
 		return
@@ -108,8 +179,9 @@ func (s *Store) handlePatch(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var req struct {
-		Name     *string  `json:"name"`
-		TrackIDs []string `json:"track_ids"`
+		Name     *string         `json:"name"`
+		TrackIDs []string        `json:"track_ids"`
+		Rules    json.RawMessage `json:"rules"`
 	}
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
 		writeErr(w, http.StatusBadRequest, "invalid_request", "malformed body")
@@ -118,6 +190,12 @@ func (s *Store) handlePatch(w http.ResponseWriter, r *http.Request) {
 	if req.Name != nil {
 		if err := s.rename(r.Context(), id, *req.Name); err != nil {
 			writeErr(w, http.StatusInternalServerError, "db_error", err.Error())
+			return
+		}
+	}
+	if len(req.Rules) > 0 {
+		if err := s.updateSmartRules(r.Context(), id, req.Rules); err != nil {
+			writeErr(w, http.StatusBadRequest, "invalid_rules", err.Error())
 			return
 		}
 	}

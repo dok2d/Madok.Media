@@ -49,7 +49,7 @@ func setup(t *testing.T) *env {
 	if err := pool.Ping(ctx); err != nil {
 		t.Skipf("postgres unreachable: %v", err)
 	}
-	pool.Exec(ctx, `TRUNCATE playlists, playlist_tracks, playlist_shares, tracks, artists, sessions, users RESTART IDENTITY CASCADE`)
+	pool.Exec(ctx, `TRUNCATE playlists, playlist_tracks, playlist_shares, smart_playlists, dislikes, favorites, genres, tracks, artists, sessions, users RESTART IDENTITY CASCADE`)
 
 	log := slog.New(slog.NewJSONHandler(os.Stderr, &slog.HandlerOptions{Level: slog.LevelError}))
 	ss := auth.NewSessionStore(pool, log, time.Hour)
@@ -152,6 +152,66 @@ func TestPlaylistCRUDAndSharing(t *testing.T) {
 	resp, _ = e.req(t, "DELETE", "/api/v1/playlists/"+plID, e.tok1, nil)
 	if resp.StatusCode != 200 {
 		t.Errorf("owner delete: %d", resp.StatusCode)
+	}
+}
+
+func TestSmartPlaylist(t *testing.T) {
+	e := setup(t)
+	ctx := context.Background()
+
+	var jazz, rock, aid string
+	e.pool.QueryRow(ctx, `INSERT INTO genres (name) VALUES ('Jazz') RETURNING id`).Scan(&jazz)
+	e.pool.QueryRow(ctx, `INSERT INTO genres (name) VALUES ('Rock') RETURNING id`).Scan(&rock)
+	e.pool.QueryRow(ctx, `INSERT INTO artists (name) VALUES ('Miles') RETURNING id`).Scan(&aid)
+	mk := func(title, genre string, bpm int) string {
+		var id string
+		e.pool.QueryRow(ctx, `INSERT INTO tracks (path,title,artist_id,genre_id,bpm) VALUES ($1,$2,$3,$4,$5) RETURNING id`,
+			"/m/"+title, title, aid, genre, bpm).Scan(&id)
+		return id
+	}
+	match := mk("JazzSlow", jazz, 80)   // Jazz + bpm in range → should appear
+	_ = mk("RockSlow", rock, 80)        // wrong genre → excluded
+	_ = mk("JazzFast", jazz, 140)       // bpm out of range → excluded
+	disliked := mk("JazzDisliked", jazz, 80)
+	e.pool.Exec(ctx, `INSERT INTO dislikes (user_id, track_id) VALUES ($1,$2)`, e.uid1, disliked)
+
+	rules := `{"match":"all","rules":[
+		{"field":"genre","op":"in","value":["Jazz"]},
+		{"field":"bpm","op":"between","value":[60,100]}
+	],"sort":"title","limit":50}`
+
+	_, m := e.req(t, "POST", "/api/v1/playlists", e.tok1, map[string]any{
+		"name": "Smart Jazz", "is_smart": true, "rules": json.RawMessage(rules),
+	})
+	plID, _ := m["id"].(string)
+	if plID == "" {
+		t.Fatal("smart create returned no id")
+	}
+
+	_, det := e.req(t, "GET", "/api/v1/playlists/"+plID, e.tok1, nil)
+	tracks, _ := det["tracks"].([]any)
+	if len(tracks) != 1 {
+		t.Fatalf("smart result should have exactly 1 track (matching, non-disliked), got %d", len(tracks))
+	}
+	first, _ := tracks[0].(map[string]any)
+	if first["id"] != match {
+		t.Errorf("smart returned wrong track: %v", first["id"])
+	}
+	if pl, _ := det["playlist"].(map[string]any); pl["is_smart"] != true {
+		t.Errorf("playlist should be smart: %v", pl["is_smart"])
+	}
+
+	// Freeze → becomes a regular playlist with the snapshot.
+	resp, _ := e.req(t, "POST", "/api/v1/playlists/"+plID+"/freeze", e.tok1, nil)
+	if resp.StatusCode != 200 {
+		t.Fatalf("freeze: %d", resp.StatusCode)
+	}
+	_, det2 := e.req(t, "GET", "/api/v1/playlists/"+plID, e.tok1, nil)
+	if pl, _ := det2["playlist"].(map[string]any); pl["is_smart"] != false {
+		t.Errorf("after freeze is_smart should be false: %v", pl["is_smart"])
+	}
+	if tr, _ := det2["tracks"].([]any); len(tr) != 1 {
+		t.Errorf("frozen snapshot should keep 1 track, got %d", len(tr))
 	}
 }
 
