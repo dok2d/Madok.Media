@@ -154,7 +154,7 @@ func TestWalkWithEmptyFilterSkipsSubtree(t *testing.T) {
 	os.WriteFile(filepath.Join(root, "skipme", ".empty"), []byte{}, 0644)
 	os.WriteFile(filepath.Join(root, "skipme", "deep", "song.mp3"), []byte("b"), 0644)
 
-	files, err := walkWithEmptyFilter(root)
+	files, err := walkWithEmptyFilter(root, nil)
 	if err != nil {
 		t.Fatalf("walk: %v", err)
 	}

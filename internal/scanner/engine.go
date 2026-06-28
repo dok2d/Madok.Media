@@ -307,7 +307,7 @@ func (e *Engine) runScan(parentCtx context.Context, incremental bool) error {
 			continue
 		}
 
-		files, err := walkWithEmptyFilter(root.Path)
+		files, err := walkWithEmptyFilter(root.Path, e.log)
 		if err != nil {
 			return fmt.Errorf("walk %s: %w", root.Path, err)
 		}
@@ -391,7 +391,7 @@ func (e *Engine) runScan(parentCtx context.Context, incremental bool) error {
 // walkWithEmptyFilter walks rootPath manually (filepath.WalkDir is unsuitable
 // per SPEC §4.1) and skips any directory subtree that contains a `.empty`
 // marker, checking BEFORE reading the directory's contents.
-func walkWithEmptyFilter(rootPath string) ([]*FileInfo, error) {
+func walkWithEmptyFilter(rootPath string, log *slog.Logger) ([]*FileInfo, error) {
 	var files []*FileInfo
 
 	var walk func(dir string) error
@@ -401,7 +401,16 @@ func walkWithEmptyFilter(rootPath string) ([]*FileInfo, error) {
 		}
 		entries, err := os.ReadDir(dir)
 		if err != nil {
-			return fmt.Errorf("read dir %s: %w", dir, err)
+			// A single unreadable subdirectory (e.g. host filesystem permissions
+			// under rootless containers) must not abort the whole library scan —
+			// log it and skip that subtree. Only the root being unreadable is fatal.
+			if dir == rootPath {
+				return fmt.Errorf("read dir %s: %w", dir, err)
+			}
+			if log != nil {
+				log.Warn("skipping unreadable directory", "dir", dir, "error", err)
+			}
+			return nil
 		}
 		for _, ent := range entries {
 			full := filepath.Join(dir, ent.Name())
