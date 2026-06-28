@@ -201,7 +201,7 @@ func (e *Engine) upsertArtist(ctx context.Context, name string) (*string, error)
 	var id string
 	err := e.pool.QueryRow(ctx, `
 		INSERT INTO artists (name, sort_name) VALUES ($1, $2)
-		ON CONFLICT (name) DO UPDATE SET name = EXCLUDED.name
+		ON CONFLICT (lower(name)) DO UPDATE SET name = EXCLUDED.name
 		RETURNING id`, name, strings.ToLower(name)).Scan(&id)
 	if err != nil {
 		return nil, fmt.Errorf("upsert artist: %w", err)
