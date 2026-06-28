@@ -1,0 +1,27 @@
+# Build-context excludes (context is the repo root — see compose `build.context: ..`).
+# Critically: never copy host node_modules/dist over the image's `npm ci` result,
+# otherwise platform-specific/partial packages (e.g. svelte-check) break the build.
+web/node_modules
+web/dist
+node_modules
+
+# Build artifacts / local junk
+server
+/streaming-media-service
+dist/
+build/
+*.log
+*.tmp
+
+# VCS / IDE / env
+.git
+.gitignore
+.idea
+.vscode
+.env
+.env.local
+
+# Local media/test scaffolding not needed in the image
+media/
+One/
+Test/
