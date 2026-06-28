@@ -19,6 +19,7 @@ type Config struct {
 	InotifyEnabled      bool          `mapstructure:"inotify_enabled"`
 	SessionTTL          time.Duration `mapstructure:"session_ttl"`
 	SessionCookieSecret string        `mapstructure:"session_cookie_secret"`
+	SessionCookieSecure bool          `mapstructure:"session_cookie_secure"`
 	TLSTrustedProxies   []string      `mapstructure:"tls_trusted_proxies"`
 	CORSAllowedOrigins  []string      `mapstructure:"cors_allowed_origins"`
 
@@ -73,6 +74,9 @@ func Load() *Config {
 		InotifyEnabled:      os.Getenv("INOTIFY_ENABLED") == "true",
 		SessionTTL:          parseDuration(envOr("SESSION_TTL", "720h")), // default 30 days
 		SessionCookieSecret: envOr("SESSION_COOKIE_SECRET", ""),
+		// Secure cookies require HTTPS; browsers drop them over plain HTTP. Default
+		// on (secure), set SESSION_COOKIE_SECURE=false for an internal HTTP-only deploy.
+		SessionCookieSecure: os.Getenv("SESSION_COOKIE_SECURE") != "false",
 		TLSTrustedProxies:   splitCSV(envOr("TLS_TRUSTED_PROXIES", "")),
 		CORSAllowedOrigins:  splitCSV(envOr("CORS_ALLOWED_ORIGINS", "")),
 		AuthRateLimit:       envInt("AUTH_RATE_LIMIT", 10),

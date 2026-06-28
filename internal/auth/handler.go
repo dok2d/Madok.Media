@@ -93,24 +93,24 @@ func writeError(w http.ResponseWriter, status int, code, msg string) {
 	writeJSON(w, status, map[string]apiError{"error": {Code: code, Message: msg}})
 }
 
-func setSessionCookie(w http.ResponseWriter, token string) {
+func (h *Handler) setSessionCookie(w http.ResponseWriter, token string) {
 	http.SetCookie(w, &http.Cookie{
 		Name:     "session",
 		Value:    token,
 		Path:     "/",
 		HttpOnly: true,
-		Secure:   true,
+		Secure:   h.cfg.SessionCookieSecure,
 		SameSite: http.SameSiteLaxMode,
 	})
 }
 
-func clearSessionCookie(w http.ResponseWriter) {
+func (h *Handler) clearSessionCookie(w http.ResponseWriter) {
 	http.SetCookie(w, &http.Cookie{
 		Name:     "session",
 		Value:    "",
 		Path:     "/",
 		HttpOnly: true,
-		Secure:   true,
+		Secure:   h.cfg.SessionCookieSecure,
 		SameSite: http.SameSiteLaxMode,
 		MaxAge:   -1,
 	})
@@ -298,7 +298,7 @@ func (h *Handler) Login(w http.ResponseWriter, r *http.Request) {
 	// Successful login clears any accumulated failed-attempt counter.
 	h.rateLimiter.RemoveFailedLogin(req.Username)
 
-	setSessionCookie(w, token)
+	h.setSessionCookie(w, token)
 
 	writeJSON(w, http.StatusOK, map[string]interface{}{
 		"user":       userInfoFromUser(user),
@@ -407,7 +407,7 @@ func (h *Handler) Register(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	setSessionCookie(w, token)
+	h.setSessionCookie(w, token)
 
 	writeJSON(w, http.StatusCreated, map[string]interface{}{
 		"user":       userInfoFromUser(&User{ID: userID, Username: req.Username, Role: "user", IsActive: true, CreatedAt: time.Now()}),
@@ -425,7 +425,7 @@ func (h *Handler) Logout(w http.ResponseWriter, r *http.Request) {
 		_ = h.sessionStore.Delete(ctx, token)
 	}
 
-	clearSessionCookie(w)
+	h.clearSessionCookie(w)
 	writeJSON(w, http.StatusOK, map[string]string{"message": "logged out"})
 }
 
