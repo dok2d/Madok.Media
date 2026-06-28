@@ -16,6 +16,7 @@ export interface Track {
   album_id?: string;
   album_title?: string;
   track_no?: number;
+  disc_no?: number;
   year?: number;
   duration_seconds?: number;
   bpm?: number;
@@ -29,6 +30,7 @@ export interface Album {
   artist_id?: string;
   artist_name?: string;
   year?: number;
+  description?: string;
   cover_path?: string;
 }
 

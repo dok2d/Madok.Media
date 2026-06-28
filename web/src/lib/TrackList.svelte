@@ -3,6 +3,11 @@
   import { api } from '../api/client';
   import type { Track } from '../api/types';
   import { engine } from '../audio/engine';
+  import { user } from '../stores/auth';
+  import EditModal from './EditModal.svelte';
+
+  $: isAdmin = $user?.role === 'admin';
+  let editing: Track | null = null;
 
   export let tracks: Track[];
   // context lets dislike physically remove a track from a playlist (scenario B).
@@ -74,6 +79,43 @@
     }
     openMenu = null;
   }
+
+  function startEdit(t: Track) {
+    editing = t;
+    openMenu = null;
+  }
+  async function saveEdit(e: CustomEvent<Record<string, string | number>>) {
+    if (!editing) return;
+    const v = e.detail;
+    await api.put(`/admin/tracks/${editing.id}`, {
+      title: String(v.title ?? ''),
+      artist: String(v.artist ?? ''),
+      album: String(v.album ?? ''),
+      year: Number(v.year) || 0,
+      track_no: Number(v.track_no) || 0,
+      disc_no: Number(v.disc_no) || 0,
+    });
+    // reflect locally
+    tracks = tracks.map((x) =>
+      x.id === editing!.id
+        ? {
+            ...x,
+            title: String(v.title ?? x.title),
+            artist_name: String(v.artist ?? x.artist_name),
+            album_title: String(v.album ?? x.album_title),
+          }
+        : x,
+    );
+    editing = null;
+    dispatch('changed');
+  }
+  async function adminDelete(t: Track) {
+    if (!confirm(`Удалить трек «${t.title}» из базы? (мягкое удаление, файл не трогается)`)) return;
+    await api.del(`/admin/tracks/${t.id}`);
+    tracks = tracks.filter((x) => x.id !== t.id);
+    openMenu = null;
+    dispatch('changed');
+  }
 </script>
 
 {#if tracks.length === 0}
@@ -108,6 +150,11 @@
                 <button on:click={() => like(t)}>Лайк</button>
                 <button class="danger" on:click={() => dislike(t)}>Дизлайк</button>
                 {#if t.album_id}<a href={'#/music/albums/' + t.album_id}>К альбому</a>{/if}
+                {#if isAdmin}
+                  <div class="sep">Админ:</div>
+                  <button on:click={() => startEdit(t)}>Редактировать</button>
+                  <button class="danger" on:click={() => adminDelete(t)}>Удалить из базы</button>
+                {/if}
                 {#if playlists.length}
                   <div class="sep">В плейлист:</div>
                   {#each playlists as p}<button on:click={() => addToPlaylist(t, p.id)}>{p.name}</button
@@ -120,6 +167,22 @@
       {/each}
     </tbody>
   </table>
+{/if}
+
+{#if editing}
+  <EditModal
+    title="Редактирование трека"
+    fields={[
+      { key: 'title', label: 'Название', value: editing.title ?? '' },
+      { key: 'artist', label: 'Исполнитель', value: editing.artist_name ?? '' },
+      { key: 'album', label: 'Альбом', value: editing.album_title ?? '' },
+      { key: 'year', label: 'Год', value: editing.year ?? 0, type: 'number' },
+      { key: 'track_no', label: '№ трека', value: editing.track_no ?? 0, type: 'number' },
+      { key: 'disc_no', label: '№ диска', value: editing.disc_no ?? 0, type: 'number' },
+    ]}
+    on:save={saveEdit}
+    on:close={() => (editing = null)}
+  />
 {/if}
 
 <style>

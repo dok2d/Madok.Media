@@ -3,12 +3,39 @@
   import { api } from '../api/client';
   import type { Movie, UserSettings } from '../api/types';
   import VideoPlayer from '../video/VideoPlayer.svelte';
+  import EditModal from '../lib/EditModal.svelte';
+  import { user } from '../stores/auth';
+  import { push } from 'svelte-spa-router';
 
   export let params: { id?: string } = {};
   let movie: Movie | null = null;
   let audioTracks: { index: number; language: string; is_default?: boolean }[] = [];
   let langPriority: string[] = ['en'];
   let error = '';
+  $: isAdmin = $user?.role === 'admin';
+  let editing = false;
+
+  async function saveMovie(e: CustomEvent<Record<string, string | number>>) {
+    if (!movie) return;
+    const v = e.detail;
+    await api.put(`/admin/movies/${movie.id}`, {
+      title: String(v.title ?? ''),
+      year: Number(v.year) || 0,
+      description: String(v.description ?? ''),
+    });
+    movie = {
+      ...movie,
+      title: String(v.title ?? movie.title),
+      description: String(v.description ?? movie.description ?? ''),
+    };
+    editing = false;
+  }
+  async function deleteMovie() {
+    if (!movie) return;
+    if (!confirm(`Удалить «${movie.title}» из базы?`)) return;
+    await api.del(`/admin/movies/${movie.id}`);
+    push('/video/movies');
+  }
 
   onMount(async () => {
     try {
@@ -33,10 +60,29 @@
     {movie.title}{#if movie.year}
       ({movie.year}){/if}
   </h1>
+  {#if isAdmin}
+    <div class="adminbar">
+      <button on:click={() => (editing = true)}>Редактировать</button>
+      <button class="danger" on:click={deleteMovie}>Удалить</button>
+    </div>
+  {/if}
   {#if params.id}
     <VideoPlayer mediaType="movie" mediaId={params.id} {audioTracks} {langPriority} />
   {/if}
   {#if movie.description}<p class="muted">{movie.description}</p>{/if}
+{/if}
+
+{#if editing && movie}
+  <EditModal
+    title="Редактирование"
+    fields={[
+      { key: 'title', label: 'Название', value: movie.title ?? '' },
+      { key: 'year', label: 'Год', value: movie.year ?? 0, type: 'number' },
+      { key: 'description', label: 'Описание', value: movie.description ?? '' },
+    ]}
+    on:save={saveMovie}
+    on:close={() => (editing = false)}
+  />
 {/if}
 
 <style>
@@ -46,5 +92,13 @@
   .muted {
     color: var(--text-secondary);
     margin-top: 1rem;
+  }
+  .adminbar {
+    display: flex;
+    gap: 0.5rem;
+    margin-bottom: 0.5rem;
+  }
+  .danger {
+    color: var(--danger);
   }
 </style>

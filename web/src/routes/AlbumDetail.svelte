@@ -4,12 +4,35 @@
   import type { Album, Track } from '../api/types';
   import { engine } from '../audio/engine';
   import TrackList from '../lib/TrackList.svelte';
+  import EditModal from '../lib/EditModal.svelte';
+  import { user } from '../stores/auth';
+  import { push } from 'svelte-spa-router';
 
   export let params: { id?: string } = {};
 
   let album: Album | null = null;
   let tracks: Track[] = [];
   let error = '';
+  $: isAdmin = $user?.role === 'admin';
+  let editing = false;
+
+  async function saveAlbum(e: CustomEvent<Record<string, string | number>>) {
+    if (!album) return;
+    const v = e.detail;
+    await api.put(`/admin/albums/${album.id}`, {
+      title: String(v.title ?? ''),
+      year: Number(v.year) || 0,
+      description: String(v.description ?? ''),
+    });
+    album = { ...album, title: String(v.title ?? album.title) };
+    editing = false;
+  }
+  async function deleteAlbum() {
+    if (!album) return;
+    if (!confirm(`Удалить альбом «${album.title}»? Его треки будут скрыты из каталога.`)) return;
+    await api.del(`/admin/albums/${album.id}`);
+    push('/music/albums');
+  }
 
   onMount(async () => {
     try {
@@ -38,10 +61,27 @@
           >▶ Воспроизвести</button
         >
         <button on:click={() => engine.appendToQueue(tracks)} disabled={!tracks.length}>В очередь</button>
+        {#if isAdmin}
+          <button on:click={() => (editing = true)}>Редактировать</button>
+          <button class="danger" on:click={deleteAlbum}>Удалить</button>
+        {/if}
       </div>
     </div>
   </div>
   <TrackList {tracks} />
+{/if}
+
+{#if editing && album}
+  <EditModal
+    title="Редактирование альбома"
+    fields={[
+      { key: 'title', label: 'Название', value: album.title ?? '' },
+      { key: 'year', label: 'Год', value: album.year ?? 0, type: 'number' },
+      { key: 'description', label: 'Описание', value: album.description ?? '' },
+    ]}
+    on:save={saveAlbum}
+    on:close={() => (editing = false)}
+  />
 {/if}
 
 <style>
@@ -67,5 +107,9 @@
     display: flex;
     gap: 0.5rem;
     margin-top: 0.5rem;
+    flex-wrap: wrap;
+  }
+  .danger {
+    color: var(--danger);
   }
 </style>

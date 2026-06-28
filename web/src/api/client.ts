@@ -72,6 +72,7 @@ export const api = {
   get: <T>(path: string, query?: Options['query'], redirectOn401 = true) =>
     request<T>(path, { method: 'GET', query, redirectOn401 }),
   post: <T>(path: string, body?: unknown) => request<T>(path, { method: 'POST', body }),
+  put: <T>(path: string, body?: unknown) => request<T>(path, { method: 'PUT', body }),
   patch: <T>(path: string, body?: unknown) => request<T>(path, { method: 'PATCH', body }),
   del: <T>(path: string) => request<T>(path, { method: 'DELETE' }),
 };
