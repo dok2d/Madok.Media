@@ -3,11 +3,9 @@
 	auto_https off
 }
 
-:443 {
-	# TLS
-	tls internal
-
-	# Security headers (SPEC §18)
+# Shared security headers (SPEC §18). HSTS is added only on the HTTPS site,
+# since it is meaningless (and ignored) over plain HTTP.
+(secfns) {
 	header {
 		X-Content-Type-Options       nosniff
 		X-Frame-Options              DENY
@@ -16,17 +14,28 @@
 		Cross-Origin-Opener-Policy   same-origin
 		Cross-Origin-Embedder-Policy require-corp
 		Cross-Origin-Resource-Policy same-origin
-		# HSTS — sent on every HTTPS response.
-		Strict-Transport-Security    "max-age=31536000; includeSubDomains"
 		# Content Security Policy (stage 07 §9): all scripts are bundled/self-hosted
 		# (Swagger UI assets are served same-origin), so no external script sources.
 		Content-Security-Policy      "default-src 'self'; img-src 'self' data: blob:; media-src 'self' blob:; style-src 'self' 'unsafe-inline'; script-src 'self'; connect-src 'self'; worker-src 'self' blob:; object-src 'none'; base-uri 'self'; frame-ancestors 'none'"
 	}
+}
+
+# Plain HTTP. Intended for access behind an external TLS-terminating proxy, or
+# for direct local/LAN use. The Go app serves the API, media streaming AND the
+# built SPA (index.html fallback), so everything proxies to a single backend.
+:80 {
+	import secfns
+	reverse_proxy app:8080
+}
+
+# HTTPS with a self-signed ("internal") certificate.
+:443 {
+	tls internal
+	import secfns
+	# HSTS — sent on every HTTPS response.
+	header Strict-Transport-Security "max-age=31536000; includeSubDomains"
 
 	# Rate limiting is enforced by the application (internal/middleware/ratelimit.go),
 	# so no Caddy rate-limit plugin is required in the base image.
-
-	# The Go app serves the API, media streaming AND the built SPA (with an
-	# index.html fallback), so everything is proxied to a single backend.
 	reverse_proxy app:8080
 }
