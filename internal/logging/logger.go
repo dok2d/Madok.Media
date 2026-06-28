@@ -9,8 +9,9 @@ import (
 	chimw "github.com/go-chi/chi/v5/middleware"
 )
 
-// New creates a structured JSON logger writing to stdout.
-func New(level string) *slog.Logger {
+// New creates a structured logger writing to stdout. format is "json" (default)
+// or "text" (for development).
+func New(level, format string) *slog.Logger {
 	var lvl slog.Level
 	switch level {
 	case "debug":
@@ -25,11 +26,13 @@ func New(level string) *slog.Logger {
 		lvl = slog.LevelInfo
 	}
 
-	opts := &slog.HandlerOptions{
-		Level: lvl,
+	opts := &slog.HandlerOptions{Level: lvl}
+	var handler slog.Handler
+	if format == "text" {
+		handler = slog.NewTextHandler(os.Stdout, opts)
+	} else {
+		handler = slog.NewJSONHandler(os.Stdout, opts)
 	}
-
-	handler := slog.NewJSONHandler(os.Stdout, opts)
 	return slog.New(handler)
 }
 

@@ -49,6 +49,11 @@ type Config struct {
 	// Last.fm (stage 14).
 	LastfmAPIKey    string `mapstructure:"lastfm_api_key"`
 	LastfmAPISecret string `mapstructure:"lastfm_api_secret"`
+
+	// Operations (stage 16).
+	LogFormat       string        `mapstructure:"log_format"`
+	MetricsToken    string        `mapstructure:"metrics_token"`
+	ShutdownTimeout time.Duration `mapstructure:"shutdown_timeout"`
 }
 
 func Load() *Config {
@@ -92,6 +97,10 @@ func Load() *Config {
 
 		LastfmAPIKey:    envOr("LASTFM_API_KEY", ""),
 		LastfmAPISecret: envOr("LASTFM_API_SECRET", ""),
+
+		LogFormat:       envOr("LOG_FORMAT", "json"),
+		MetricsToken:    envOr("METRICS_TOKEN", ""),
+		ShutdownTimeout: parseDuration(envOr("SHUTDOWN_TIMEOUT", "30s")),
 	}
 	return c
 }

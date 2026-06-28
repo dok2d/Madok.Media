@@ -81,6 +81,12 @@
     "/readyz": {
       "get": { "summary": "Readiness probe", "responses": { "200": { "description": "Ready" }, "503": { "description": "Not ready" } } }
     },
+    "/startup": {
+      "get": { "summary": "Startup probe (DB reachable + migrated)", "responses": { "200": { "description": "Ready" }, "503": { "description": "Not ready" } } }
+    },
+    "/metrics": {
+      "get": { "tags": ["ops"], "summary": "Prometheus metrics (token-gated in production)", "responses": { "200": { "description": "Prometheus text format" }, "403": { "description": "Forbidden" } } }
+    },
     "/api/v1/artists": {
       "get": { "tags": ["catalog"], "summary": "List artists", "security": [{"cookieAuth":[]},{"bearerAuth":[]}], "parameters": [{"name":"q","in":"query","schema":{"type":"string"}},{"name":"sort","in":"query","schema":{"type":"string","enum":["name","recently_added"]}},{"name":"order","in":"query","schema":{"type":"string","enum":["asc","desc"]}},{"name":"limit","in":"query","schema":{"type":"integer"}},{"name":"offset","in":"query","schema":{"type":"integer"}}], "responses": {"200":{"description":"OK"},"401":{"description":"Unauthorized"}} }
     },

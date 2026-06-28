@@ -92,6 +92,25 @@ func hasSegment(playlist []byte) bool {
 	return regexp.MustCompile(`seg\d+\.ts`).Match(playlist)
 }
 
+// Count returns the number of active HLS sessions.
+func (m *HLSManager) Count() int {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return len(m.sessions)
+}
+
+// shutdown cancels all sessions and removes their directories.
+func (m *HLSManager) shutdown() {
+	m.mu.Lock()
+	sessions := m.sessions
+	m.sessions = make(map[string]*hlsSession)
+	m.mu.Unlock()
+	for _, sess := range sessions {
+		sess.cancel()
+		_ = os.RemoveAll(sess.dir)
+	}
+}
+
 func (m *HLSManager) touch(id string) {
 	m.mu.Lock()
 	if sess, ok := m.sessions[id]; ok {

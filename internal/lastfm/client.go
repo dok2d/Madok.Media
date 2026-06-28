@@ -50,7 +50,7 @@ func NewClient(apiKey, secret string) *Client {
 	}
 }
 
-func (c *Client) Enabled() bool { return c.apiKey != "" && c.secret != "" }
+func (c *Client) Enabled() bool  { return c.apiKey != "" && c.secret != "" }
 func (c *Client) APIKey() string { return c.apiKey }
 
 // sign computes api_sig: md5 of sorted name+value pairs (excluding format/callback)

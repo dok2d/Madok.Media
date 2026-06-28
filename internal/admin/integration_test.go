@@ -27,10 +27,10 @@ import (
 const dsn = "postgres://appuser:apppass@localhost:5432/streaming_media?sslmode=disable"
 
 type env struct {
-	srv                *httptest.Server
-	pool               *pgxpool.Pool
-	adminTok, userTok  string
-	trackID            string
+	srv               *httptest.Server
+	pool              *pgxpool.Pool
+	adminTok, userTok string
+	trackID           string
 }
 
 func setup(t *testing.T) *env {

@@ -9,6 +9,9 @@
 | `LISTEN_ADDR` | `:8080` | Адрес и порт HTTP-сервера приложения (без TLS — за reverse proxy). |
 | `DATABASE_URL` | `postgres://appuser:apppass@db:5432/streaming_media?sslmode=disable` | DSN подключения к PostgreSQL. Формат: `postgres://user:pass@host:port/dbname?params`. |
 | `LOG_LEVEL` | `info` | Уровень логирования: `debug`, `info`, `warn`, `error`. |
+| `LOG_FORMAT` | `json` | Формат логов: `json` (prod) или `text` (dev). |
+| `METRICS_TOKEN` | *(пусто)* | Если задан — `/metrics` требует `Authorization: Bearer <token>` или `?token=`. |
+| `SHUTDOWN_TIMEOUT` | `30s` | Таймаут graceful-shutdown (Go duration). |
 | `MEDIA_AUDIO_ROOT` | `/opt/media/audio` | Корневая директория аудио-библиотеки внутри контейнера. |
 | `MEDIA_VIDEO_ROOT` | `/opt/media/video` | Корневая директория видео-библиотеки внутри контейнера. |
 | `SCAN_INTERVAL` | `1h` | Интервал периодического сканирования медиа-директорий. Формат: Go duration (`30m`, `1h`, `6h`). |

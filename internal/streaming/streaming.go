@@ -49,6 +49,12 @@ func NewStore(pool *pgxpool.Pool, log *slog.Logger, auth Authenticator, secret, 
 // StartGC launches the HLS segment garbage collector.
 func (s *Store) StartGC(ctx context.Context) { go s.hls.gcLoop(ctx) }
 
+// HLSSessionCount reports active HLS sessions (for metrics).
+func (s *Store) HLSSessionCount() int { return s.hls.Count() }
+
+// Shutdown stops all HLS ffmpeg processes and clears segment directories.
+func (s *Store) Shutdown() { s.hls.shutdown() }
+
 // Routes registers streaming endpoints. play-url endpoints require a session;
 // stream endpoints accept a signed token (in the path) OR a session.
 func (s *Store) Routes(r chi.Router) {

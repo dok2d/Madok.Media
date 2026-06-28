@@ -22,15 +22,15 @@ func NewStore(pool *pgxpool.Pool, log *slog.Logger, backupDir string) *Store {
 }
 
 type Dashboard struct {
-	Users          int64 `json:"users"`
-	ActiveWeek     int64 `json:"active_users_week"`
-	Tracks         int64 `json:"tracks"`
-	Movies         int64 `json:"movies"`
-	Series         int64 `json:"series"`
-	Episodes       int64 `json:"episodes"`
-	FailedFiles    int64 `json:"failed_files"`
+	Users            int64 `json:"users"`
+	ActiveWeek       int64 `json:"active_users_week"`
+	Tracks           int64 `json:"tracks"`
+	Movies           int64 `json:"movies"`
+	Series           int64 `json:"series"`
+	Episodes         int64 `json:"episodes"`
+	FailedFiles      int64 `json:"failed_files"`
 	PendingScrobbles int64 `json:"pending_scrobbles"`
-	Unidentified   int64 `json:"unidentified"`
+	Unidentified     int64 `json:"unidentified"`
 }
 
 func (s *Store) dashboard(ctx context.Context) (*Dashboard, error) {
@@ -54,12 +54,12 @@ func (s *Store) dashboard(ctx context.Context) (*Dashboard, error) {
 }
 
 type FailedFile struct {
-	ID         string `json:"id"`
-	Path       string `json:"path"`
-	MediaType  string `json:"media_type"`
-	Error      string `json:"error"`
-	Attempts   int    `json:"attempts"`
-	Ignored    bool   `json:"ignored"`
+	ID        string `json:"id"`
+	Path      string `json:"path"`
+	MediaType string `json:"media_type"`
+	Error     string `json:"error"`
+	Attempts  int    `json:"attempts"`
+	Ignored   bool   `json:"ignored"`
 }
 
 func (s *Store) listFailed(ctx context.Context, includeIgnored bool) ([]FailedFile, error) {
@@ -94,13 +94,13 @@ func (s *Store) ignoreFailed(ctx context.Context, id string) error {
 }
 
 type UnidentifiedTrack struct {
-	ID         string  `json:"id"`
-	Path       string  `json:"path"`
-	Title      string  `json:"title"`
-	Artist     *string `json:"artist"`
-	Album      *string `json:"album"`
-	Year       *int    `json:"year"`
-	AlbumID    *string `json:"album_id"`
+	ID      string  `json:"id"`
+	Path    string  `json:"path"`
+	Title   string  `json:"title"`
+	Artist  *string `json:"artist"`
+	Album   *string `json:"album"`
+	Year    *int    `json:"year"`
+	AlbumID *string `json:"album_id"`
 }
 
 func (s *Store) listUnidentified(ctx context.Context, limit, offset int) ([]UnidentifiedTrack, error) {

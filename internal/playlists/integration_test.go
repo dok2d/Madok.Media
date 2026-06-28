@@ -27,11 +27,11 @@ import (
 const dsn = "postgres://appuser:apppass@localhost:5432/streaming_media?sslmode=disable"
 
 type env struct {
-	srv          *httptest.Server
-	pool         *pgxpool.Pool
-	tok1, tok2   string
-	uid1, uid2   string
-	trackID      string
+	srv        *httptest.Server
+	pool       *pgxpool.Pool
+	tok1, tok2 string
+	uid1, uid2 string
+	trackID    string
 }
 
 func setup(t *testing.T) *env {
@@ -169,9 +169,9 @@ func TestSmartPlaylist(t *testing.T) {
 			"/m/"+title, title, aid, genre, bpm).Scan(&id)
 		return id
 	}
-	match := mk("JazzSlow", jazz, 80)   // Jazz + bpm in range → should appear
-	_ = mk("RockSlow", rock, 80)        // wrong genre → excluded
-	_ = mk("JazzFast", jazz, 140)       // bpm out of range → excluded
+	match := mk("JazzSlow", jazz, 80) // Jazz + bpm in range → should appear
+	_ = mk("RockSlow", rock, 80)      // wrong genre → excluded
+	_ = mk("JazzFast", jazz, 140)     // bpm out of range → excluded
 	disliked := mk("JazzDisliked", jazz, 80)
 	e.pool.Exec(ctx, `INSERT INTO dislikes (user_id, track_id) VALUES ($1,$2)`, e.uid1, disliked)
 

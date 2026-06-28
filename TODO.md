@@ -55,7 +55,7 @@
 | 13 | История прослушиваний и межсессионность | `prompts/13-history-sessions.md` | ☑ |
 | 14 | Last.fm скробблинг + offline queue | `prompts/14-lastfm.md` | ☑ |
 | 15 | Админ-панель: пользователи, инвайты, failed-files | `prompts/15-admin-panel.md` | ☑ |
-| 16 | Операционное: бэкап, метрики, логи, production-конфиг | `prompts/16-operations.md` | ☐ |
+| 16 | Операционное: бэкап, метрики, логи, production-конфиг | `prompts/16-operations.md` | ☑ |
 
 ## Принципы выполнения
 

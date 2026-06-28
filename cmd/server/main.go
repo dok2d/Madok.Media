@@ -13,6 +13,7 @@ import (
 	"time"
 
 	chixmw "github.com/go-chi/chi/v5/middleware"
+	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/dok/streaming-media-service/internal/admin"
 	"github.com/dok/streaming-media-service/internal/auth"
@@ -24,6 +25,7 @@ import (
 	"github.com/dok/streaming-media-service/internal/lastfm"
 	"github.com/dok/streaming-media-service/internal/logging"
 	"github.com/dok/streaming-media-service/internal/metadata"
+	"github.com/dok/streaming-media-service/internal/metrics"
 	ratemw "github.com/dok/streaming-media-service/internal/middleware"
 	"github.com/dok/streaming-media-service/internal/openapi"
 	"github.com/dok/streaming-media-service/internal/playlists"
@@ -36,7 +38,7 @@ import (
 func main() {
 	cfg := config.Load()
 
-	log := logging.New(cfg.LogLevel)
+	log := logging.New(cfg.LogLevel, cfg.LogFormat)
 
 	ctx := context.Background()
 
@@ -100,6 +102,7 @@ func main() {
 	router.Use(logging.Middleware(log))
 	router.Use(chixmw.Recoverer)
 	router.Use(chixmw.Timeout(60 * time.Second))
+	router.Use(metrics.Middleware)
 	router.Use(ratemw.APIRateLimit(authRateLimiter))
 	router.Use(ratemw.CORS(cfg.CORSAllowedOrigins))
 	router.Use(ratemw.CSRFProtect(cfg.CORSAllowedOrigins))
@@ -107,6 +110,8 @@ func main() {
 	rh := handler.NewHealthHandler(appDB.Pool(), log)
 	router.Get("/healthz", rh.Healthz)
 	router.Get("/readyz", rh.Readyz)
+	router.Get("/startup", rh.Readyz) // ready once DB is reachable + migrated
+	router.Handle("/metrics", metrics.Handler(cfg.MetricsToken))
 
 	// OpenAPI spec + Swagger UI (SPEC §3).
 	openapi.Routes(router)
@@ -232,6 +237,30 @@ func main() {
 		}
 	}
 
+	// Prometheus gauge collector (stage 16).
+	go metrics.StartCollector(cleanupCtx, metrics.Sources{
+		PoolStat: func() (int32, int32, int32) {
+			st := appDB.Pool().Stat()
+			return st.AcquiredConns(), st.IdleConns(), st.TotalConns()
+		},
+		ScanStatus: func() float32 {
+			if engine != nil {
+				return engine.Status().ProgressPercent
+			}
+			return 0
+		},
+		FailedFiles: func(c context.Context) int64 {
+			return countQuery(c, appDB.Pool(), `SELECT count(*) FROM failed_files WHERE ignored=false`)
+		},
+		LastfmQueue: func(c context.Context) int64 {
+			return countQuery(c, appDB.Pool(), `SELECT count(*) FROM lastfm_pending_scrobbles WHERE failed=false`)
+		},
+		BPMPending: func(c context.Context) int64 {
+			return countQuery(c, appDB.Pool(), `SELECT count(*) FROM tracks WHERE bpm IS NULL AND deleted_at IS NULL`)
+		},
+		HLSSessions: streamStore.HLSSessionCount,
+	})
+
 	addr := cfg.ListenAddr
 	if addr == "" {
 		addr = ":8080"
@@ -256,16 +285,18 @@ func main() {
 
 	log.Info("shutting down server", "signal", sig)
 
-	ctx2, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	ctx2, cancel := context.WithTimeout(context.Background(), cfg.ShutdownTimeout)
 	defer cancel()
 
-	// Stop the media scanner before shutting down HTTP
+	// Stop the media scanner before shutting down HTTP.
 	if engine != nil {
 		engine.Stop()
 		log.Info("scanner stopped")
 	}
+	// Terminate active HLS ffmpeg sessions.
+	streamStore.Shutdown()
 
-	// Stop the background session-cleanup loop.
+	// Stop background workers (metrics, lastfm, partitions, cleanup, metadata).
 	stopCleanup()
 
 	if err := srv.Shutdown(ctx2); err != nil {
@@ -274,6 +305,15 @@ func main() {
 	}
 
 	log.Info("server stopped")
+}
+
+// countQuery runs a scalar count query, returning 0 on error (metrics best-effort).
+func countQuery(ctx context.Context, pool *pgxpool.Pool, q string) int64 {
+	var n int64
+	if err := pool.QueryRow(ctx, q).Scan(&n); err != nil {
+		return 0
+	}
+	return n
 }
 
 // runMetadataLoop runs BPM analysis and external enrichment shortly after start

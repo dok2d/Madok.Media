@@ -13,8 +13,9 @@ run: build ## Run the application locally
 test: ## Run all unit tests
 	go test -race -count=1 ./...
 
-test-integration: ## Run integration tests (requires podman with PostgreSQL)
-	go test -tags=integration -race -count=1 ./...
+test-integration: ## Run integration tests (requires a UTF-8 PostgreSQL on localhost:5432)
+	# -p 1 serialises packages: they share one DB and TRUNCATE in setup.
+	go test -tags=integration -p 1 -count=1 ./...
 
 clean: ## Remove build artifacts
 	rm -rf $(BUILD_DIR) $(APP_NAME) server *.exe
