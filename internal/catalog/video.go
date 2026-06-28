@@ -1,6 +1,7 @@
 package catalog
 
 import (
+	"context"
 	"fmt"
 	"net/http"
 
@@ -68,7 +69,35 @@ func (s *Store) getMovie(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusNotFound, "not_found", "movie not found")
 		return
 	}
-	writeJSON(w, http.StatusOK, out[0])
+	tracks, _ := s.audioTracks(r.Context(), "movie", id)
+	writeJSON(w, http.StatusOK, map[string]interface{}{"movie": out[0], "audio_tracks": tracks})
+}
+
+// VideoAudioTrack is an embedded audio stream offered for selection.
+type VideoAudioTrack struct {
+	Index     int    `json:"index"`
+	Language  string `json:"language"`
+	Codec     string `json:"codec"`
+	IsDefault bool   `json:"is_default"`
+}
+
+func (s *Store) audioTracks(ctx context.Context, mtype, id string) ([]VideoAudioTrack, error) {
+	rows, err := s.pool.Query(ctx,
+		`SELECT index, COALESCE(language,''), COALESCE(codec,''), is_default FROM video_tracks
+		 WHERE media_type=$1 AND media_id=$2 AND kind='audio' ORDER BY index`, mtype, id)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := []VideoAudioTrack{}
+	for rows.Next() {
+		var t VideoAudioTrack
+		if err := rows.Scan(&t.Index, &t.Language, &t.Codec, &t.IsDefault); err != nil {
+			return nil, err
+		}
+		out = append(out, t)
+	}
+	return out, nil
 }
 
 func (s *Store) listSeries(w http.ResponseWriter, r *http.Request) {
@@ -183,7 +212,8 @@ func (s *Store) getEpisode(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusNotFound, "not_found", "episode not found")
 		return
 	}
-	writeJSON(w, http.StatusOK, eps[0])
+	tracks, _ := s.audioTracks(r.Context(), "episode", id)
+	writeJSON(w, http.StatusOK, map[string]interface{}{"episode": eps[0], "audio_tracks": tracks})
 }
 
 func scanMovies(rows interface {

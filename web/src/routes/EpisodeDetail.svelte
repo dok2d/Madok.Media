@@ -1,14 +1,28 @@
 <script lang="ts">
   import { onMount } from 'svelte';
   import { api } from '../api/client';
+  import type { UserSettings } from '../api/types';
+  import VideoPlayer from '../video/VideoPlayer.svelte';
 
   export let params: { id?: string } = {};
   let title = '';
+  let audioTracks: { index: number; language: string; is_default?: boolean }[] = [];
+  let langPriority: string[] = ['en'];
   let error = '';
+
   onMount(async () => {
     try {
-      const ep = await api.get<{ title: string }>('/episodes/' + params.id);
-      title = ep.title;
+      const res = await api.get<{ episode: { title: string }; audio_tracks: typeof audioTracks }>(
+        '/episodes/' + params.id,
+      );
+      title = res.episode.title;
+      audioTracks = res.audio_tracks ?? [];
+      try {
+        const s = await api.get<{ settings: UserSettings }>('/users/me/settings');
+        langPriority = s.settings?.audio_lang_priority ?? ['en'];
+      } catch {
+        /* defaults */
+      }
     } catch (e) {
       error = (e as Error).message;
     }
@@ -17,13 +31,12 @@
 
 {#if error}<p class="err">{error}</p>{/if}
 <h1>{title || 'Эпизод'}</h1>
-<p class="muted">Плеер видео — этап 09.</p>
+{#if params.id}
+  <VideoPlayer mediaType="episode" mediaId={params.id} {audioTracks} {langPriority} />
+{/if}
 
 <style>
   .err {
     color: var(--danger);
-  }
-  .muted {
-    color: var(--text-secondary);
   }
 </style>

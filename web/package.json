@@ -25,6 +25,7 @@
     "vitest": "2.1.4"
   },
   "dependencies": {
+    "hls.js": "1.5.17",
     "svelte-spa-router": "4.0.1"
   }
 }
