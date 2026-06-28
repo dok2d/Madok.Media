@@ -47,6 +47,15 @@ func New(ctx context.Context, dsn string, logger *slog.Logger) (*DB, error) {
 		return nil, fmt.Errorf("create connection pool: %w", err)
 	}
 
+	// Wait for PostgreSQL to accept connections before opening the migrator.
+	// With no compose depends_on (podman --requires graph bug), the app can
+	// start before postgres finishes its first-boot initdb; retry with backoff
+	// instead of crash-looping the container on each restart.
+	if err := waitForDB(ctx, pool, logger); err != nil {
+		pool.Close()
+		return nil, err
+	}
+
 	migrationsPath := envOr("MIGRATIONS_PATH", defaultMigrationsPath)
 	m, err := migrate.New("file://"+migrationsPath, dsn)
 	if err != nil {
@@ -63,6 +72,35 @@ func New(ctx context.Context, dsn string, logger *slog.Logger) (*DB, error) {
 
 	logger.Info("database connected and migrated", "max_conns", cfg.MaxConns)
 	return d, nil
+}
+
+// waitForDB blocks until the pool can ping the database or DB_CONNECT_TIMEOUT_SEC
+// (default 120s) elapses, retrying every 2s with a per-attempt 5s ping timeout.
+func waitForDB(ctx context.Context, pool *pgxpool.Pool, log *slog.Logger) error {
+	timeout := time.Duration(envInt("DB_CONNECT_TIMEOUT_SEC", 120)) * time.Second
+	deadline := time.Now().Add(timeout)
+	var lastErr error
+	for attempt := 1; ; attempt++ {
+		pingCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
+		err := pool.Ping(pingCtx)
+		cancel()
+		if err == nil {
+			if attempt > 1 {
+				log.Info("database reachable", "attempts", attempt)
+			}
+			return nil
+		}
+		lastErr = err
+		if time.Now().After(deadline) {
+			return fmt.Errorf("database unreachable after %s: %w", timeout, lastErr)
+		}
+		log.Warn("waiting for database", "attempt", attempt, "error", err)
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-time.After(2 * time.Second):
+		}
+	}
 }
 
 // Pool returns the underlying pgxpool.Pool.
