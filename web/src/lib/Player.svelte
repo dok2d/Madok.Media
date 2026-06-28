@@ -30,6 +30,32 @@
   function onEqBand(i: number, e: Event) {
     engine.setEqBand(i, Number((e.target as HTMLInputElement).value));
   }
+  function onEqWheel(i: number, e: WheelEvent) {
+    e.preventDefault();
+    const next = Math.max(-12, Math.min(12, $player.equalizer[i] + (e.deltaY < 0 ? 1 : -1)));
+    engine.setEqBand(i, next);
+  }
+
+  // 10-band EQ presets (31..16k Hz), gains in dB within the ±12 slider range.
+  const eqPresets: Record<string, number[]> = {
+    Плоский: [0, 0, 0, 0, 0, 0, 0, 0, 0, 0],
+    Рок: [5, 4, 3, 1, -1, -1, 1, 3, 4, 5],
+    Поп: [-1, 1, 3, 4, 4, 3, 1, -1, -2, -2],
+    Джаз: [4, 3, 1, 2, -1, -1, 0, 1, 3, 4],
+    Классика: [5, 4, 3, 2, -1, -1, 0, 2, 3, 4],
+    'Бас+': [7, 6, 5, 3, 1, 0, 0, 0, 0, 0],
+    'Высокие+': [0, 0, 0, 0, 0, 1, 3, 5, 6, 7],
+    Вокал: [-2, -1, 0, 2, 4, 4, 3, 1, 0, -1],
+  };
+  function onPreset(e: Event) {
+    const name = (e.target as HTMLSelectElement).value;
+    if (eqPresets[name]) engine.setEq(eqPresets[name]);
+  }
+  // Reflect the current bands against known presets (else "—" custom).
+  $: currentPreset =
+    Object.entries(eqPresets).find(([, v]) =>
+      v.every((g, i) => g === $player.equalizer[i]),
+    )?.[0] ?? '';
 
   onMount(() => {
     engine.attach(audioEl);
@@ -134,19 +160,31 @@
 
   {#if showEq}
     <div class="eq card">
-      {#each EQ_BANDS as band, i}
-        <label class="band">
-          <input
-            type="range"
-            min="-12"
-            max="12"
-            step="1"
-            value={$player.equalizer[i]}
-            on:input={(e) => onEqBand(i, e)}
-          />
-          <span>{band >= 1000 ? band / 1000 + 'k' : band}</span>
-        </label>
-      {/each}
+      <label class="preset">
+        Пресет
+        <select value={currentPreset} on:change={onPreset}>
+          <option value="" disabled>— своё —</option>
+          {#each Object.keys(eqPresets) as name}<option value={name}>{name}</option>{/each}
+        </select>
+      </label>
+      <div class="bands">
+        {#each EQ_BANDS as band, i}
+          <label class="band">
+            <input
+              type="range"
+              class="vert"
+              min="-12"
+              max="12"
+              step="1"
+              value={$player.equalizer[i]}
+              on:input={(e) => onEqBand(i, e)}
+              on:wheel={(e) => onEqWheel(i, e)}
+              title={`${$player.equalizer[i]} dB`}
+            />
+            <span>{band >= 1000 ? band / 1000 + 'k' : band}</span>
+          </label>
+        {/each}
+      </div>
     </div>
   {/if}
 </footer>
@@ -241,7 +279,19 @@
     right: 1rem;
     bottom: calc(var(--player-height) + 8px);
     display: flex;
+    flex-direction: column;
     gap: 0.5rem;
+  }
+  .eq .bands {
+    display: flex;
+    gap: 0.5rem;
+  }
+  .eq .preset {
+    display: flex;
+    align-items: center;
+    gap: 0.4rem;
+    font-size: 0.8rem;
+    color: var(--text-secondary);
   }
   .band {
     display: flex;

@@ -287,6 +287,14 @@ class AudioEngine {
     persistSettings(get(player));
   }
 
+  // setEq replaces all band gains at once (used by EQ presets).
+  setEq(bands: number[]): void {
+    const eq = EQ_BANDS.map((_, i) => bands[i] ?? 0);
+    player.update((s) => ({ ...s, equalizer: eq }));
+    this.applyEq(eq, get(player).volume);
+    persistSettings(get(player));
+  }
+
   setReplayGainMode(mode: PlayerState['replayGainMode']): void {
     player.update((s) => ({ ...s, replayGainMode: mode }));
     this.applyReplayGain();

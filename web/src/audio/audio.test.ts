@@ -4,25 +4,28 @@ import { dbToLinear, replayGainLinear } from './replaygain';
 import { nextIndex, prevIndex, shuffleRest, restoreOrder } from './queue';
 
 describe('volume + EQ coupling', () => {
-  it('master gain maps 0..100 linearly and clamps outside', () => {
+  it('master gain maps 1..100 to the audible range, 0 only at 0, holds floor below 1', () => {
     expect(masterGain(0)).toBe(0);
+    expect(masterGain(0.5)).toBe(0.01); // floor held in (0..1]
+    expect(masterGain(1)).toBe(0.01);
     expect(masterGain(50)).toBe(0.5);
     expect(masterGain(100)).toBe(1);
     expect(masterGain(-10)).toBe(0);
     expect(masterGain(120)).toBe(1);
   });
 
-  it('no EQ delta inside the 0..100 window', () => {
-    expect(eqDelta(0)).toBe(0);
+  it('no EQ delta inside the 1..100 window', () => {
+    expect(eqDelta(1)).toBe(0);
     expect(eqDelta(50)).toBe(0);
     expect(eqDelta(100)).toBe(0);
   });
 
-  it('lowers EQ below 0 and raises above 100, full at the reserve edges', () => {
+  it('lowers EQ below 1 (to 0) and raises above 100, full at the edges', () => {
     const c = defaultVolumeConfig;
-    expect(eqDelta(-c.reserve)).toBeCloseTo(-c.maxDownDb);
+    expect(eqDelta(0)).toBeCloseTo(-c.maxDownDb);
+    expect(eqDelta(0.5)).toBeCloseTo(-c.maxDownDb / 2);
     expect(eqDelta(100 + c.reserve)).toBeCloseTo(c.maxUpDb);
-    expect(eqDelta(-c.reserve / 2)).toBeCloseTo(-c.maxDownDb / 2);
+    expect(eqDelta(100 + c.reserve / 2)).toBeCloseTo(c.maxUpDb / 2);
   });
 
   it('preserves EQ proportions when shifting', () => {
