@@ -20,7 +20,9 @@
 <ul class="grid">
   {#each albums as a}
     <li>
-      <a href={'#/music/albums/' + a.id}>{a.title}<br /><span class="muted">{a.artist_name ?? ''}</span></a>
+      <a href={'#/music/albums/' + a.id}>{a.title}</a><br />
+      {#if a.artist_id}<a class="muted" href={'#/music/artists/' + a.artist_id}>{a.artist_name ?? ''}</a
+        >{:else}<span class="muted">{a.artist_name ?? ''}</span>{/if}
     </li>
   {/each}
 </ul>

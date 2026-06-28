@@ -86,8 +86,13 @@
           <td class="num"
             ><button class="link" on:click={() => play(i)} aria-label="Воспроизвести">▶</button></td
           >
-          <td class="title">{t.title}</td>
-          <td class="muted">{t.artist_name ?? ''}</td>
+          <td class="title"
+            ><button class="link titlelink" on:click={() => play(i)}>{t.title}</button></td
+          >
+          <td class="muted">
+            {#if t.artist_id}<a href={'#/music/artists/' + t.artist_id}>{t.artist_name ?? ''}</a
+              >{:else}{t.artist_name ?? ''}{/if}
+          </td>
           <td class="muted">
             {#if t.album_id}<a href={'#/music/albums/' + t.album_id}>{t.album_title ?? ''}</a
               >{:else}{t.album_title ?? ''}{/if}
@@ -145,6 +150,19 @@
     background: none;
     color: var(--accent);
     cursor: pointer;
+  }
+  .titlelink {
+    padding: 0;
+    text-align: left;
+    color: var(--text-primary);
+    font: inherit;
+  }
+  .titlelink:hover {
+    color: var(--accent);
+    text-decoration: underline;
+  }
+  .tl td a:hover {
+    text-decoration: underline;
   }
   .menu {
     position: absolute;

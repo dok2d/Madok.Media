@@ -8,7 +8,9 @@ import ArtistDetail from './routes/ArtistDetail.svelte';
 import Albums from './routes/Albums.svelte';
 import AlbumDetail from './routes/AlbumDetail.svelte';
 import Genres from './routes/Genres.svelte';
+import GenreDetail from './routes/GenreDetail.svelte';
 import Tracks from './routes/Tracks.svelte';
+import Queue from './routes/Queue.svelte';
 import Video from './routes/Video.svelte';
 import Movies from './routes/Movies.svelte';
 import MovieDetail from './routes/MovieDetail.svelte';
@@ -39,7 +41,9 @@ export const routes: Record<string, ComponentType> = {
   '/music/albums': Albums,
   '/music/albums/:id': AlbumDetail,
   '/music/genres': Genres,
+  '/music/genres/:id': GenreDetail,
   '/music/tracks': Tracks,
+  '/queue': Queue,
   '/video': Video,
   '/video/movies': Movies,
   '/video/movies/:id': MovieDetail,

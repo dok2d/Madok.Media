@@ -17,7 +17,7 @@
 <h1>Жанры</h1>
 {#if error}<p class="err">{error}</p>{/if}
 <ul class="chips">
-  {#each genres as g}<li>{g.name}</li>{/each}
+  {#each genres as g}<li><a href={'#/music/genres/' + g.id}>{g.name}</a></li>{/each}
 </ul>
 
 <style>

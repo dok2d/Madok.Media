@@ -29,7 +29,8 @@
     <div>
       <h1>{album.title}</h1>
       <p class="muted">
-        {album.artist_name ?? ''}{#if album.year}
+        {#if album.artist_id}<a href={'#/music/artists/' + album.artist_id}>{album.artist_name ?? ''}</a
+          >{:else}{album.artist_name ?? ''}{/if}{#if album.year}
           · {album.year}{/if}
       </p>
       <div class="actions">

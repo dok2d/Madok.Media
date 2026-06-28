@@ -160,6 +160,28 @@ class AudioEngine {
     player.update((s) => ({ ...s, queue: [], originalQueue: [], activeIndex: -1, isPlaying: false }));
   }
 
+  // removeAt drops one track from the queue, keeping the active track stable.
+  async removeAt(i: number): Promise<void> {
+    const s = get(player);
+    if (i < 0 || i >= s.queue.length) return;
+    const removed = s.queue[i];
+    const newQueue = s.queue.filter((_, idx) => idx !== i);
+    if (newQueue.length === 0) {
+      this.clearQueue();
+      return;
+    }
+    let newIndex = s.activeIndex;
+    if (i < s.activeIndex) newIndex = s.activeIndex - 1;
+    else if (i === s.activeIndex) newIndex = Math.min(s.activeIndex, newQueue.length - 1);
+    player.update((st) => ({
+      ...st,
+      queue: newQueue,
+      originalQueue: st.originalQueue.filter((x) => x.id !== removed.id),
+      activeIndex: newIndex,
+    }));
+    if (i === s.activeIndex) await this.loadActive(true); // active removed → load replacement
+  }
+
   async setActiveIndex(i: number): Promise<void> {
     const s = get(player);
     if (i < 0 || i >= s.queue.length) return;
