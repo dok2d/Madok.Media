@@ -16,6 +16,8 @@ func (s *Store) AdminRoutes(r chi.Router) {
 	r.Delete("/api/v1/admin/albums/{id}", s.adminDeleteAlbum)
 	r.Put("/api/v1/admin/movies/{id}", s.adminEditMovie)
 	r.Delete("/api/v1/admin/movies/{id}", s.adminDeleteMovie)
+	r.Put("/api/v1/admin/episodes/{id}", s.adminEditEpisode)
+	r.Delete("/api/v1/admin/episodes/{id}", s.adminDeleteEpisode)
 }
 
 // strPtr treats "" as "clear this override" (NULL).
@@ -156,6 +158,43 @@ func (s *Store) adminDeleteMovie(w http.ResponseWriter, r *http.Request) {
 		_, err = s.pool.Exec(r.Context(), `DELETE FROM movies WHERE id=$1`, id)
 	} else {
 		_, err = s.pool.Exec(r.Context(), `UPDATE movies SET deleted_at=now(), updated_at=now() WHERE id=$1`, id)
+	}
+	if err != nil {
+		writeErr(w, http.StatusInternalServerError, "db_error", err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]string{"status": "deleted"})
+}
+
+// ── Episodes ──
+
+func (s *Store) adminEditEpisode(w http.ResponseWriter, r *http.Request) {
+	id := chi.URLParam(r, "id")
+	var req struct {
+		Title       string `json:"title"`
+		Description string `json:"description"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		writeErr(w, http.StatusBadRequest, "invalid_request", "malformed body")
+		return
+	}
+	_, err := s.pool.Exec(r.Context(), `
+		UPDATE episodes SET title=COALESCE(NULLIF($2,''), title), description=NULLIF($3,''), updated_at=now()
+		WHERE id=$1`, id, req.Title, req.Description)
+	if err != nil {
+		writeErr(w, http.StatusInternalServerError, "db_error", err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]string{"status": "updated"})
+}
+
+func (s *Store) adminDeleteEpisode(w http.ResponseWriter, r *http.Request) {
+	id := chi.URLParam(r, "id")
+	var err error
+	if r.URL.Query().Get("hard") == "true" {
+		_, err = s.pool.Exec(r.Context(), `DELETE FROM episodes WHERE id=$1`, id)
+	} else {
+		_, err = s.pool.Exec(r.Context(), `UPDATE episodes SET deleted_at=now(), updated_at=now() WHERE id=$1`, id)
 	}
 	if err != nil {
 		writeErr(w, http.StatusInternalServerError, "db_error", err.Error())

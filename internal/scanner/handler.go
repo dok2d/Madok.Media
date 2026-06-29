@@ -124,6 +124,23 @@ func (h *Handler) Count(w http.ResponseWriter, r *http.Request) {
 	_ = json.NewEncoder(w).Encode(map[string]int{"count": n})
 }
 
+// Items lists editable catalog rows under the given path (for the meta editor).
+// GET /api/v1/admin/scan/items?path=<dir>
+func (h *Handler) Items(w http.ResponseWriter, r *http.Request) {
+	path := r.URL.Query().Get("path")
+	if path == "" {
+		writeJSONError(w, http.StatusBadRequest, "invalid_request", "path required")
+		return
+	}
+	items, err := h.engine.ItemsUnderPath(r.Context(), path)
+	if err != nil {
+		writeJSONError(w, http.StatusBadRequest, "invalid_path", err.Error())
+		return
+	}
+	w.Header().Set("Content-Type", "application/json")
+	_ = json.NewEncoder(w).Encode(map[string]interface{}{"items": items})
+}
+
 // Purge removes catalog rows whose file lives under the given path (recursively).
 // POST /api/v1/admin/scan/purge?path=<dir>&hard=bool
 func (h *Handler) Purge(w http.ResponseWriter, r *http.Request) {

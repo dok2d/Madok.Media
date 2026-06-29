@@ -337,6 +337,91 @@ func (e *Engine) CountUnderPath(ctx context.Context, dir string) (int, error) {
 	return total, nil
 }
 
+// CatalogItem is an editable catalog row under a directory (for the meta editor).
+type CatalogItem struct {
+	ID          string `json:"id"`
+	Kind        string `json:"kind"` // track | movie | episode
+	Path        string `json:"path"`
+	Title       string `json:"title"`
+	Artist      string `json:"artist"`
+	Album       string `json:"album"`
+	Genre       string `json:"genre"`
+	Year        int    `json:"year"`
+	TrackNo     int    `json:"track_no"`
+	DiscNo      int    `json:"disc_no"`
+	Description string `json:"description"`
+}
+
+// ItemsUnderPath returns the editable catalog rows whose file is under dir
+// (recursively), with override values already applied for tracks. Media-root only.
+func (e *Engine) ItemsUnderPath(ctx context.Context, dir string) ([]CatalogItem, error) {
+	if !e.UnderAnyRoot(dir) {
+		return nil, fmt.Errorf("path outside media roots")
+	}
+	p := filepath.ToSlash(filepath.Clean(dir))
+	like := escapeLike(p) + "/%"
+	out := []CatalogItem{}
+
+	trk, err := e.pool.Query(ctx, `
+		SELECT t.id, t.path, COALESCE(o.title,t.title), COALESCE(o.artist,ar.name,''),
+			COALESCE(o.album,al.title,''), COALESCE(o.genre,g.name,''),
+			COALESCE(o.year,t.year,0), COALESCE(o.track_no,t.track_no,0), COALESCE(o.disc_no,t.disc_no,0)
+		FROM tracks t
+		LEFT JOIN artists ar ON ar.id=t.artist_id
+		LEFT JOIN albums al ON al.id=t.album_id
+		LEFT JOIN genres g ON g.id=t.genre_id
+		LEFT JOIN track_overrides o ON o.track_id=t.id
+		WHERE t.deleted_at IS NULL AND (t.path=$1 OR t.path LIKE $2 ESCAPE '\')
+		ORDER BY t.path`, p, like)
+	if err != nil {
+		return nil, err
+	}
+	for trk.Next() {
+		it := CatalogItem{Kind: "track"}
+		if err := trk.Scan(&it.ID, &it.Path, &it.Title, &it.Artist, &it.Album, &it.Genre,
+			&it.Year, &it.TrackNo, &it.DiscNo); err != nil {
+			trk.Close()
+			return nil, err
+		}
+		out = append(out, it)
+	}
+	trk.Close()
+
+	mov, err := e.pool.Query(ctx, `
+		SELECT id, path, title, COALESCE(year,0), COALESCE(description,'')
+		FROM movies WHERE deleted_at IS NULL AND (path=$1 OR path LIKE $2 ESCAPE '\') ORDER BY path`, p, like)
+	if err != nil {
+		return nil, err
+	}
+	for mov.Next() {
+		it := CatalogItem{Kind: "movie"}
+		if err := mov.Scan(&it.ID, &it.Path, &it.Title, &it.Year, &it.Description); err != nil {
+			mov.Close()
+			return nil, err
+		}
+		out = append(out, it)
+	}
+	mov.Close()
+
+	ep, err := e.pool.Query(ctx, `
+		SELECT id, path, title, COALESCE(description,'')
+		FROM episodes WHERE deleted_at IS NULL AND (path=$1 OR path LIKE $2 ESCAPE '\') ORDER BY path`, p, like)
+	if err != nil {
+		return nil, err
+	}
+	for ep.Next() {
+		it := CatalogItem{Kind: "episode"}
+		if err := ep.Scan(&it.ID, &it.Path, &it.Title, &it.Description); err != nil {
+			ep.Close()
+			return nil, err
+		}
+		out = append(out, it)
+	}
+	ep.Close()
+
+	return out, nil
+}
+
 // PurgeUnderPath removes catalog rows whose file is under dir (recursively).
 // hard=true deletes rows; hard=false soft-deletes (sets deleted_at). Restricted
 // to media roots. Returns the number of affected rows.

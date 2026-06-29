@@ -2,6 +2,9 @@
   import { onMount, onDestroy } from 'svelte';
   import { api } from '../api/client';
   import TreeNode from '../lib/TreeNode.svelte';
+  import MetaEditor from '../lib/MetaEditor.svelte';
+
+  let editingPath = ''; // when set, the meta editor modal is open for this folder
 
   interface Status {
     is_running: boolean;
@@ -122,6 +125,7 @@
           <button class="link" on:click={() => pick(selectedPath)}>сбросить</button>
           {#if selectedCount > 0}
             · в базе: {selectedCount}
+            <button class="link" on:click={() => (editingPath = selectedPath)}>редактировать мету</button>
             <button class="link danger" on:click={purge}>вычистить базу по папке</button>
           {/if}
         {/if}
@@ -162,6 +166,10 @@
     {/each}
   </tbody>
 </table>
+
+{#if editingPath}
+  <MetaEditor path={editingPath} on:close={() => (editingPath = '')} />
+{/if}
 
 <style>
   .err {
