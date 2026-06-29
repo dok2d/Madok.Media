@@ -13,6 +13,12 @@
   let page = 0;
   let total = 0;
   let error = '';
+  // View mode persisted across visits.
+  let view: 'grid' | 'table' = (localStorage.getItem('webView') as 'grid' | 'table') || 'grid';
+  function setView(v: 'grid' | 'table') {
+    view = v;
+    localStorage.setItem('webView', v);
+  }
 
   async function load() {
     try {
@@ -36,16 +42,59 @@
 </script>
 
 <p><a href="#/video/web">← Каналы</a></p>
-<h1>{channel}</h1>
-{#if error}<p class="err">{error}</p>{/if}
-<div class="grid">
-  {#each videos as v (v.id)}
-    <VideoCard id={v.id} title={v.title} hasPoster={!!v.poster_path} />
-  {/each}
+<div class="head">
+  <h1>{channel}</h1>
+  <div class="views">
+    <button class:active={view === 'grid'} on:click={() => setView('grid')} title="Плитка">▦ Плитка</button>
+    <button class:active={view === 'table'} on:click={() => setView('table')} title="Таблица">≡ Таблица</button>
+  </div>
 </div>
+{#if error}<p class="err">{error}</p>{/if}
+
+{#if view === 'grid'}
+  <div class="grid">
+    {#each videos as v (v.id)}
+      <VideoCard id={v.id} title={v.title} hasPoster={!!v.poster_path} />
+    {/each}
+  </div>
+{:else}
+  <table class="tbl">
+    <tbody>
+      {#each videos as v (v.id)}
+        <tr>
+          <td class="thumb">
+            <a href={'#/video/movies/' + v.id}>
+              {#if v.poster_path}
+                <img src={`/api/v1/covers/${v.id}?size=512`} alt="" loading="lazy" />
+              {:else}
+                <span class="ph">▶</span>
+              {/if}
+            </a>
+          </td>
+          <td><a href={'#/video/movies/' + v.id}>{v.title}</a></td>
+        </tr>
+      {/each}
+    </tbody>
+  </table>
+{/if}
 <Pager {page} limit={LIMIT} {total} on:page={onPage} />
 
 <style>
+  .head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 1rem;
+    flex-wrap: wrap;
+  }
+  .views {
+    display: flex;
+    gap: 0.4rem;
+  }
+  .views button.active {
+    background: var(--accent);
+    color: #fff;
+  }
   .err {
     color: var(--danger);
   }
@@ -53,5 +102,36 @@
     display: grid;
     grid-template-columns: repeat(auto-fill, minmax(220px, 1fr));
     gap: 1rem;
+  }
+  .tbl {
+    width: 100%;
+    border-collapse: collapse;
+  }
+  .tbl td {
+    padding: 0.4rem 0.5rem;
+    border-bottom: 1px solid var(--border);
+    vertical-align: middle;
+  }
+  .tbl .thumb {
+    width: 160px;
+  }
+  .tbl .thumb a {
+    display: block;
+    aspect-ratio: 16 / 9;
+    background: var(--bg-secondary);
+    border-radius: 4px;
+    overflow: hidden;
+  }
+  .tbl .thumb img {
+    width: 100%;
+    height: 100%;
+    object-fit: cover;
+  }
+  .tbl .ph {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    height: 100%;
+    color: var(--text-secondary);
   }
 </style>

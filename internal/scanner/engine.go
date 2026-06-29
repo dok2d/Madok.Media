@@ -610,6 +610,15 @@ func (e *Engine) runScan(parentCtx context.Context, opts ScanOpts) error {
 				fi.Error = err.Error()
 				fi.Action = ActionFailed
 				e.log.Warn("file processing error", "file", fi.Path, "error", err)
+				// Record the failure so it surfaces in the admin list (the extract
+				// helpers record their own; this covers any later error, incl. video).
+				if ctx.Err() == nil {
+					mt := "audio"
+					if isVideoFile(fi.Path) {
+						mt = "video"
+					}
+					_ = e.recordFailedFile(ctx, mt, fi.Path, err)
+				}
 			}
 
 			pmu.Lock()
