@@ -71,11 +71,11 @@ func (e *Engine) insertNewTrack(ctx context.Context, fi *FileInfo) error {
 	fi.AudioTags = tags
 
 	artistName, albumName, title := e.resolveAudioNames(fi, tags)
-	artistID, err := e.upsertArtist(ctx, artistName)
+	artistIDs, primaryArtist, err := e.resolveArtists(ctx, artistName)
 	if err != nil {
-		return fmt.Errorf("upsert artist for %s: %w", fi.Path, err)
+		return fmt.Errorf("upsert artists for %s: %w", fi.Path, err)
 	}
-	albumID, err := e.upsertAlbum(ctx, albumName, artistID)
+	albumID, err := e.upsertAlbum(ctx, albumName, primaryArtist)
 	if err != nil {
 		return fmt.Errorf("upsert album for %s: %w", fi.Path, err)
 	}
@@ -86,7 +86,8 @@ func (e *Engine) insertNewTrack(ctx context.Context, fi *FileInfo) error {
 
 	dbPath := filepath.ToSlash(fi.Path)
 
-	_, err = e.pool.Exec(ctx, `
+	var trackID string
+	err = e.pool.QueryRow(ctx, `
 		INSERT INTO tracks (path, size, mtime, hash_head, title, artist_id, album_id, track_no, disc_no, year,
 			genre_id, duration_seconds, bitrate, format, bpm, replaygain_track, replaygain_album, lyrics, deleted_at)
 		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10,
@@ -110,16 +111,21 @@ func (e *Engine) insertNewTrack(ctx context.Context, fi *FileInfo) error {
 			replaygain_album = EXCLUDED.replaygain_album,
 			lyrics = EXCLUDED.lyrics,
 			deleted_at = NULL,
-			updated_at = now()`,
+			updated_at = now()
+		RETURNING id`,
 		dbPath, fi.Size, fi.MTime, fi.HashHead, title,
-		artistID, albumID, nullInt(tags.TrackNo), nullInt(tags.DiscNo), nullInt(tags.Year),
+		primaryArtist, albumID, nullInt(tags.TrackNo), nullInt(tags.DiscNo), nullInt(tags.Year),
 		genreID, tags.DurationSeconds, tags.Bitrate, tags.Format, bpmValue(tags.BPM),
 		tags.ReplayGainTrk, tags.ReplayGainAlb, tags.Lyrics,
-	)
+	).Scan(&trackID)
 	if err != nil {
 		return fmt.Errorf("insert track %s: %w", fi.Path, err)
 	}
 
+	e.setTrackArtists(ctx, trackID, artistIDs)
+	if albumID != nil {
+		e.addAlbumArtists(ctx, *albumID, artistIDs)
+	}
 	e.maybeExtractCover(ctx, fi.Path, tags, albumID)
 	e.log.Debug("indexed audio file", "file", fi.Path, "title", tags.Title)
 	return nil
@@ -164,11 +170,11 @@ func (e *Engine) updateTrack(ctx context.Context, fi *FileInfo) error {
 	fi.AudioTags = tags
 
 	artistName, albumName, title := e.resolveAudioNames(fi, tags)
-	artistID, err := e.upsertArtist(ctx, artistName)
+	artistIDs, primaryArtist, err := e.resolveArtists(ctx, artistName)
 	if err != nil {
-		return fmt.Errorf("upsert artist for %s: %w", fi.Path, err)
+		return fmt.Errorf("upsert artists for %s: %w", fi.Path, err)
 	}
-	albumID, err := e.upsertAlbum(ctx, albumName, artistID)
+	albumID, err := e.upsertAlbum(ctx, albumName, primaryArtist)
 	if err != nil {
 		return fmt.Errorf("upsert album for %s: %w", fi.Path, err)
 	}
@@ -178,21 +184,26 @@ func (e *Engine) updateTrack(ctx context.Context, fi *FileInfo) error {
 	}
 
 	dbPath := filepath.ToSlash(fi.Path)
-	_, err = e.pool.Exec(ctx, `
+	var trackID string
+	err = e.pool.QueryRow(ctx, `
 		UPDATE tracks SET
 			size = $1, mtime = $2, hash_head = $3, title = $4, artist_id = $5, album_id = $6,
 			track_no = $7, disc_no = $8, year = $9, genre_id = $10,
 			duration_seconds = $11, bitrate = $12, format = $13, bpm = $14,
 			replaygain_track = $15, replaygain_album = $16, lyrics = $17, updated_at = now(), deleted_at = NULL
-		WHERE path = $18`,
-		fi.Size, fi.MTime, fi.HashHead, title, artistID, albumID,
+		WHERE path = $18 RETURNING id`,
+		fi.Size, fi.MTime, fi.HashHead, title, primaryArtist, albumID,
 		nullInt(tags.TrackNo), nullInt(tags.DiscNo), nullInt(tags.Year), genreID,
 		tags.DurationSeconds, tags.Bitrate, tags.Format, bpmValue(tags.BPM),
 		tags.ReplayGainTrk, tags.ReplayGainAlb, tags.Lyrics,
 		dbPath,
-	)
+	).Scan(&trackID)
 	if err != nil {
 		return fmt.Errorf("update track %s: %w", fi.Path, err)
+	}
+	e.setTrackArtists(ctx, trackID, artistIDs)
+	if albumID != nil {
+		e.addAlbumArtists(ctx, *albumID, artistIDs)
 	}
 	e.maybeExtractCover(ctx, fi.Path, tags, albumID)
 	return nil

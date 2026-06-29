@@ -96,6 +96,8 @@ type Engine struct {
 
 	watcherDebounce time.Duration // quiet period before an inotify event is acted on
 
+	noSplit map[string]bool // artist names never split into multiple (loaded per scan)
+
 	done chan struct{}
 }
 
@@ -545,6 +547,7 @@ func (e *Engine) runScan(parentCtx context.Context, opts ScanOpts) error {
 		_ = e.persistScanState(parentCtx, "", false, 100.0)
 	}()
 
+	e.noSplit = e.loadNoSplit(ctx) // refresh the artist "do not split" exceptions
 	e.log.Info("scan started", "incremental", incremental, "kinds", opts.Kinds, "path", opts.Path)
 
 	rootDirs := []mediaRoot{
