@@ -1,5 +1,4 @@
 <script lang="ts">
-  import { onMount } from 'svelte';
   import { api } from '../api/client';
   import type { Movie, UserSettings } from '../api/types';
   import VideoPlayer from '../video/VideoPlayer.svelte';
@@ -37,9 +36,18 @@
     push('/video/movies');
   }
 
-  onMount(async () => {
+  // Reload when the id changes (the router reuses this component across
+  // /video/movies/:id navigations).
+  let loadedId = '';
+  $: if (params.id && params.id !== loadedId) {
+    loadedId = params.id;
+    void load(params.id);
+  }
+
+  async function load(id: string) {
+    error = '';
     try {
-      const res = await api.get<{ movie: Movie; audio_tracks: typeof audioTracks }>('/movies/' + params.id);
+      const res = await api.get<{ movie: Movie; audio_tracks: typeof audioTracks }>('/movies/' + id);
       movie = res.movie;
       audioTracks = res.audio_tracks ?? [];
       try {
@@ -51,7 +59,7 @@
     } catch (e) {
       error = (e as Error).message;
     }
-  });
+  }
 </script>
 
 {#if error}<p class="err">{error}</p>{/if}
@@ -68,7 +76,9 @@
     {/if}
   </div>
   {#if params.id}
-    <VideoPlayer mediaType="movie" mediaId={params.id} {audioTracks} {langPriority} />
+    {#key params.id}
+      <VideoPlayer mediaType="movie" mediaId={params.id} {audioTracks} {langPriority} />
+    {/key}
   {/if}
   {#if movie.description}<p class="muted">{movie.description}</p>{/if}
 {/if}

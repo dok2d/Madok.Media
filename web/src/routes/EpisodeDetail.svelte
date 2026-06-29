@@ -1,5 +1,4 @@
 <script lang="ts">
-  import { onMount } from 'svelte';
   import { api } from '../api/client';
   import type { UserSettings } from '../api/types';
   import VideoPlayer from '../video/VideoPlayer.svelte';
@@ -12,14 +11,23 @@
   let prevHref = '';
   let error = '';
 
-  onMount(async () => {
+  // Reload when the episode id changes (svelte-spa-router reuses this component
+  // across /video/episodes/:id navigations, e.g. auto-advance to the next episode).
+  let loadedId = '';
+  $: if (params.id && params.id !== loadedId) {
+    loadedId = params.id;
+    void load(params.id);
+  }
+
+  async function load(id: string) {
+    error = '';
     try {
       const res = await api.get<{
         episode: { title: string };
         audio_tracks: typeof audioTracks;
         next_id?: string;
         prev_id?: string;
-      }>('/episodes/' + params.id);
+      }>('/episodes/' + id);
       title = res.episode.title;
       audioTracks = res.audio_tracks ?? [];
       nextHref = res.next_id ? '/video/episodes/' + res.next_id : '';
@@ -33,7 +41,7 @@
     } catch (e) {
       error = (e as Error).message;
     }
-  });
+  }
 </script>
 
 {#if error}<p class="err">{error}</p>{/if}
@@ -42,7 +50,16 @@
   <div class="bar">
     <button on:click={() => api.download(`/video/download/episode/${params.id}`)}>Скачать</button>
   </div>
-  <VideoPlayer mediaType="episode" mediaId={params.id} {audioTracks} {langPriority} {nextHref} {prevHref} />
+  {#key params.id}
+    <VideoPlayer
+      mediaType="episode"
+      mediaId={params.id}
+      {audioTracks}
+      {langPriority}
+      {nextHref}
+      {prevHref}
+    />
+  {/key}
 {/if}
 
 <style>
