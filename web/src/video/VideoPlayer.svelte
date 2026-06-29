@@ -29,6 +29,7 @@
   // single source of truth; the <video> element uses a 0..1 mapping of it.
   $: videoVol = Math.max(0, Math.min(1, $player.volume / 100));
   $: if (video) video.volume = videoVol;
+  $: if (video) video.muted = $player.muted; // mute is global (bottom player panel)
   let showControls = true;
   let showSettings = false;
   let isFullscreen = false;
@@ -132,16 +133,14 @@
   function changeVolume(d: number) {
     engine.changeVolume(d * 100); // d on 0..1 → extended 0..100 scale
   }
-  function onVolInput(e: Event) {
-    engine.setVolume(Number((e.currentTarget as HTMLInputElement).value) * 100);
-  }
   function updateDuration() {
     // hls.js sets the element duration after the level/playlist loads, so read it
     // here (durationchange) as well as on loadedmetadata; ignore live (Infinity).
     if (isFinite(video.duration) && video.duration > 0) duration = video.duration;
   }
+  // Mute is global too (driven by the bottom player panel); the 'm' hotkey toggles it.
   function toggleMute() {
-    video.muted = !video.muted;
+    engine.toggleMute();
   }
 
   function nextChapter() {
@@ -330,16 +329,7 @@
         {/if}
         <span class="time">{fmt(position)} / {fmt(duration)}</span>
         <span class="spacer"></span>
-        <button on:click={toggleMute}>{video?.muted ? '🔇' : '🔊'}</button>
-        <input
-          type="range"
-          min="0"
-          max="1"
-          step="0.05"
-          value={videoVol}
-          on:input={onVolInput}
-          aria-label="Громкость"
-        />
+        <!-- Volume is the single global control in the bottom player panel. -->
         <button on:click={() => (showSettings = !showSettings)} title="Настройки">⚙</button>
         <button on:click={toggleFullscreen} title="Полный экран (F)">⛶</button>
       </div>
