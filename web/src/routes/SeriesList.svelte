@@ -2,17 +2,28 @@
   import { onMount } from 'svelte';
   import { api } from '../api/client';
   import type { ListResponse, Series } from '../api/types';
+  import Pager from '../lib/Pager.svelte';
 
+  const LIMIT = 60;
   let series: Series[] = [];
+  let page = 0;
+  let total = 0;
   let error = '';
-  onMount(async () => {
+  async function load() {
     try {
-      const res = await api.get<ListResponse<Series>>('/series', { limit: 100 });
+      const res = await api.get<ListResponse<Series>>('/series', { limit: LIMIT, offset: page * LIMIT });
       series = res.data ?? [];
+      total = res.total ?? 0;
     } catch (e) {
       error = (e as Error).message;
     }
-  });
+  }
+  function onPage(e: CustomEvent<number>) {
+    page = e.detail;
+    load();
+    window.scrollTo(0, 0);
+  }
+  onMount(load);
 </script>
 
 <h1>Сериалы</h1>
@@ -22,6 +33,7 @@
     <li><a href={'#/video/series/' + s.id}>{s.title}</a></li>
   {/each}
 </ul>
+<Pager {page} limit={LIMIT} {total} on:page={onPage} />
 
 <style>
   .err {

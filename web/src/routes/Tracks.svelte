@@ -4,8 +4,10 @@
   import type { ListResponse, Track } from '../api/types';
   import { engine } from '../audio/engine';
   import TrackList from '../lib/TrackList.svelte';
+  import Pager from '../lib/Pager.svelte';
   import { parseQuery, buildHash } from '../lib/url';
 
+  const LIMIT = 100;
   let tracks: Track[] = [];
   let error = '';
   let loading = false;
@@ -13,6 +15,8 @@
   let order = 'asc';
   let bpmFrom = '';
   let bpmTo = '';
+  let page = 0;
+  let total = 0;
 
   // Re-load whenever the query string changes (shareable URLs).
   $: load($querystring ?? '');
@@ -23,17 +27,20 @@
     order = q.order ?? 'asc';
     bpmFrom = q.bpm_from ?? '';
     bpmTo = q.bpm_to ?? '';
+    page = Number(q.page ?? '0') || 0;
     loading = true;
     error = '';
     try {
       const res = await api.get<ListResponse<Track>>('/tracks', {
-        limit: 200,
+        limit: LIMIT,
+        offset: page * LIMIT,
         sort,
         order,
         bpm_from: bpmFrom,
         bpm_to: bpmTo,
       });
       tracks = res.data ?? [];
+      total = res.total ?? 0;
     } catch (e) {
       error = (e as Error).message;
     } finally {
@@ -41,8 +48,21 @@
     }
   }
 
+  // Filter change resets to the first page; pagination keeps the filters.
   function apply() {
     push(buildHash('/music/tracks', { sort, order, bpm_from: bpmFrom, bpm_to: bpmTo }).slice(1));
+  }
+  function onPage(e: CustomEvent<number>) {
+    push(
+      buildHash('/music/tracks', {
+        sort,
+        order,
+        bpm_from: bpmFrom,
+        bpm_to: bpmTo,
+        page: String(e.detail),
+      }).slice(1),
+    );
+    window.scrollTo(0, 0);
   }
 </script>
 
@@ -70,7 +90,8 @@
 {#if loading}<p class="muted">Загрузка…</p>{:else}<TrackList
     {tracks}
     on:changed={() => load($querystring ?? '')}
-  />{/if}
+  />
+  <Pager {page} limit={LIMIT} {total} on:page={onPage} />{/if}
 
 <style>
   .head {
