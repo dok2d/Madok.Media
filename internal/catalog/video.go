@@ -228,7 +228,33 @@ func (s *Store) getEpisode(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	tracks, _ := s.audioTracks(r.Context(), "episode", id)
-	writeJSON(w, http.StatusOK, map[string]interface{}{"episode": eps[0], "audio_tracks": tracks})
+	nextID := s.adjacentEpisode(r.Context(), id, true)
+	prevID := s.adjacentEpisode(r.Context(), id, false)
+	writeJSON(w, http.StatusOK, map[string]interface{}{
+		"episode": eps[0], "audio_tracks": tracks, "next_id": nextID, "prev_id": prevID,
+	})
+}
+
+// adjacentEpisode returns the id of the next (or previous) episode in the series,
+// ordered across seasons; "" when there is none.
+func (s *Store) adjacentEpisode(ctx context.Context, id string, next bool) string {
+	cmp, order := ">", "ASC"
+	if !next {
+		cmp, order = "<", "DESC"
+	}
+	q := fmt.Sprintf(`
+		WITH cur AS (
+			SELECT se.series_id, se.number AS snum, e.number AS enum
+			FROM episodes e JOIN seasons se ON se.id = e.season_id WHERE e.id = $1
+		)
+		SELECT e2.id FROM episodes e2
+		JOIN seasons s2 ON s2.id = e2.season_id, cur
+		WHERE s2.series_id = cur.series_id AND e2.deleted_at IS NULL
+		  AND (s2.number, e2.number) %s (cur.snum, cur.enum)
+		ORDER BY s2.number %s, e2.number %s LIMIT 1`, cmp, order, order)
+	var out string
+	_ = s.pool.QueryRow(ctx, q, id).Scan(&out)
+	return out
 }
 
 func scanMovies(rows interface {

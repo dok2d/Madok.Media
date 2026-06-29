@@ -7,15 +7,24 @@
   import { getVideoResume, putVideoResume, markWatched } from '../api/history';
   import { player } from '../stores/player';
   import { engine } from '../audio/engine';
+  import { push } from 'svelte-spa-router';
   import type HlsJs from 'hls.js';
 
   export let mediaType: 'movie' | 'episode';
   export let mediaId: string;
   export let audioTracks: { index: number; language: string; is_default?: boolean }[] = [];
   export let langPriority: string[] = ['en'];
+  // Optional sibling navigation (e.g. next/previous episode in a series).
+  export let nextHref = '';
+  export let prevHref = '';
 
   let container: HTMLDivElement;
   let video: HTMLVideoElement;
+
+  // Playback speed — YouTube-style discrete steps, persisted across the session.
+  const SPEEDS = [0.25, 0.5, 0.75, 1, 1.25, 1.5, 1.75, 2];
+  let speed = Number(localStorage.getItem('videoSpeed') || '1') || 1;
+  let activeAudio = -1; // chosen audio track index (-1 = default)
 
   let rawUrl = '';
   let hlsUrl = '';
@@ -143,6 +152,55 @@
     engine.toggleMute();
   }
 
+  function applySpeed() {
+    if (video) video.playbackRate = speed;
+  }
+  function setSpeed(s: number) {
+    speed = s;
+    localStorage.setItem('videoSpeed', String(s));
+    applySpeed();
+  }
+  function onSpeedChange(e: Event) {
+    setSpeed(Number((e.currentTarget as HTMLSelectElement).value));
+  }
+  // YouTube < / > : step to the adjacent speed.
+  function cycleSpeed(dir: number) {
+    let i = SPEEDS.indexOf(speed);
+    if (i < 0) i = SPEEDS.indexOf(1);
+    setSpeed(SPEEDS[Math.max(0, Math.min(SPEEDS.length - 1, i + dir))]);
+  }
+
+  // Audio-track options: from hls.js in HLS mode, else from API metadata.
+  $: audioOptions =
+    mode === 'hls' && hls && hls.audioTracks.length
+      ? hls.audioTracks.map((a, i) => ({ i, label: a.name || a.lang || 'track ' + (i + 1) }))
+      : audioTracks.map((a, i) => ({ i, label: a.language || 'track ' + (i + 1) }));
+  function selectAudio(i: number) {
+    activeAudio = i;
+    if (hls && i >= 0 && i < hls.audioTracks.length) hls.audioTrack = i;
+    const at = (video as unknown as { audioTracks?: { enabled: boolean; length: number }[] }).audioTracks;
+    if (at && at.length) for (let k = 0; k < at.length; k++) at[k].enabled = k === i;
+  }
+  function onAudioChange(e: Event) {
+    selectAudio(Number((e.currentTarget as HTMLSelectElement).value));
+  }
+
+  function seekToFraction(f: number) {
+    if (duration) video.currentTime = f * duration;
+  }
+  function frameStep(dir: number) {
+    if (video.paused) video.currentTime = Math.max(0, video.currentTime + dir / 30); // ~30fps
+  }
+  function goNext() {
+    if (nextHref) push(nextHref);
+  }
+  function goPrev() {
+    if (prevHref) push(prevHref);
+  }
+  function onEnded() {
+    goNext(); // auto-advance to the next episode in the series
+  }
+
   function nextChapter() {
     const t = nextChapterTime(chapters, video.currentTime);
     if (t !== null) video.currentTime = t;
@@ -193,9 +251,6 @@
   function onSubChange(e: Event) {
     selectSubtitle(Number((e.currentTarget as HTMLSelectElement).value));
   }
-  function onHlsAudioChange(e: Event) {
-    if (hls) hls.audioTrack = Number((e.currentTarget as HTMLSelectElement).value);
-  }
 
   function onSeekClick(e: MouseEvent) {
     const bar = e.currentTarget as HTMLElement;
@@ -223,17 +278,33 @@
   onMount(() => {
     hotkeyContext.set('video');
     loadData();
+    // YouTube-equivalent keyboard shortcuts.
     offs = [
       register('video', 'Space', togglePlay),
+      register('video', 'k', togglePlay),
       register('video', 'f', toggleFullscreen),
+      register('video', 'm', toggleMute),
       register('video', 'ArrowRight', () => seekBy(5)),
       register('video', 'ArrowLeft', () => seekBy(-5)),
+      register('video', 'l', () => seekBy(10)),
+      register('video', 'j', () => seekBy(-10)),
+      register('video', 'ArrowUp', () => changeVolume(0.05)),
+      register('video', 'ArrowDown', () => changeVolume(-0.05)),
+      register('video', 'c', cycleSubtitle),
+      register('video', 'Home', () => (video.currentTime = 0)),
+      register('video', 'End', () => (video.currentTime = duration)),
+      register('video', ',', () => frameStep(-1)),
+      register('video', '.', () => frameStep(1)),
+      register('video', 'Shift+<', () => cycleSpeed(-1)),
+      register('video', 'Shift+>', () => cycleSpeed(1)),
+      register('video', 'Shift+N', goNext),
+      register('video', 'Shift+P', goPrev),
+      // Chapters keep Shift+Arrows (not a YouTube key, but useful when present).
       register('video', 'Shift+ArrowRight', nextChapter),
       register('video', 'Shift+ArrowLeft', prevChapter),
-      register('video', 'ArrowUp', () => changeVolume(0.1)),
-      register('video', 'ArrowDown', () => changeVolume(-0.1)),
-      register('video', 'm', toggleMute),
-      register('video', 'c', cycleSubtitle),
+      ...Array.from({ length: 10 }, (_, n) =>
+        register('video', String(n), () => seekToFraction(n / 10)),
+      ),
     ];
     document.addEventListener('fullscreenchange', onFsChange);
   });
@@ -272,8 +343,10 @@
     on:loadedmetadata={() => {
       updateDuration();
       applyAudioPreference();
+      applySpeed();
     }}
     on:durationchange={updateDuration}
+    on:ended={onEnded}
     on:error={() => mode === 'raw' && setMode('hls')}
     class={'sub-' + subtitleSize.toLowerCase()}
   >
@@ -344,26 +417,33 @@
             </select>
           </label>
           <label
-            >Субтитры
-            <select value={activeSub} on:change={onSubChange}>
-              <option value={-1}>Выключено</option>
-              {#each subtitles as s, i}<option value={i}>{s.label}</option>{/each}
+            >Скорость
+            <select value={speed} on:change={onSpeedChange}>
+              {#each SPEEDS as s}<option value={s}>{s === 1 ? 'Обычная' : s + '×'}</option>{/each}
             </select>
           </label>
-          <label
-            >Размер субтитров
-            <select bind:value={subtitleSize}>
-              <option value="S">S</option>
-              <option value="M">M</option>
-              <option value="L">L</option>
-            </select>
-          </label>
-          {#if mode === 'hls' && hls && hls.audioTracks.length > 1}
+          {#if audioOptions.length > 1}
             <label
-              >Аудио
-              <select on:change={onHlsAudioChange}>
-                {#each hls.audioTracks as a, i}<option value={i}>{a.name || a.lang || 'track ' + i}</option
-                  >{/each}
+              >Аудиодорожка
+              <select value={activeAudio} on:change={onAudioChange}>
+                {#each audioOptions as a}<option value={a.i}>{a.label}</option>{/each}
+              </select>
+            </label>
+          {/if}
+          {#if subtitles.length}
+            <label
+              >Субтитры
+              <select value={activeSub} on:change={onSubChange}>
+                <option value={-1}>Выключено</option>
+                {#each subtitles as s, i}<option value={i}>{s.label}</option>{/each}
+              </select>
+            </label>
+            <label
+              >Размер субтитров
+              <select bind:value={subtitleSize}>
+                <option value="S">S</option>
+                <option value="M">M</option>
+                <option value="L">L</option>
               </select>
             </label>
           {/if}
