@@ -18,8 +18,9 @@
   // highlight: id of a track to softly highlight (e.g. opened from the player).
   export let highlight = '';
   // compact: queue/playlist style — cover thumb instead of number, artist inline
-  // after the title, no album column.
-  export let compact = false;
+  // after the title, no album column. This is the standard list format across
+  // the app; pass compact={false} for the legacy column layout.
+  export let compact = true;
 
   const dispatch = createEventDispatcher<{ changed: void }>();
   let openMenu: string | null = null;

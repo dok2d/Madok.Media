@@ -110,23 +110,24 @@
         <button class="primary" on:click={() => engine.playQueue(tracks, 0)} disabled={!tracks.length}
           >▶ Воспроизвести</button
         >
-        <button on:click={() => engine.appendToQueue(tracks)} disabled={!tracks.length}>В очередь</button>
         <div class="plwrap">
-          <button on:click={togglePlMenu} disabled={!tracks.length}>В плейлист ▾</button>
+          <button on:click={togglePlMenu} disabled={!tracks.length}>Ещё ▾</button>
           {#if showPlMenu}
             <div class="plmenu card" use:clickOutside={() => (showPlMenu = false)}>
+              <button on:click={() => { engine.appendToQueue(tracks); showPlMenu = false; }}>В очередь</button>
+              <button on:click={() => { album && api.download(`/albums/${album.id}/download`); showPlMenu = false; }}
+                >Скачать</button
+              >
+              {#if isAdmin}
+                <button on:click={() => { editing = true; showPlMenu = false; }}>Редактировать</button>
+                <button class="danger" on:click={() => { showPlMenu = false; deleteAlbum(); }}>Удалить</button>
+              {/if}
+              <div class="sep">В плейлист:</div>
               {#each playlists as p}<button on:click={() => addAllTo(p.id)}>{p.name}</button>{/each}
               <button on:click={startCreatePl}>+ Добавить плейлист</button>
             </div>
           {/if}
         </div>
-        <button on:click={() => album && api.download(`/albums/${album.id}/download`)} disabled={!tracks.length}
-          >Скачать</button
-        >
-        {#if isAdmin}
-          <button on:click={() => (editing = true)}>Редактировать</button>
-          <button class="danger" on:click={deleteAlbum}>Удалить</button>
-        {/if}
       </div>
     </div>
   </div>
@@ -207,5 +208,16 @@
   }
   .plmenu button:hover {
     background: var(--bg-secondary);
+  }
+  .plmenu .sep {
+    font-size: 0.72rem;
+    text-transform: uppercase;
+    color: var(--text-secondary);
+    padding: 0.35rem 0.5rem 0.15rem;
+    border-top: 1px solid var(--border);
+    margin-top: 0.15rem;
+  }
+  .plmenu .danger {
+    color: var(--danger);
   }
 </style>

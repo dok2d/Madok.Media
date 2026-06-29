@@ -6,8 +6,11 @@
   import { engine } from '../audio/engine';
   import TrackList from '../lib/TrackList.svelte';
   import { confirmModal, promptModal } from '../lib/modal';
+  import { clickOutside } from '../lib/clickOutside';
 
   export let params: { id?: string } = {};
+
+  let showMenu = false;
 
   interface PL {
     id: string;
@@ -123,14 +126,26 @@
       <div class="actions">
         <button class="primary" on:click={playAll} disabled={!tracks.length}>▶ Воспроизвести</button>
         <button on:click={shuffleAll} disabled={!tracks.length}>🔀 Перемешать</button>
-        <button on:click={() => pl && api.download(`/playlists/${pl.id}/download`)} disabled={!tracks.length}
-          >Скачать</button
-        >
-        <a class="btn" href={exportUrl()} download>Экспорт</a>
+        <div class="menuwrap">
+          <button on:click={() => (showMenu = !showMenu)}>Ещё ▾</button>
+          {#if showMenu}
+            <div class="menu card" use:clickOutside={() => (showMenu = false)}>
+              <button
+                on:click={() => { pl && api.download(`/playlists/${pl.id}/download`); showMenu = false; }}
+                disabled={!tracks.length}>Скачать</button
+              >
+              <a class="mi" href={exportUrl()} download on:click={() => (showMenu = false)}>Экспорт</a>
+              {#if editable}
+                {#if pl.is_smart}<button on:click={() => { showMenu = false; freeze(); }}>Заморозить</button>{/if}
+                <button on:click={() => { showMenu = false; editingName = true; }}>Переименовать</button>
+                <button on:click={() => { showMenu = false; coverInput.click(); }}>Обложка…</button>
+                <button on:click={() => { showMenu = false; share(); }}>Поделиться</button>
+                <button class="danger" on:click={() => { showMenu = false; remove(); }}>Удалить</button>
+              {/if}
+            </div>
+          {/if}
+        </div>
         {#if editable}
-          {#if pl.is_smart}<button on:click={freeze}>Заморозить</button>{/if}
-          <button on:click={() => editable && (editingName = true)}>Переименовать</button>
-          <button on:click={() => coverInput.click()}>Обложка…</button>
           <input
             type="file"
             accept="image/*"
@@ -138,8 +153,6 @@
             on:change={uploadCover}
             style="display:none"
           />
-          <button on:click={share}>Поделиться</button>
-          <button class="danger" on:click={remove}>Удалить</button>
         {/if}
       </div>
     </div>
@@ -173,11 +186,34 @@
     margin-top: 0.5rem;
     align-items: center;
   }
-  .btn {
-    border: 1px solid var(--border);
-    border-radius: 6px;
-    padding: 0.4rem 0.8rem;
+  .menuwrap {
+    position: relative;
+  }
+  .menu {
+    position: absolute;
+    top: 100%;
+    left: 0;
+    z-index: 10;
+    display: flex;
+    flex-direction: column;
+    min-width: 180px;
+    padding: 0.25rem;
+  }
+  .menu button,
+  .menu .mi {
+    text-align: left;
+    background: none;
+    border: none;
+    padding: 0.4rem 0.5rem;
     color: var(--text-primary);
+    cursor: pointer;
+    border-radius: 4px;
+    text-decoration: none;
+    display: block;
+  }
+  .menu button:hover,
+  .menu .mi:hover {
+    background: var(--bg-secondary);
   }
   .danger {
     color: var(--danger);

@@ -17,7 +17,6 @@
   <a class="art" href={'#/music/albums/' + id} style={`background-image:url('/api/v1/covers/${id}?size=512')`}>
     <div class="overlay">
       <span class="title">{title}</span>
-      {#if names}<span class="artist">{names}</span>{/if}
     </div>
   </a>
   {#if names}
@@ -60,13 +59,6 @@
     -webkit-line-clamp: 2;
     line-clamp: 2;
     -webkit-box-orient: vertical;
-  }
-  .artist {
-    font-size: 0.78rem;
-    opacity: 0.85;
-    white-space: nowrap;
-    overflow: hidden;
-    text-overflow: ellipsis;
   }
   .below {
     display: block;
