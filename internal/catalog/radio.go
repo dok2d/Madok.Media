@@ -4,16 +4,17 @@ import (
 	"encoding/json"
 	"net/http"
 	"strings"
+	"time"
 
 	"github.com/go-chi/chi/v5"
 )
 
 // RadioStation is a shared internet-radio stream.
 type RadioStation struct {
-	ID        string `json:"id"`
-	Name      string `json:"name"`
-	StreamURL string `json:"stream_url"`
-	CreatedAt string `json:"created_at"`
+	ID        string    `json:"id"`
+	Name      string    `json:"name"`
+	StreamURL string    `json:"stream_url"`
+	CreatedAt time.Time `json:"created_at"`
 }
 
 // listRadio returns the shared station list (available to every user).

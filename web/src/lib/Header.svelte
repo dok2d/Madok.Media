@@ -5,6 +5,7 @@
   import { user } from '../stores/auth';
   import { api } from '../api/client';
   import { register } from '../stores/hotkeys';
+  import { clickOutside } from './clickOutside';
 
   let q = '';
   let input: HTMLInputElement;
@@ -52,7 +53,7 @@
 
 <header class="header">
   <a class="logo" href="#/music">♪ Madok.Media</a>
-  <form class="search" on:submit={submitSearch} autocomplete="off">
+  <form class="search" on:submit={submitSearch} autocomplete="off" use:clickOutside={() => (open = false)}>
     <input
       bind:this={input}
       type="search"
