@@ -301,9 +301,22 @@ func (e *Engine) processVideo(ctx context.Context, fi *FileInfo, incremental boo
 		if ch, ok := e.webChannel(fi.Path); ok {
 			return e.insertMovie(ctx, fi, false, ch)
 		}
-		// A video under the AUDIO root is a music video (Music section), never a
-		// series episode.
-		if e.underAudioRoot(fi.Path) {
+		// The section assigned to this directory in the tree is authoritative.
+		sec := e.sectionFor(fi.Path)
+		if sec != nil && sec.contentType == "series" {
+			// Parse season/episode relative to the assigned section directory so
+			// the series title isn't polluted by the container folder. Lenient
+			// because the section explicitly declares this content as series.
+			if si, ok := ParseSeriesLenient(fi.Path, sec.path); ok {
+				fi.Series = si
+				return e.insertEpisode(ctx, fi)
+			}
+			// Couldn't parse a series structure → fall through to a movie so the
+			// file isn't lost (still tagged into the section afterwards).
+		}
+		// A video under the AUDIO root or in a Music section is a clip/music
+		// video, never a series episode.
+		if e.underAudioRoot(fi.Path) || (sec != nil && sec.domain == "music") {
 			return e.insertMovie(ctx, fi, true, "")
 		}
 		seriesInfo, isSeriesEp := ParseSeriesPath(fi.Path, e.cfg.VideoRoot)

@@ -120,6 +120,36 @@ func TestParseSeriesPathUnderscoreNormalization(t *testing.T) {
 	}
 }
 
+func TestParseSeriesPathSxxEyyAndContainer(t *testing.T) {
+	// SxxEyy in the filename is a strong signal even without a season dir.
+	if info, ok := ParseSeriesPath("/v/Dark/Dark - S02E05 - Title.mkv", "/v"); !ok ||
+		info.Title != "Dark" || info.SeasonNum != 2 || info.EpisodeNum != 5 {
+		t.Errorf("SxxEyy: got %+v ok=%v", info, ok)
+	}
+	// A "serials" container set as media root must NOT leak into the title.
+	if info, ok := ParseSeriesPath("/v/serials/Adventure Time/s03/10.mp4", "/v/serials"); !ok ||
+		info.Title != "Adventure Time" {
+		t.Errorf("container prefix: got title %q ok=%v", info.Title, ok)
+	}
+	// "Season 3" worded directory + leading episode number.
+	if info, ok := ParseSeriesPath("/v/Show/Season 3/07 - Ep.mkv", "/v"); !ok ||
+		info.SeasonNum != 3 || info.EpisodeNum != 7 {
+		t.Errorf("worded season: got %+v ok=%v", info, ok)
+	}
+}
+
+func TestParseSeriesPathStrictRejectsNumberedMovies(t *testing.T) {
+	// A movie whose name starts with a number, no season dir → not a series.
+	if info, ok := ParseSeriesPath("/v/10 Cloverfield Lane (2016)/10 Cloverfield Lane.mkv", "/v"); ok {
+		t.Errorf("numbered movie misclassified as series: %+v", info)
+	}
+	// Lenient mode (assigned series section) accepts a bare episode number.
+	if info, ok := ParseSeriesLenient("/sec/MyShow/01.mkv", "/sec"); !ok ||
+		info.Title != "MyShow" || info.SeasonNum != 1 || info.EpisodeNum != 1 {
+		t.Errorf("lenient bare episode: got %+v ok=%v", info, ok)
+	}
+}
+
 func TestMovieTitleFromPath(t *testing.T) {
 	tests := []struct {
 		path      string

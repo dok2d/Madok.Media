@@ -35,8 +35,10 @@ func (s *Store) listSections(w http.ResponseWriter, r *http.Request) {
 	rows, err := s.pool.Query(r.Context(), `
 		SELECT se.id, se.name, se.domain, se.display_type, se.content_type,
 		       se.auto_advance, se.shuffle, se.is_builtin, se.position,
-		       CASE WHEN se.content_type = 'series'
-		            THEN (SELECT count(*) FROM series)
+		       CASE
+		            WHEN se.content_type = 'series' THEN (SELECT count(*) FROM series)
+		            WHEN se.domain = 'music' AND se.content_type <> 'clips'
+		                 THEN (SELECT count(*) FROM tracks t WHERE t.section_id = se.id AND t.deleted_at IS NULL)
 		            ELSE (SELECT count(*) FROM movies m WHERE m.section_id = se.id AND m.deleted_at IS NULL)
 		       END AS item_count
 		FROM sections se
@@ -91,6 +93,25 @@ func (s *Store) getSection(w http.ResponseWriter, r *http.Request) {
 			out = append(out, se2)
 		}
 		writeJSON(w, http.StatusOK, map[string]interface{}{"section": se, "kind": "series", "items": out})
+		return
+	}
+
+	// Music sections (other than video clips) hold audio tracks.
+	if se.Domain == "music" && se.ContentType != "clips" {
+		rows, err := s.pool.Query(ctx, trackSelect+`
+			WHERE t.section_id = $1 AND t.deleted_at IS NULL
+			ORDER BY al.title NULLS LAST, t.disc_no NULLS FIRST, t.track_no NULLS FIRST, t.title`, id)
+		if err != nil {
+			writeErr(w, http.StatusInternalServerError, "db_error", err.Error())
+			return
+		}
+		defer rows.Close()
+		tracks, err := scanTracks(rows)
+		if err != nil {
+			writeErr(w, http.StatusInternalServerError, "db_error", err.Error())
+			return
+		}
+		writeJSON(w, http.StatusOK, map[string]interface{}{"section": se, "kind": "tracks", "items": tracks})
 		return
 	}
 
@@ -255,17 +276,23 @@ func (s *Store) adminSetSectionDir(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]string{"status": "ok"})
 }
 
-// applySectionDirs recomputes movies.section_id from the directory assignments,
-// matching each movie to its nearest assigned ancestor directory (longest path).
+// applySectionDirs recomputes section_id for movies and tracks from the
+// directory assignments, matching each row to its nearest assigned ancestor
+// directory (longest path). This re-tags already-scanned files in place, so a
+// directory can be moved into a section without a rescan.
 func (s *Store) applySectionDirs(ctx context.Context) error {
-	_, err := s.pool.Exec(ctx, `
-		UPDATE movies m SET section_id = (
-			SELECT sd.section_id FROM section_dirs sd
-			WHERE m.path LIKE sd.path || '/%'
-			ORDER BY length(sd.path) DESC
-			LIMIT 1
-		)`)
-	return err
+	for _, tbl := range []string{"movies", "tracks"} {
+		if _, err := s.pool.Exec(ctx, `
+			UPDATE `+tbl+` x SET section_id = (
+				SELECT sd.section_id FROM section_dirs sd
+				WHERE x.path LIKE sd.path || '/%'
+				ORDER BY length(sd.path) DESC
+				LIMIT 1
+			)`); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 // adminListSectionDirs lists all directory assignments (for the admin UI).

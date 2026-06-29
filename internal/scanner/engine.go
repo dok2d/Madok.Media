@@ -96,7 +96,8 @@ type Engine struct {
 
 	watcherDebounce time.Duration // quiet period before an inotify event is acted on
 
-	noSplit map[string]bool // artist names never split into multiple (loaded per scan)
+	noSplit  map[string]bool // artist names never split into multiple (loaded per scan)
+	sections []sectionDir    // directory→section assignments (loaded per scan)
 
 	done chan struct{}
 }
@@ -547,7 +548,8 @@ func (e *Engine) runScan(parentCtx context.Context, opts ScanOpts) error {
 		_ = e.persistScanState(parentCtx, "", false, 100.0)
 	}()
 
-	e.noSplit = e.loadNoSplit(ctx) // refresh the artist "do not split" exceptions
+	e.noSplit = e.loadNoSplit(ctx)      // refresh the artist "do not split" exceptions
+	e.sections = e.loadSectionDirs(ctx) // refresh directory→section assignments
 	e.log.Info("scan started", "incremental", incremental, "kinds", opts.Kinds, "path", opts.Path)
 
 	rootDirs := []mediaRoot{
@@ -655,16 +657,19 @@ func (e *Engine) runScan(parentCtx context.Context, opts ScanOpts) error {
 		e.log.Info("scan complete for root", "root", root.Name, "files_processed", processed)
 	}
 
-	// Resolve each movie/clip to its assigned custom section (nearest assigned
-	// ancestor directory) so freshly scanned files land in the right section.
-	if _, err := e.pool.Exec(parentCtx, `
-		UPDATE movies m SET section_id = (
-			SELECT sd.section_id FROM section_dirs sd
-			WHERE m.path LIKE sd.path || '/%'
-			ORDER BY length(sd.path) DESC
-			LIMIT 1
-		)`); err != nil {
-		e.log.Warn("section assignment recompute failed", "error", err)
+	// Resolve each movie/clip and track to its assigned custom section (nearest
+	// assigned ancestor directory) so freshly scanned files land in the right
+	// section.
+	for _, tbl := range []string{"movies", "tracks"} {
+		if _, err := e.pool.Exec(parentCtx, `
+			UPDATE `+tbl+` x SET section_id = (
+				SELECT sd.section_id FROM section_dirs sd
+				WHERE x.path LIKE sd.path || '/%'
+				ORDER BY length(sd.path) DESC
+				LIMIT 1
+			)`); err != nil {
+			e.log.Warn("section assignment recompute failed", "table", tbl, "error", err)
+		}
 	}
 
 	// Record completion time once per run, keyed on the scan kind.
