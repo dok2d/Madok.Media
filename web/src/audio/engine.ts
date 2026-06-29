@@ -377,6 +377,12 @@ class AudioEngine {
     persistSettings(get(player));
   }
 
+  setCrossfadeSeconds(sec: number): void {
+    const v = Math.max(1, Math.min(12, Math.round(sec)));
+    player.update((s) => ({ ...s, crossfadeSeconds: v }));
+    persistSettings(get(player));
+  }
+
   cycleRepeat(): void {
     player.update((s) => ({
       ...s,

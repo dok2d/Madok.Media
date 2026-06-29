@@ -5,8 +5,21 @@
   import { api } from '../api/client';
   import Avatar from '../lib/Avatar.svelte';
   import { alertModal } from '../lib/modal';
+  import { engine } from '../audio/engine';
+  import { player } from '../stores/player';
 
   const themes: Theme[] = ['light', 'dark', 'system'];
+
+  // Playback settings (live via the audio engine; persisted to localStorage).
+  function onPlaybackMode(e: Event) {
+    engine.setPlaybackMode((e.target as HTMLSelectElement).value as 'normal' | 'gapless' | 'crossfade');
+  }
+  function onCrossfade(e: Event) {
+    engine.setCrossfadeSeconds(Number((e.target as HTMLInputElement).value));
+  }
+  function onReplayGain(e: Event) {
+    engine.setReplayGainMode((e.target as HTMLSelectElement).value as 'off' | 'track' | 'album');
+  }
 
   let avatarInput: HTMLInputElement;
   let avatarBusy = false;
@@ -105,6 +118,32 @@
   </label>
 
   <button on:click={logout}>Выйти</button>
+</div>
+
+<div class="card">
+  <h2>Воспроизведение</h2>
+  <label>
+    Режим перехода
+    <select value={$player.playbackMode} on:change={onPlaybackMode}>
+      <option value="normal">Обычный (пауза между треками)</option>
+      <option value="gapless">Без пауз (gapless)</option>
+      <option value="crossfade">Кроссфейд</option>
+    </select>
+  </label>
+  {#if $player.playbackMode === 'crossfade'}
+    <label>
+      Длительность кроссфейда: {$player.crossfadeSeconds} с
+      <input type="range" min="1" max="12" step="1" value={$player.crossfadeSeconds} on:input={onCrossfade} />
+    </label>
+  {/if}
+  <label>
+    ReplayGain (нормализация громкости)
+    <select value={$player.replayGainMode} on:change={onReplayGain}>
+      <option value="off">Выключено</option>
+      <option value="track">По треку</option>
+      <option value="album">По альбому</option>
+    </select>
+  </label>
 </div>
 
 <div class="card">
