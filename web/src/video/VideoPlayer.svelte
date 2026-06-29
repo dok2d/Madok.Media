@@ -589,6 +589,7 @@
     transform: translateX(-50%);
     border: 2px solid #fff;
     background-repeat: no-repeat;
+    background-color: #000;
     pointer-events: none;
   }
   .buttons {

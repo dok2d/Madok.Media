@@ -8,6 +8,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strings"
+	"sync"
 
 	"github.com/go-chi/chi/v5"
 )
@@ -23,6 +24,9 @@ const (
 // ThumbStore generates and caches sprite-sheet thumbnails for scrubbing preview.
 type ThumbStore struct {
 	dir string
+
+	mu       sync.Mutex
+	inflight map[string]*sync.Mutex // per-id locks so a sprite is generated once
 }
 
 func NewThumbStore(dir string) *ThumbStore {
@@ -30,19 +34,41 @@ func NewThumbStore(dir string) *ThumbStore {
 		dir = "/var/cache/thumbnails"
 	}
 	_ = os.MkdirAll(dir, 0o755)
-	return &ThumbStore{dir: dir}
+	return &ThumbStore{dir: dir, inflight: make(map[string]*sync.Mutex)}
+}
+
+// lockFor returns the per-id mutex (creating it on first use).
+func (t *ThumbStore) lockFor(key string) *sync.Mutex {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	m, ok := t.inflight[key]
+	if !ok {
+		m = &sync.Mutex{}
+		t.inflight[key] = m
+	}
+	return m
 }
 
 func (t *ThumbStore) spritePath(mtype, id string) string {
 	return filepath.Join(t.dir, mtype, id+".jpg")
 }
 
-// ensureSprite generates the sprite sheet if it does not exist yet.
+// ensureSprite generates the sprite sheet if it does not exist yet. Generation
+// for a given id is serialised (per-id lock) and writes atomically (temp+rename)
+// so concurrent callers (e.g. eager pre-gen + a hover request) can't corrupt it.
 func (t *ThumbStore) ensureSprite(ctx context.Context, mtype, id, srcPath string, duration float64) (string, error) {
 	out := t.spritePath(mtype, id)
 	if _, err := os.Stat(out); err == nil {
 		return out, nil
 	}
+
+	lk := t.lockFor(mtype + "/" + id)
+	lk.Lock()
+	defer lk.Unlock()
+	if _, err := os.Stat(out); err == nil { // built while we waited
+		return out, nil
+	}
+
 	if err := os.MkdirAll(filepath.Dir(out), 0o755); err != nil {
 		return "", err
 	}
@@ -51,10 +77,15 @@ func (t *ThumbStore) ensureSprite(ctx context.Context, mtype, id, srcPath string
 		fps = float64(thumbCount) / duration
 	}
 	vf := fmt.Sprintf("fps=%.6f,scale=%d:%d,tile=%dx%d", fps, thumbWidth, thumbHeight, thumbCols, thumbRows)
+	tmp := out + ".tmp.jpg"
 	cmd := exec.CommandContext(ctx, "ffmpeg", "-y", "-i", srcPath,
-		"-vf", vf, "-frames:v", "1", "-an", out)
+		"-vf", vf, "-frames:v", "1", "-an", tmp)
 	if combined, err := cmd.CombinedOutput(); err != nil {
+		_ = os.Remove(tmp)
 		return "", fmt.Errorf("ffmpeg sprite: %w [%s]", err, string(combined))
+	}
+	if err := os.Rename(tmp, out); err != nil {
+		return "", err
 	}
 	return out, nil
 }
