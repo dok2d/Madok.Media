@@ -150,7 +150,10 @@
       >
         <a class="open" href={'#/playlists/' + p.id}>
           {#if view === 'grid'}
-            <div class="art" style={`background-image:url('/api/v1/covers/${p.id}?size=512')`}>
+            <div
+              class="art"
+              style={p.cover_path ? `background-image:url('/api/v1/covers/${p.cover_path}?size=512')` : ''}
+            >
               <span class="title">{#if p.is_smart}🪄 {/if}{p.name}</span>
             </div>
           {:else}

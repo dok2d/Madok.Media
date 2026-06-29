@@ -1,5 +1,6 @@
 <script lang="ts">
   import { onMount } from 'svelte';
+  import { confirmModal } from '../lib/modal';
   import { clickOutside } from '../lib/clickOutside';
   import { api } from '../api/client';
   import type { Album, Track } from '../api/types';
@@ -78,7 +79,7 @@
   }
   async function deleteAlbum() {
     if (!album) return;
-    if (!confirm(`Удалить альбом «${album.title}»? Его треки будут скрыты из каталога.`)) return;
+    if (!(await confirmModal(`Удалить альбом «${album.title}»? Его треки будут скрыты из каталога.`, { ok: 'Удалить', danger: true }))) return;
     await api.del(`/admin/albums/${album.id}`);
     push('/music/albums');
   }

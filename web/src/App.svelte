@@ -8,6 +8,7 @@
   import Header from './lib/Header.svelte';
   import Sidebar from './lib/Sidebar.svelte';
   import Player from './lib/Player.svelte';
+  import ModalHost from './lib/ModalHost.svelte';
   import { api } from './api/client';
 
   const PUBLIC = ['/login', '/register'];
@@ -57,6 +58,8 @@
     <Player />
   </div>
 {/if}
+
+<ModalHost />
 
 <style>
   .loading {

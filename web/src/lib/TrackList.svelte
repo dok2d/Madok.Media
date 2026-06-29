@@ -1,5 +1,6 @@
 <script lang="ts">
   import { createEventDispatcher } from 'svelte';
+  import { confirmModal } from './modal';
   import { clickOutside } from './clickOutside';
   import { api } from '../api/client';
   import type { Track } from '../api/types';
@@ -136,7 +137,7 @@
     dispatch('changed');
   }
   async function adminDelete(t: Track) {
-    if (!confirm(`Удалить трек «${t.title}» из базы? (мягкое удаление, файл не трогается)`)) return;
+    if (!(await confirmModal(`Удалить трек «${t.title}» из базы? (мягкое удаление, файл не трогается)`, { ok: 'Удалить', danger: true }))) return;
     await api.del(`/admin/tracks/${t.id}`);
     tracks = tracks.filter((x) => x.id !== t.id);
     openMenu = null;

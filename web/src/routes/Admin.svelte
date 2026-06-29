@@ -1,5 +1,6 @@
 <script lang="ts">
   import { onMount } from 'svelte';
+  import { confirmModal } from '../lib/modal';
   import { api } from '../api/client';
 
   interface Dash {
@@ -38,7 +39,7 @@
   let cleaning = false;
   let cleanupMsg = '';
   async function cleanup() {
-    if (!confirm('Слить дубликаты исполнителей/альбомов и удалить пустые (без треков)?')) return;
+    if (!(await confirmModal('Слить дубликаты исполнителей/альбомов и удалить пустые (без треков)?', { ok: 'Очистить' }))) return;
     cleaning = true;
     cleanupMsg = '';
     try {

@@ -5,6 +5,7 @@
   import type { Track } from '../api/types';
   import { engine } from '../audio/engine';
   import TrackList from '../lib/TrackList.svelte';
+  import { confirmModal, promptModal } from '../lib/modal';
 
   export let params: { id?: string } = {};
 
@@ -44,25 +45,40 @@
   }
 
   async function remove() {
-    if (!pl || !confirm('Удалить плейлист?')) return;
+    if (!pl || !(await confirmModal('Удалить плейлист?', { ok: 'Удалить', danger: true }))) return;
     await api.del('/playlists/' + pl.id);
     push('/playlists');
   }
 
   async function share() {
-    const userId = prompt('ID пользователя для шаринга:');
+    const userId = await promptModal('ID пользователя для шаринга:');
     if (userId && pl) await api.post(`/playlists/${pl.id}/share`, { user_ids: [userId] });
   }
 
   async function freeze() {
     if (
       !pl ||
-      !confirm('Текущий список треков будет зафиксирован. Правила больше не применяются. Продолжить?')
+      !(await confirmModal(
+        'Текущий список треков будет зафиксирован. Правила больше не применяются. Продолжить?',
+        { ok: 'Зафиксировать' },
+      ))
     )
       return;
     await api.post(`/playlists/${pl.id}/freeze`);
     await load();
   }
+
+  // Cover upload (multipart) — re-loads to refresh the image.
+  let coverInput: HTMLInputElement;
+  async function uploadCover(e: Event) {
+    const file = (e.target as HTMLInputElement).files?.[0];
+    if (!file || !pl) return;
+    const fd = new FormData();
+    fd.append('cover', file);
+    await fetch(`/api/v1/playlists/${pl.id}/cover`, { method: 'POST', body: fd, credentials: 'include' });
+    coverVer = Date.now(); // cache-bust
+  }
+  let coverVer = 0;
 
   function exportUrl(): string {
     return `/api/v1/playlists/${params.id}/export?format=txt`;
@@ -82,7 +98,11 @@
 {#if error}<p class="err">{error}</p>{/if}
 {#if pl}
   <div class="head">
-    {#if pl.cover_path}<img class="cover" src={`/api/v1/covers/${pl.cover_path}?size=512`} alt="" />{/if}
+    {#if pl.cover_path}<img
+        class="cover"
+        src={`/api/v1/covers/${pl.cover_path}?size=512${coverVer ? '&v=' + coverVer : ''}`}
+        alt=""
+      />{/if}
     <div>
       {#if editingName && editable}
         <input
@@ -103,9 +123,21 @@
       <div class="actions">
         <button class="primary" on:click={playAll} disabled={!tracks.length}>▶ Воспроизвести</button>
         <button on:click={shuffleAll} disabled={!tracks.length}>🔀 Перемешать</button>
+        <button on:click={() => pl && api.download(`/playlists/${pl.id}/download`)} disabled={!tracks.length}
+          >Скачать</button
+        >
         <a class="btn" href={exportUrl()} download>Экспорт</a>
         {#if editable}
           {#if pl.is_smart}<button on:click={freeze}>Заморозить</button>{/if}
+          <button on:click={() => editable && (editingName = true)}>Переименовать</button>
+          <button on:click={() => coverInput.click()}>Обложка…</button>
+          <input
+            type="file"
+            accept="image/*"
+            bind:this={coverInput}
+            on:change={uploadCover}
+            style="display:none"
+          />
           <button on:click={share}>Поделиться</button>
           <button class="danger" on:click={remove}>Удалить</button>
         {/if}

@@ -1,6 +1,7 @@
 <script lang="ts">
   import { onMount, onDestroy } from 'svelte';
   import { api } from '../api/client';
+  import { confirmModal, alertModal } from '../lib/modal';
   import TreeNode from '../lib/TreeNode.svelte';
   import MetaEditor from '../lib/MetaEditor.svelte';
 
@@ -48,9 +49,10 @@
   async function purge() {
     if (!selectedPath) return;
     if (
-      !confirm(
+      !(await confirmModal(
         `Вычистить из базы ${selectedCount} записей по папке\n${selectedPath}\n(включая вложенные)? Файлы на диске не удаляются.`,
-      )
+        { ok: 'Вычистить', danger: true },
+      ))
     )
       return;
     const n = (
@@ -58,7 +60,7 @@
         '/admin/scan/purge?' + new URLSearchParams({ path: selectedPath, hard: 'true' }).toString(),
       )
     ).removed;
-    alert(`Удалено записей: ${n}`);
+    await alertModal(`Удалено записей: ${n}`);
     selectedCount = 0;
     await loadStatus();
   }
@@ -190,8 +192,9 @@
     margin: 0.5rem 0;
   }
   .tree {
-    max-height: 65vh;
-    min-height: 320px;
+    height: 55vh;
+    min-height: 240px;
+    max-height: 85vh;
     overflow: auto;
     border: 1px solid var(--border);
     border-radius: 6px;

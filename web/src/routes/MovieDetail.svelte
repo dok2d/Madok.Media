@@ -1,5 +1,6 @@
 <script lang="ts">
   import { api } from '../api/client';
+  import { confirmModal } from '../lib/modal';
   import type { Movie, UserSettings } from '../api/types';
   import VideoPlayer from '../video/VideoPlayer.svelte';
   import EditModal from '../lib/EditModal.svelte';
@@ -31,7 +32,7 @@
   }
   async function deleteMovie() {
     if (!movie) return;
-    if (!confirm(`Удалить «${movie.title}» из базы?`)) return;
+    if (!(await confirmModal(`Удалить «${movie.title}» из базы?`, { ok: 'Удалить', danger: true }))) return;
     await api.del(`/admin/movies/${movie.id}`);
     push('/video/movies');
   }

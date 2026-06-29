@@ -1,6 +1,7 @@
 <script lang="ts">
   import { onMount } from 'svelte';
   import { api } from '../api/client';
+  import { confirmModal, alertModal } from '../lib/modal';
   import type { User } from '../api/types';
 
   let users: User[] = [];
@@ -31,14 +32,14 @@
     await load();
   }
   async function remove(u: User) {
-    if (confirm(`Удалить ${u.username}?`)) {
+    if (await confirmModal(`Удалить ${u.username}?`, { ok: 'Удалить', danger: true })) {
       await api.del(`/admin/users/${u.id}`);
       await load();
     }
   }
   async function resetPw(u: User) {
     const r = await api.post<{ new_password: string }>(`/admin/users/${u.id}/reset-password`);
-    alert(`Новый пароль для ${u.username}: ${r.new_password}`);
+    await alertModal(`Новый пароль для ${u.username}: ${r.new_password}`);
   }
   onMount(load);
 </script>
