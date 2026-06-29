@@ -88,24 +88,21 @@
     {movie.title}{#if movie.year}
       ({movie.year}){/if}
   </h1>
-  <div class="adminbar">
-    <button on:click={() => movie && api.download(`/video/download/movie/${movie.id}`)}>Скачать</button>
-    {#if isAdmin}
+  {#if isAdmin}
+    <div class="adminbar">
       <button on:click={() => (editing = true)}>Редактировать</button>
       <button class="danger" on:click={deleteMovie}>Удалить</button>
-    {/if}
-  </div>
+    </div>
+  {/if}
   {#if params.id}
-    {#key params.id}
-      <VideoPlayer
-        mediaType="movie"
-        mediaId={params.id}
-        {audioTracks}
-        {langPriority}
-        {nextHref}
-        totalDuration={movie.duration_seconds ?? 0}
-      />
-    {/key}
+    <VideoPlayer
+      mediaType="movie"
+      mediaId={params.id}
+      {audioTracks}
+      {langPriority}
+      {nextHref}
+      totalDuration={movie.duration_seconds ?? 0}
+    />
   {/if}
   {#if movie.description}<p class="muted">{movie.description}</p>{/if}
 {/if}

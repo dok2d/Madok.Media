@@ -1,7 +1,11 @@
 <script lang="ts">
   import { onMount } from 'svelte';
+  import { push } from 'svelte-spa-router';
   import { api } from '../api/client';
   import type { Series } from '../api/types';
+  import EditModal from '../lib/EditModal.svelte';
+  import { confirmModal } from '../lib/modal';
+  import { user } from '../stores/auth';
 
   export let params: { id?: string } = {};
   let series: Series | null = null;
@@ -9,6 +13,8 @@
   let episodes: Record<number, { id: string; number: number; title: string; watched: boolean }[]> = {};
   let openSeason = -1;
   let error = '';
+  $: isAdmin = $user?.role === 'admin';
+  let editing = false;
 
   onMount(async () => {
     try {
@@ -19,6 +25,29 @@
       error = (e as Error).message;
     }
   });
+
+  async function save(e: CustomEvent<Record<string, string | number>>) {
+    if (!series) return;
+    const v = e.detail;
+    await api.put(`/admin/series/${series.id}`, {
+      title: String(v.title ?? ''),
+      description: String(v.description ?? ''),
+    });
+    series = { ...series, title: String(v.title ?? series.title), description: String(v.description ?? '') };
+    editing = false;
+  }
+  async function remove() {
+    if (!series) return;
+    if (
+      !(await confirmModal(`Удалить сериал «${series.title}» и все его эпизоды из базы? Файлы на диске останутся.`, {
+        ok: 'Удалить',
+        danger: true,
+      }))
+    )
+      return;
+    await api.del(`/admin/series/${series.id}`);
+    push('/video/series');
+  }
 
   async function toggleSeason(n: number) {
     openSeason = openSeason === n ? -1 : n;
@@ -32,7 +61,15 @@
 
 {#if error}<p class="err">{error}</p>{/if}
 {#if series}
-  <h1>{series.title}</h1>
+  <div class="titlebar">
+    <h1>{series.title}</h1>
+    {#if isAdmin}
+      <div class="adminbtns">
+        <button on:click={() => (editing = true)}>Редактировать</button>
+        <button class="danger" on:click={remove}>Удалить</button>
+      </div>
+    {/if}
+  </div>
   {#if series.description}<p class="muted">{series.description}</p>{/if}
   <h2>Сезоны</h2>
   {#each seasons as s (s.number)}
@@ -54,8 +91,36 @@
   {/each}
 {/if}
 
+{#if editing && series}
+  <EditModal
+    title="Редактирование сериала"
+    fields={[
+      { key: 'title', label: 'Название', value: series.title ?? '' },
+      { key: 'description', label: 'Описание', value: series.description ?? '' },
+    ]}
+    on:save={save}
+    on:close={() => (editing = false)}
+  />
+{/if}
+
 <style>
   .err {
+    color: var(--danger);
+  }
+  .titlebar {
+    display: flex;
+    align-items: center;
+    gap: 1rem;
+  }
+  .titlebar h1 {
+    margin: 0;
+  }
+  .adminbtns {
+    margin-left: auto;
+    display: flex;
+    gap: 0.5rem;
+  }
+  .danger {
     color: var(--danger);
   }
   .muted {

@@ -292,8 +292,17 @@ func (s *Store) getEpisode(w http.ResponseWriter, r *http.Request) {
 	tracks, _ := s.audioTracks(r.Context(), "episode", id)
 	nextID := s.adjacentEpisode(r.Context(), id, true)
 	prevID := s.adjacentEpisode(r.Context(), id, false)
+
+	// Series/season context for the episode breadcrumb.
+	var seasonNum int
+	var seriesID, seriesTitle string
+	_ = s.pool.QueryRow(r.Context(),
+		`SELECT se.number, sr.id, sr.title FROM seasons se JOIN series sr ON sr.id = se.series_id WHERE se.id = $1`,
+		eps[0].SeasonID).Scan(&seasonNum, &seriesID, &seriesTitle)
+
 	writeJSON(w, http.StatusOK, map[string]interface{}{
 		"episode": eps[0], "audio_tracks": tracks, "next_id": nextID, "prev_id": prevID,
+		"season_number": seasonNum, "series_id": seriesID, "series_title": seriesTitle,
 	})
 }
 

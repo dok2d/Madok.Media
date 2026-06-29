@@ -18,6 +18,8 @@ func (s *Store) AdminRoutes(r chi.Router) {
 	r.Delete("/api/v1/admin/movies/{id}", s.adminDeleteMovie)
 	r.Put("/api/v1/admin/episodes/{id}", s.adminEditEpisode)
 	r.Delete("/api/v1/admin/episodes/{id}", s.adminDeleteEpisode)
+	r.Put("/api/v1/admin/series/{id}", s.adminEditSeries)
+	r.Delete("/api/v1/admin/series/{id}", s.adminDeleteSeries)
 	r.Post("/api/v1/admin/cleanup", s.adminCleanup)
 	r.Get("/api/v1/admin/artist-no-split", s.adminListNoSplit)
 	r.Post("/api/v1/admin/artist-no-split", s.adminAddNoSplit)
@@ -404,6 +406,37 @@ func (s *Store) adminDeleteEpisode(w http.ResponseWriter, r *http.Request) {
 		_, err = s.pool.Exec(r.Context(), `UPDATE episodes SET deleted_at=now(), updated_at=now() WHERE id=$1`, id)
 	}
 	if err != nil {
+		writeErr(w, http.StatusInternalServerError, "db_error", err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]string{"status": "deleted"})
+}
+
+func (s *Store) adminEditSeries(w http.ResponseWriter, r *http.Request) {
+	id := chi.URLParam(r, "id")
+	var req struct {
+		Title       string `json:"title"`
+		Description string `json:"description"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		writeErr(w, http.StatusBadRequest, "invalid_request", "malformed body")
+		return
+	}
+	_, err := s.pool.Exec(r.Context(), `
+		UPDATE series SET title=COALESCE(NULLIF($2,''), title), description=NULLIF($3,''), updated_at=now()
+		WHERE id=$1`, id, req.Title, req.Description)
+	if err != nil {
+		writeErr(w, http.StatusInternalServerError, "db_error", err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]string{"status": "updated"})
+}
+
+// adminDeleteSeries removes a series and (via ON DELETE CASCADE) its seasons and
+// episodes. The files stay on disk and reappear on the next scan.
+func (s *Store) adminDeleteSeries(w http.ResponseWriter, r *http.Request) {
+	id := chi.URLParam(r, "id")
+	if _, err := s.pool.Exec(r.Context(), `DELETE FROM series WHERE id=$1`, id); err != nil {
 		writeErr(w, http.StatusInternalServerError, "db_error", err.Error())
 		return
 	}

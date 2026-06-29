@@ -62,7 +62,8 @@
   let activeSub = -1; // -1 = off
   let chapters: Chapter[] = [];
   let thumbCues: ThumbCue[] = [];
-  let hover: { x: number; cue: ThumbCue } | null = null;
+  let spriteOk = false; // the thumbnail sprite image loaded successfully
+  let hover: { x: number; time: number; cue: ThumbCue | null } | null = null;
 
   let resumeAt = 0;
   let showResume = false;
@@ -86,7 +87,18 @@
       const vtt = await fetch(`/api/v1/video/thumbnails/${mediaType}/${mediaId}.vtt`, {
         credentials: 'include',
       });
-      if (vtt.ok) thumbCues = parseThumbnailVTT(await vtt.text());
+      if (vtt.ok) {
+        thumbCues = parseThumbnailVTT(await vtt.text());
+        // Verify the sprite image actually loads before we offer hover previews,
+        // otherwise the preview box renders as a black rectangle (#15).
+        spriteOk = false;
+        if (thumbCues.length) {
+          const probe = new Image();
+          probe.onload = () => (spriteOk = probe.naturalWidth > 0);
+          probe.onerror = () => (spriteOk = false);
+          probe.src = thumbCues[0].url;
+        }
+      }
     } catch {
       /* previews optional */
     }
@@ -97,6 +109,34 @@
       /* no resume */
     }
     await attachSource();
+  }
+
+  // Seamlessly switch to another item (e.g. next episode) without remounting the
+  // player — keeps fullscreen and the control bar intact (#2). The parent must
+  // NOT wrap this component in {#key mediaId}.
+  let loadedMediaId = '';
+  $: if (mediaId && mediaId !== loadedMediaId && video) {
+    loadedMediaId = mediaId;
+    void switchItem();
+  }
+  async function switchItem() {
+    if (hls) {
+      hls.destroy();
+      hls = null;
+    }
+    position = 0;
+    duration = 0;
+    timeOffset = 0;
+    watchedSent = false;
+    lastReport = 0;
+    resumeAt = 0;
+    showResume = false;
+    activeSub = -1;
+    activeAudio = -1;
+    spriteOk = false;
+    hover = null;
+    playOnLoad = true; // continue watching the next item automatically
+    await loadData();
   }
 
   function resumePlayback() {
@@ -307,10 +347,10 @@
   function onProgressHover(e: MouseEvent) {
     const bar = e.currentTarget as HTMLElement;
     const rect = bar.getBoundingClientRect();
-    const frac = (e.clientX - rect.left) / rect.width;
+    const frac = Math.max(0, Math.min(1, (e.clientX - rect.left) / rect.width));
     const time = frac * absDur; // thumbnails are on the absolute timeline
-    const cue = thumbAt(thumbCues, time);
-    hover = cue ? { x: e.clientX - rect.left, cue } : null;
+    const cue = spriteOk ? thumbAt(thumbCues, time) : null;
+    hover = { x: e.clientX - rect.left, time, cue };
   }
   function onProgressLeave() {
     hover = null;
@@ -351,6 +391,7 @@
   let offs: Array<() => void> = [];
   onMount(() => {
     hotkeyContext.set('video');
+    loadedMediaId = mediaId;
     loadData();
     // YouTube-equivalent keyboard shortcuts.
     offs = [
@@ -494,11 +535,15 @@
         aria-valuenow={position}
       >
         <div class="played" style={`width:${absDur ? (absPos / absDur) * 100 : 0}%`}></div>
-        {#if hover}
+        {#if hover?.cue}
           <div
             class="thumb"
             style={`left:${hover.x}px; background-image:url('${hover.cue.url}'); background-position:-${hover.cue.x}px -${hover.cue.y}px; width:${hover.cue.w}px; height:${hover.cue.h}px`}
-          ></div>
+          >
+            <span class="thumb-time">{fmt(hover.time)}</span>
+          </div>
+        {:else if hover}
+          <div class="timebubble" style={`left:${hover.x}px`}>{fmt(hover.time)}</div>
         {/if}
       </div>
       <div class="buttons">
@@ -513,6 +558,7 @@
         <span class="time">{fmt(absPos)} / {fmt(absDur)}</span>
         <span class="spacer"></span>
         <!-- Volume is the single global control in the bottom player panel. -->
+        <button on:click={() => api.download(`/video/download/${mediaType}/${mediaId}`)} title="Скачать">⤓</button>
         <button on:click={() => (showSettings = !showSettings)} title="Настройки">⚙</button>
         <button on:click={toggleFullscreen} title="Полный экран (F)">⛶</button>
       </div>
@@ -580,6 +626,8 @@
     width: 100%;
     height: 100%;
     display: block;
+    /* Fill the player/fullscreen box while preserving aspect ratio (no stretch). */
+    object-fit: contain;
   }
   video.sub-s::cue {
     font-size: 0.8em;
@@ -628,6 +676,30 @@
     background-repeat: no-repeat;
     background-color: #000;
     pointer-events: none;
+  }
+  .thumb-time {
+    position: absolute;
+    bottom: 2px;
+    left: 50%;
+    transform: translateX(-50%);
+    font-size: 0.7rem;
+    color: #fff;
+    background: rgba(0, 0, 0, 0.7);
+    padding: 0 0.25rem;
+    border-radius: 3px;
+    white-space: nowrap;
+  }
+  .timebubble {
+    position: absolute;
+    bottom: 14px;
+    transform: translateX(-50%);
+    font-size: 0.75rem;
+    color: #fff;
+    background: rgba(0, 0, 0, 0.8);
+    padding: 0.1rem 0.4rem;
+    border-radius: 4px;
+    pointer-events: none;
+    white-space: nowrap;
   }
   .buttons {
     display: flex;
