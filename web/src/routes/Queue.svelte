@@ -26,23 +26,20 @@
     <tbody>
       {#each $player.queue as t, i (t.id + '-' + i)}
         <tr class:active={i === $player.activeIndex}>
-          <td class="num">
-            <button class="link" title="Воспроизвести" on:click={() => engine.setActiveIndex(i)}
-              >{#if i === $player.activeIndex}▶{:else}{i + 1}{/if}</button
-            >
+          <td class="cov">
+            <button class="covbtn" title="Воспроизвести" on:click={() => engine.setActiveIndex(i)}>
+              {#if i === $player.activeIndex}<span class="ph">▶</span>
+              {:else if t.album_id}<img src={`/api/v1/covers/${t.album_id}?size=128`} alt="" loading="lazy" />
+              {:else}<span class="ph">{i + 1}</span>{/if}
+            </button>
           </td>
           <td class="title">
             {#if t.album_id}
               <a class="titlelink" href={`#/music/albums/${t.album_id}?track=${t.id}`}>{t.title}</a>
-            {:else}{t.title}{/if}
-          </td>
-          <td class="muted">
-            {#if t.artist_id}<a href={'#/music/artists/' + t.artist_id}>{t.artist_name ?? ''}</a
-              >{:else}{t.artist_name ?? ''}{/if}
-          </td>
-          <td class="muted">
-            {#if t.album_id}<a href={'#/music/albums/' + t.album_id}>{t.album_title ?? ''}</a
-              >{:else}{t.album_title ?? ''}{/if}
+            {:else}{t.title}{/if}{#if t.artist_name}<span class="inlineartist"> — {#if t.artist_id}<a
+                  href={'#/music/artists/' + t.artist_id}>{t.artist_name}</a
+                >{:else}{t.artist_name}{/if}</span
+              >{/if}
           </td>
           <td class="muted dur">{fmt(t.duration_seconds)}</td>
           <td class="actions">
@@ -75,9 +72,42 @@
   tr.active {
     background: var(--bg-secondary);
   }
-  .num {
-    width: 2rem;
-    text-align: right;
+  .cov {
+    width: 48px;
+  }
+  .covbtn {
+    border: none;
+    background: none;
+    padding: 0;
+    cursor: pointer;
+    width: 40px;
+    height: 40px;
+  }
+  .covbtn img {
+    width: 40px;
+    height: 40px;
+    border-radius: 4px;
+    object-fit: cover;
+  }
+  .covbtn .ph {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    width: 40px;
+    height: 40px;
+    border-radius: 4px;
+    background: var(--bg-secondary);
+    color: var(--text-secondary);
+  }
+  .inlineartist {
+    color: var(--text-secondary);
+  }
+  .inlineartist a {
+    color: inherit;
+    text-decoration: none;
+  }
+  .inlineartist a:hover {
+    text-decoration: underline;
   }
   .dur {
     text-align: right;

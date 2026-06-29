@@ -113,7 +113,7 @@
     </div>
   </div>
 
-  <TrackList {tracks} context={{ type: 'playlist', id: pl.id }} on:changed={load} />
+  <TrackList {tracks} compact context={{ type: 'playlist', id: pl.id }} on:changed={load} />
 {/if}
 
 <style>

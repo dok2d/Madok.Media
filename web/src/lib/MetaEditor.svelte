@@ -32,6 +32,10 @@
   let bAlbum = '';
   let bGenre = '';
   let bYear = '';
+  let bDescription = '';
+  // Show the bulk fields that match the folder's content type.
+  $: hasTracks = items.some((i) => i.kind === 'track');
+  $: hasVideos = items.some((i) => i.kind !== 'track');
 
   onMount(async () => {
     try {
@@ -51,6 +55,8 @@
         if (bArtist) n.artist = bArtist;
         if (bAlbum) n.album = bAlbum;
         if (bGenre) n.genre = bGenre;
+      } else if (bDescription) {
+        n.description = bDescription;
       }
       return n;
     });
@@ -114,9 +120,14 @@
     <details class="bulk">
       <summary>Массовое редактирование (применить ко всем)</summary>
       <div class="bulkfields">
-        <label>Исполнитель <input bind:value={bArtist} placeholder="не менять" /></label>
-        <label>Альбом <input bind:value={bAlbum} placeholder="не менять" /></label>
-        <label>Жанр <input bind:value={bGenre} placeholder="не менять" /></label>
+        {#if hasTracks}
+          <label>Исполнитель <input bind:value={bArtist} placeholder="не менять" /></label>
+          <label>Альбом <input bind:value={bAlbum} placeholder="не менять" /></label>
+          <label>Жанр <input bind:value={bGenre} placeholder="не менять" /></label>
+        {/if}
+        {#if hasVideos}
+          <label>Описание <input bind:value={bDescription} placeholder="не менять" /></label>
+        {/if}
         <label>Год <input bind:value={bYear} placeholder="не менять" type="number" /></label>
         <button on:click={applyBulk}>Применить к списку</button>
       </div>

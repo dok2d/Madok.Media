@@ -172,17 +172,29 @@
     display: flex;
     flex-direction: column;
     gap: 0.6rem;
-    max-width: 640px;
+    max-width: 820px;
   }
   .row {
     display: flex;
     gap: 0.5rem;
     align-items: center;
+    flex-wrap: wrap;
   }
   .cond {
     display: flex;
     gap: 0.5rem;
     align-items: center;
+    flex-wrap: wrap;
+    background: var(--bg-secondary);
+    border-radius: 6px;
+    padding: 0.4rem 0.5rem;
+  }
+  .cond select,
+  .cond input {
+    min-width: 0;
+  }
+  .cond input[type='number'] {
+    width: 7rem;
   }
   .x {
     border: none;

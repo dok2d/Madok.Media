@@ -15,6 +15,9 @@
   export let context: { type: 'playlist' | 'favorites' | 'catalog'; id?: string } = { type: 'catalog' };
   // highlight: id of a track to softly highlight (e.g. opened from the player).
   export let highlight = '';
+  // compact: queue/playlist style — cover thumb instead of number, artist inline
+  // after the title, no album column.
+  export let compact = false;
 
   const dispatch = createEventDispatcher<{ changed: void }>();
   let openMenu: string | null = null;
@@ -148,22 +151,39 @@
     <tbody>
       {#each tracks as t, i (t.id)}
         <tr id={'track-' + t.id} class:hl={t.id === highlight}>
-          <td class="num"
-            ><button class="link" on:click={() => play(i)} aria-label="Воспроизвести">▶</button></td
-          >
-          <td class="title">
-            {#if t.album_id}
-              <a class="titlelink" href={`#/music/albums/${t.album_id}?track=${t.id}`}>{t.title}</a>
-            {:else}{t.title}{/if}
-          </td>
-          <td class="muted">
-            {#if t.artist_id}<a href={'#/music/artists/' + t.artist_id}>{t.artist_name ?? ''}</a
-              >{:else}{t.artist_name ?? ''}{/if}
-          </td>
-          <td class="muted">
-            {#if t.album_id}<a href={'#/music/albums/' + t.album_id}>{t.album_title ?? ''}</a
-              >{:else}{t.album_title ?? ''}{/if}
-          </td>
+          {#if compact}
+            <td class="cov">
+              <button class="covbtn" on:click={() => play(i)} aria-label="Воспроизвести">
+                {#if t.album_id}<img src={`/api/v1/covers/${t.album_id}?size=128`} alt="" loading="lazy" />
+                {:else}<span class="ph">▶</span>{/if}
+              </button>
+            </td>
+            <td class="title">
+              {#if t.album_id}
+                <a class="titlelink" href={`#/music/albums/${t.album_id}?track=${t.id}`}>{t.title}</a>
+              {:else}{t.title}{/if}{#if t.artist_name}<span class="inlineartist"> — {#if t.artist_id}<a
+                    href={'#/music/artists/' + t.artist_id}>{t.artist_name}</a
+                  >{:else}{t.artist_name}{/if}</span
+                >{/if}
+            </td>
+          {:else}
+            <td class="num"
+              ><button class="link" on:click={() => play(i)} aria-label="Воспроизвести">▶</button></td
+            >
+            <td class="title">
+              {#if t.album_id}
+                <a class="titlelink" href={`#/music/albums/${t.album_id}?track=${t.id}`}>{t.title}</a>
+              {:else}{t.title}{/if}
+            </td>
+            <td class="muted">
+              {#if t.artist_id}<a href={'#/music/artists/' + t.artist_id}>{t.artist_name ?? ''}</a
+                >{:else}{t.artist_name ?? ''}{/if}
+            </td>
+            <td class="muted">
+              {#if t.album_id}<a href={'#/music/albums/' + t.album_id}>{t.album_title ?? ''}</a
+                >{:else}{t.album_title ?? ''}{/if}
+            </td>
+          {/if}
           <td class="muted dur">{fmt(t.duration_seconds)}</td>
           <td class="actions">
             <button class="link" on:click={() => toggleMenu(t.id)} aria-label="Действия">⋯</button>
@@ -232,6 +252,44 @@
   }
   .num {
     width: 2rem;
+  }
+  .cov {
+    width: 48px;
+  }
+  .covbtn {
+    border: none;
+    background: none;
+    padding: 0;
+    cursor: pointer;
+    width: 40px;
+    height: 40px;
+    display: block;
+  }
+  .covbtn img {
+    width: 40px;
+    height: 40px;
+    border-radius: 4px;
+    object-fit: cover;
+  }
+  .covbtn .ph {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    width: 40px;
+    height: 40px;
+    border-radius: 4px;
+    background: var(--bg-secondary);
+    color: var(--text-secondary);
+  }
+  .inlineartist {
+    color: var(--text-secondary);
+  }
+  .inlineartist a {
+    color: inherit;
+    text-decoration: none;
+  }
+  .inlineartist a:hover {
+    text-decoration: underline;
   }
   .dur {
     text-align: right;
