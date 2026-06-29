@@ -20,6 +20,7 @@
         { href: '#/video', label: 'Главная' },
         { href: '#/video/movies', label: 'Фильмы' },
         { href: '#/video/series', label: 'Сериалы' },
+        { href: '#/video/web', label: 'Web' },
       ],
     },
     {

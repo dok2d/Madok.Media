@@ -16,6 +16,8 @@ import Video from './routes/Video.svelte';
 import Movies from './routes/Movies.svelte';
 import MovieDetail from './routes/MovieDetail.svelte';
 import SeriesList from './routes/SeriesList.svelte';
+import WebChannels from './routes/WebChannels.svelte';
+import WebChannel from './routes/WebChannel.svelte';
 import SeriesDetail from './routes/SeriesDetail.svelte';
 import EpisodeDetail from './routes/EpisodeDetail.svelte';
 import Search from './routes/Search.svelte';
@@ -50,6 +52,8 @@ export const routes: Record<string, ComponentType> = {
   '/video/movies': Movies,
   '/video/movies/:id': MovieDetail,
   '/video/series': SeriesList,
+  '/video/web': WebChannels,
+  '/video/web/:channel': WebChannel,
   '/video/series/:id': SeriesDetail,
   '/video/episodes/:id': EpisodeDetail,
   '/search': Search,

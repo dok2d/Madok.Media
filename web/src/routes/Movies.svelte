@@ -3,6 +3,7 @@
   import { api } from '../api/client';
   import type { ListResponse, Movie } from '../api/types';
   import Pager from '../lib/Pager.svelte';
+  import VideoCard from '../lib/VideoCard.svelte';
 
   const LIMIT = 60;
   let movies: Movie[] = [];
@@ -28,16 +29,11 @@
 
 <h1>Фильмы</h1>
 {#if error}<p class="err">{error}</p>{/if}
-<ul class="grid">
-  {#each movies as m}
-    <li>
-      <a href={'#/video/movies/' + m.id}
-        >{m.title}{#if m.year}
-          ({m.year}){/if}</a
-      >
-    </li>
+<div class="grid">
+  {#each movies as m (m.id)}
+    <VideoCard id={m.id} title={m.title} year={m.year} hasPoster={!!m.poster_path} />
   {/each}
-</ul>
+</div>
 <Pager {page} limit={LIMIT} {total} on:page={onPage} />
 
 <style>
@@ -45,15 +41,8 @@
     color: var(--danger);
   }
   .grid {
-    list-style: none;
-    padding: 0;
     display: grid;
-    grid-template-columns: repeat(auto-fill, minmax(180px, 1fr));
-    gap: 0.5rem;
-  }
-  .grid li {
-    padding: 0.6rem;
-    background: var(--bg-secondary);
-    border-radius: 6px;
+    grid-template-columns: repeat(auto-fill, minmax(220px, 1fr));
+    gap: 1rem;
   }
 </style>
