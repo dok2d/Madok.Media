@@ -48,11 +48,20 @@
       sections = [];
     }
   }
+  // Apply the chosen section to the selected directory and re-tag the files
+  // already in the database (movies + tracks) in place — no rescan, nothing is
+  // re-created. Reclassification across kinds (movie↔series) still needs a scan.
   async function assignSection() {
     if (!selectedPath) return;
     try {
       await api.put('/admin/section-dir', { path: selectedPath, section_id: dirSectionId });
       await loadSections(); // refresh item counts
+      const dest = sections.find((s) => s.id === dirSectionId);
+      await alertModal(
+        dirSectionId
+          ? `Папка перемещена в раздел «${dest?.name ?? ''}». Перетегировано записей в базе: ${selectedCount} (без пересканирования).`
+          : 'Раздел снят с папки.',
+      );
     } catch (e) {
       error = (e as Error).message;
     }
@@ -190,12 +199,13 @@
       {#if selectedPath}
         <p class="muted secassign">
           Раздел этой папки:
-          <select bind:value={dirSectionId} on:change={assignSection}>
+          <select bind:value={dirSectionId}>
             <option value="">— не назначен —</option>
             {#each sections as sec (sec.id)}
               <option value={sec.id}>{sec.domain === 'music' ? '♪' : '🎬'} {sec.name}</option>
             {/each}
           </select>
+          <button class="link" on:click={assignSection}>Переместить</button>
         </p>
       {/if}
       <div class="tree">
