@@ -25,7 +25,9 @@
   }
   function onWheelVolume(e: WheelEvent) {
     e.preventDefault();
-    engine.changeVolume(e.deltaY < 0 ? 2 : -2);
+    // Fine steps in the sub-1 EQ-attenuation zone, coarse steps in the main range.
+    const step = $player.volume <= 2 ? 0.2 : 2;
+    engine.changeVolume(e.deltaY < 0 ? step : -step);
   }
   function onEqBand(i: number, e: Event) {
     engine.setEqBand(i, Number((e.target as HTMLInputElement).value));
@@ -150,11 +152,12 @@
         type="range"
         min={VOLUME_MIN()}
         max={VOLUME_MAX()}
+        step="0.1"
         value={$player.volume}
         on:input={onVolume}
         aria-label="Громкость"
       />
-      <span class="volnum">{Math.round($player.volume)}</span>
+      <span class="volnum">{$player.volume < 1 ? $player.volume.toFixed(1) : Math.round($player.volume)}</span>
     </div>
   </div>
 
