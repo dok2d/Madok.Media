@@ -1,0 +1,3 @@
+DROP INDEX IF EXISTS idx_movies_web;
+ALTER TABLE movies DROP COLUMN IF EXISTS web_channel;
+ALTER TABLE movies DROP COLUMN IF EXISTS is_web;

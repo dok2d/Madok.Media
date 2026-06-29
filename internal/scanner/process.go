@@ -286,17 +286,21 @@ func (e *Engine) processVideo(ctx context.Context, fi *FileInfo, incremental boo
 		}
 
 		fi.Action = ActionNew
+		// Web videos: <video_root>/youtube/<channel>/... → Video → Web subsection.
+		if ch, ok := e.webChannel(fi.Path); ok {
+			return e.insertMovie(ctx, fi, false, ch)
+		}
 		// A video under the AUDIO root is a music video (Music section), never a
 		// series episode.
 		if e.underAudioRoot(fi.Path) {
-			return e.insertMovie(ctx, fi, true)
+			return e.insertMovie(ctx, fi, true, "")
 		}
 		seriesInfo, isSeriesEp := ParseSeriesPath(fi.Path, e.cfg.VideoRoot)
 		if isSeriesEp {
 			fi.Series = seriesInfo
 			return e.insertEpisode(ctx, fi)
 		}
-		return e.insertMovie(ctx, fi, false)
+		return e.insertMovie(ctx, fi, false, "")
 	}
 
 	if incremental && !existingMtime.IsZero() && existingMtime.Equal(fi.MTime) {
@@ -338,7 +342,27 @@ func (e *Engine) underAudioRoot(path string) bool {
 	return p == root || strings.HasPrefix(p, strings.TrimRight(root, "/")+"/")
 }
 
-func (e *Engine) insertMovie(ctx context.Context, fi *FileInfo, isMusicVideo bool) error {
+// webChannel returns the channel name when a path is a "web" video, i.e. lives
+// under <video_root>/youtube/<channel>/...  ("", false otherwise).
+func (e *Engine) webChannel(path string) (string, bool) {
+	root := filepath.ToSlash(e.cfg.VideoRoot)
+	if root == "" {
+		return "", false
+	}
+	prefix := strings.TrimRight(root, "/") + "/youtube/"
+	p := filepath.ToSlash(path)
+	if !strings.HasPrefix(p, prefix) {
+		return "", false
+	}
+	rest := strings.TrimPrefix(p, prefix)
+	seg := strings.SplitN(rest, "/", 2)
+	if len(seg) < 2 || seg[0] == "" {
+		return "", false // file directly in youtube/ with no channel folder
+	}
+	return seg[0], true
+}
+
+func (e *Engine) insertMovie(ctx context.Context, fi *FileInfo, isMusicVideo bool, webChannel string) error {
 	info, err := ExtractVideoInfo(fi.Path)
 	if err != nil {
 		e.log.Warn("failed to extract video info", "file", fi.Path, "error", err)
@@ -358,14 +382,16 @@ func (e *Engine) insertMovie(ctx context.Context, fi *FileInfo, isMusicVideo boo
 	dbPath := filepath.ToSlash(fi.Path)
 	var movieID string
 	err = e.pool.QueryRow(ctx, `
-		INSERT INTO movies (path, size, mtime, hash_head, title, year, duration_seconds, is_music_video, deleted_at)
-		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, NULL)
+		INSERT INTO movies (path, size, mtime, hash_head, title, year, duration_seconds, is_music_video, is_web, web_channel, deleted_at)
+		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, NULL)
 		ON CONFLICT (path) DO UPDATE SET
 			size = EXCLUDED.size, mtime = EXCLUDED.mtime, hash_head = EXCLUDED.hash_head,
 			title = EXCLUDED.title, year = EXCLUDED.year, duration_seconds = EXCLUDED.duration_seconds,
-			is_music_video = EXCLUDED.is_music_video, updated_at = now(), deleted_at = NULL
+			is_music_video = EXCLUDED.is_music_video, is_web = EXCLUDED.is_web, web_channel = EXCLUDED.web_channel,
+			updated_at = now(), deleted_at = NULL
 		RETURNING id`,
-		dbPath, fi.Size, fi.MTime, fi.HashHead, title, nullInt(year), info.Duration, isMusicVideo,
+		dbPath, fi.Size, fi.MTime, fi.HashHead, title, nullInt(year), info.Duration,
+		isMusicVideo, webChannel != "", nullStr(webChannel),
 	).Scan(&movieID)
 	if err != nil {
 		return fmt.Errorf("insert movie %s: %w", fi.Path, err)
@@ -375,8 +401,36 @@ func (e *Engine) insertMovie(ctx context.Context, fi *FileInfo, isMusicVideo boo
 		return fmt.Errorf("insert movie streams %s: %w", fi.Path, err)
 	}
 
+	e.maybeGenerateVideoPoster(ctx, movieID, fi.Path, info.Duration)
 	e.log.Debug("indexed video file as movie", "file", fi.Path, "title", title)
 	return nil
+}
+
+// maybeGenerateVideoPoster extracts a frame at 2/3 of the runtime as the video's
+// preview poster (once per movie), stored in the cover store keyed by movie id.
+func (e *Engine) maybeGenerateVideoPoster(ctx context.Context, movieID, path string, duration float64) {
+	if e.covers == nil || duration <= 0 {
+		return
+	}
+	if e.covers.Has(movieID, 512) {
+		return
+	}
+	data, err := ExtractVideoFrame(path, duration*2/3)
+	if err != nil || len(data) == 0 {
+		if err != nil {
+			e.log.Debug("video poster frame failed", "file", path, "error", err)
+		}
+		return
+	}
+	if err := e.covers.Generate(movieID, data); err != nil {
+		e.log.Warn("video poster generate failed", "movie", movieID, "error", err)
+		return
+	}
+	if _, err := e.pool.Exec(ctx,
+		`UPDATE movies SET poster_path=$1, updated_at=now() WHERE id=$2 AND poster_path IS NULL`,
+		movieID, movieID); err != nil {
+		e.log.Warn("set movie poster_path failed", "movie", movieID, "error", err)
+	}
 }
 
 func (e *Engine) insertEpisode(ctx context.Context, fi *FileInfo) error {
@@ -454,10 +508,15 @@ func (e *Engine) updateVideo(ctx context.Context, mediaType, mediaID string, fi 
 			t, _ := MovieTitleFromPath(fi.Path, e.cfg.VideoRoot)
 			title = t
 		}
+		webCh, isWeb := e.webChannel(fi.Path)
 		_, err = e.pool.Exec(ctx, `
 			UPDATE movies SET size=$1, mtime=$2, hash_head=$3, title=$4, duration_seconds=$5,
-				is_music_video=$6, updated_at=now(), deleted_at=NULL WHERE id=$7`,
-			fi.Size, fi.MTime, fi.HashHead, title, info.Duration, e.underAudioRoot(fi.Path), mediaID)
+				is_music_video=$6, is_web=$7, web_channel=$8, updated_at=now(), deleted_at=NULL WHERE id=$9`,
+			fi.Size, fi.MTime, fi.HashHead, title, info.Duration,
+			e.underAudioRoot(fi.Path), isWeb, nullStr(webCh), mediaID)
+		if err == nil {
+			e.maybeGenerateVideoPoster(ctx, mediaID, fi.Path, info.Duration)
+		}
 	case "episode":
 		if title == "" {
 			title = filenameWithoutExt(fi.Path)

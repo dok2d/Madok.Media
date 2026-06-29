@@ -27,6 +27,8 @@ func (s *Store) Routes(r chi.Router) {
 
 	r.Get("/api/v1/movies", s.listMovies)
 	r.Get("/api/v1/music/videos", s.listMusicVideos)
+	r.Get("/api/v1/web/channels", s.listWebChannels)
+	r.Get("/api/v1/web/videos", s.listWebVideos)
 	r.Get("/api/v1/movies/{id}", s.getMovie)
 	r.Get("/api/v1/series", s.listSeries)
 	r.Get("/api/v1/series/{id}", s.getSeries)

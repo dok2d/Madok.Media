@@ -20,12 +20,74 @@ func (s *Store) listMusicVideos(w http.ResponseWriter, r *http.Request) {
 	s.listMoviesFiltered(w, r, true)
 }
 
+// WebChannel is a "web" video channel (a folder under video_root/youtube/).
+type WebChannel struct {
+	Channel string `json:"channel"`
+	Count   int    `json:"count"`
+}
+
+// listWebChannels returns the channels of web videos with their video counts.
+func (s *Store) listWebChannels(w http.ResponseWriter, r *http.Request) {
+	rows, err := s.pool.Query(r.Context(), `
+		SELECT web_channel, count(*) FROM movies
+		WHERE is_web AND deleted_at IS NULL AND web_channel IS NOT NULL
+		GROUP BY web_channel ORDER BY web_channel`)
+	if err != nil {
+		writeErr(w, http.StatusInternalServerError, "db_error", err.Error())
+		return
+	}
+	defer rows.Close()
+	out := []WebChannel{}
+	for rows.Next() {
+		var c WebChannel
+		if err := rows.Scan(&c.Channel, &c.Count); err != nil {
+			writeErr(w, http.StatusInternalServerError, "db_error", err.Error())
+			return
+		}
+		out = append(out, c)
+	}
+	writeJSON(w, http.StatusOK, map[string]interface{}{"data": out})
+}
+
+// listWebVideos returns the videos of a web channel (paginated).
+func (s *Store) listWebVideos(w http.ResponseWriter, r *http.Request) {
+	p := parseList(r, movieSort, "title")
+	ctx := r.Context()
+	channel := r.URL.Query().Get("channel")
+	if channel == "" {
+		writeErr(w, http.StatusBadRequest, "invalid_request", "channel required")
+		return
+	}
+	var total int64
+	if err := s.pool.QueryRow(ctx,
+		`SELECT count(*) FROM movies WHERE is_web AND deleted_at IS NULL AND web_channel=$1`, channel).
+		Scan(&total); err != nil {
+		writeErr(w, http.StatusInternalServerError, "db_error", err.Error())
+		return
+	}
+	rows, err := s.pool.Query(ctx, `
+		SELECT id, title, year, genre_id, duration_seconds, description, poster_path, created_at
+		FROM movies WHERE is_web AND deleted_at IS NULL AND web_channel=$1
+		ORDER BY title LIMIT $2 OFFSET $3`, channel, p.limit, p.offset)
+	if err != nil {
+		writeErr(w, http.StatusInternalServerError, "db_error", err.Error())
+		return
+	}
+	defer rows.Close()
+	out, err := scanMovies(rows)
+	if err != nil {
+		writeErr(w, http.StatusInternalServerError, "db_error", err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, listResponse(out, total, p))
+}
+
 func (s *Store) listMoviesFiltered(w http.ResponseWriter, r *http.Request, musicVideo bool) {
 	p := parseList(r, movieSort, "title")
 	ctx := r.Context()
 	q := r.URL.Query()
 
-	where := "WHERE deleted_at IS NULL"
+	where := "WHERE deleted_at IS NULL AND is_web = false"
 	if musicVideo {
 		where += " AND is_music_video = true"
 	} else {

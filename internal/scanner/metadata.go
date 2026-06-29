@@ -281,6 +281,24 @@ func ExtractEmbeddedCover(path string) ([]byte, error) {
 	return out, nil
 }
 
+// ExtractVideoFrame returns a single JPEG frame grabbed at atSeconds, scaled to
+// at most 1280px wide — used as a video preview poster.
+func ExtractVideoFrame(path string, atSeconds float64) ([]byte, error) {
+	if atSeconds < 0 {
+		atSeconds = 0
+	}
+	cmd := exec.Command("ffmpeg", "-v", "error",
+		"-ss", strconv.FormatFloat(atSeconds, 'f', 3, 64), "-i", path,
+		"-frames:v", "1", "-vf", "scale='min(1280,iw)':-2", "-f", "image2", "pipe:1")
+	var stderr bytes.Buffer
+	cmd.Stderr = &stderr
+	out, err := cmd.Output()
+	if err != nil {
+		return nil, fmt.Errorf("ffmpeg frame %s: %w [%s]", path, err, truncate(strings.TrimSpace(stderr.String()), 200))
+	}
+	return out, nil
+}
+
 // ──────────────── Video extraction ────────────────
 
 // ExtractVideoInfo reads metadata from a video file.
