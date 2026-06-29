@@ -107,6 +107,41 @@ func (h *Handler) Browse(w http.ResponseWriter, r *http.Request) {
 	_ = json.NewEncoder(w).Encode(map[string]interface{}{"path": path, "dirs": out})
 }
 
+// Count reports how many catalog rows have a file under the given path.
+// GET /api/v1/admin/scan/count?path=<dir>
+func (h *Handler) Count(w http.ResponseWriter, r *http.Request) {
+	path := r.URL.Query().Get("path")
+	n := 0
+	if path != "" {
+		var err error
+		n, err = h.engine.CountUnderPath(r.Context(), path)
+		if err != nil {
+			writeJSONError(w, http.StatusBadRequest, "invalid_path", err.Error())
+			return
+		}
+	}
+	w.Header().Set("Content-Type", "application/json")
+	_ = json.NewEncoder(w).Encode(map[string]int{"count": n})
+}
+
+// Purge removes catalog rows whose file lives under the given path (recursively).
+// POST /api/v1/admin/scan/purge?path=<dir>&hard=bool
+func (h *Handler) Purge(w http.ResponseWriter, r *http.Request) {
+	path := r.URL.Query().Get("path")
+	if path == "" {
+		writeJSONError(w, http.StatusBadRequest, "invalid_request", "path required")
+		return
+	}
+	hard := r.URL.Query().Get("hard") == "true"
+	n, err := h.engine.PurgeUnderPath(r.Context(), path, hard)
+	if err != nil {
+		writeJSONError(w, http.StatusBadRequest, "invalid_path", err.Error())
+		return
+	}
+	w.Header().Set("Content-Type", "application/json")
+	_ = json.NewEncoder(w).Encode(map[string]interface{}{"removed": n, "hard": hard})
+}
+
 // Stop cancels an in-progress scan.
 // POST /api/v1/admin/scan/stop
 func (h *Handler) Stop(w http.ResponseWriter, r *http.Request) {

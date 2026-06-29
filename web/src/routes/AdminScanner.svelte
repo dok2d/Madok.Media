@@ -27,8 +27,37 @@
   // Directory picker (limited to media roots by the server).
   let roots: { name: string; path: string }[] = [];
   let selectedPath = '';
-  function pick(p: string) {
+  let selectedCount = 0; // catalog rows under the selected folder
+
+  async function pick(p: string) {
     selectedPath = selectedPath === p ? '' : p; // toggle off if re-clicked
+    selectedCount = 0;
+    if (selectedPath) {
+      try {
+        selectedCount = (
+          await api.get<{ count: number }>('/admin/scan/count', { path: selectedPath })
+        ).count;
+      } catch {
+        selectedCount = 0;
+      }
+    }
+  }
+  async function purge() {
+    if (!selectedPath) return;
+    if (
+      !confirm(
+        `Вычистить из базы ${selectedCount} записей по папке\n${selectedPath}\n(включая вложенные)? Файлы на диске не удаляются.`,
+      )
+    )
+      return;
+    const n = (
+      await api.post<{ removed: number }>(
+        '/admin/scan/purge?' + new URLSearchParams({ path: selectedPath, hard: 'true' }).toString(),
+      )
+    ).removed;
+    alert(`Удалено записей: ${n}`);
+    selectedCount = 0;
+    await loadStatus();
   }
 
   async function loadStatus() {
@@ -89,7 +118,13 @@
     <div class="picker">
       <p class="muted">
         Папка: {selectedPath || 'вся медиатека'}
-        {#if selectedPath}<button class="link" on:click={() => (selectedPath = '')}>сбросить</button>{/if}
+        {#if selectedPath}
+          <button class="link" on:click={() => pick(selectedPath)}>сбросить</button>
+          {#if selectedCount > 0}
+            · в базе: {selectedCount}
+            <button class="link danger" on:click={purge}>вычистить базу по папке</button>
+          {/if}
+        {/if}
       </p>
       <div class="tree">
         {#each roots as r (r.path)}
@@ -155,6 +190,9 @@
     background: none;
     color: var(--accent);
     cursor: pointer;
+  }
+  .link.danger {
+    color: var(--danger);
   }
   table {
     width: 100%;

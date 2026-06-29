@@ -305,6 +305,66 @@ func (e *Engine) BrowseDirs(dir string) ([]string, error) {
 	return dirs, nil
 }
 
+// escapeLike escapes LIKE wildcards so a path is matched literally (ESCAPE '\').
+func escapeLike(s string) string {
+	s = strings.ReplaceAll(s, `\`, `\\`)
+	s = strings.ReplaceAll(s, "%", `\%`)
+	s = strings.ReplaceAll(s, "_", `\_`)
+	return s
+}
+
+// catalogTables holds the path-bearing media tables (all have deleted_at).
+var catalogTables = []string{"tracks", "movies", "episodes"}
+
+// CountUnderPath returns how many active catalog rows have a file under dir
+// (the dir itself or any nested path). Restricted to media roots.
+func (e *Engine) CountUnderPath(ctx context.Context, dir string) (int, error) {
+	if !e.UnderAnyRoot(dir) {
+		return 0, fmt.Errorf("path outside media roots")
+	}
+	p := filepath.ToSlash(filepath.Clean(dir))
+	like := escapeLike(p) + "/%"
+	total := 0
+	for _, t := range catalogTables {
+		var n int
+		if err := e.pool.QueryRow(ctx, fmt.Sprintf(
+			`SELECT count(*) FROM %s WHERE deleted_at IS NULL AND (path = $1 OR path LIKE $2 ESCAPE '\')`, t),
+			p, like).Scan(&n); err != nil {
+			return 0, err
+		}
+		total += n
+	}
+	return total, nil
+}
+
+// PurgeUnderPath removes catalog rows whose file is under dir (recursively).
+// hard=true deletes rows; hard=false soft-deletes (sets deleted_at). Restricted
+// to media roots. Returns the number of affected rows.
+func (e *Engine) PurgeUnderPath(ctx context.Context, dir string, hard bool) (int64, error) {
+	if !e.UnderAnyRoot(dir) {
+		return 0, fmt.Errorf("path outside media roots")
+	}
+	p := filepath.ToSlash(filepath.Clean(dir))
+	like := escapeLike(p) + "/%"
+	var total int64
+	for _, t := range catalogTables {
+		var sql string
+		if hard {
+			sql = fmt.Sprintf(`DELETE FROM %s WHERE path = $1 OR path LIKE $2 ESCAPE '\'`, t)
+		} else {
+			sql = fmt.Sprintf(`UPDATE %s SET deleted_at=now(), updated_at=now()
+				WHERE deleted_at IS NULL AND (path = $1 OR path LIKE $2 ESCAPE '\')`, t)
+		}
+		tag, err := e.pool.Exec(ctx, sql, p, like)
+		if err != nil {
+			return total, fmt.Errorf("purge %s: %w", t, err)
+		}
+		total += tag.RowsAffected()
+	}
+	e.log.Info("purged catalog under path", "path", p, "hard", hard, "rows", total)
+	return total, nil
+}
+
 // pathUnder reports whether p is root or lives inside root (slash-normalised).
 func pathUnder(p, root string) bool {
 	if root == "" {
