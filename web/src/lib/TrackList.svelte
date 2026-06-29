@@ -82,6 +82,26 @@
     openMenu = null;
   }
 
+  // Create a new playlist inline, then add the track to it.
+  let creatingFor: Track | null = null;
+  function startCreatePlaylist(t: Track) {
+    creatingFor = t;
+    openMenu = null;
+  }
+  async function createAndAdd(e: CustomEvent<Record<string, string | number>>) {
+    const name = String(e.detail.name ?? '').trim();
+    const t = creatingFor;
+    creatingFor = null;
+    if (!name || !t) return;
+    try {
+      const res = await api.post<{ id: string }>('/playlists', { name });
+      await api.post(`/playlists/${res.id}/tracks`, { track_id: t.id });
+      playlistsLoaded = false; // refresh the cached list next open
+    } catch {
+      /* ignore */
+    }
+  }
+
   function startEdit(t: Track) {
     editing = t;
     openMenu = null;
@@ -162,11 +182,10 @@
                   <button on:click={() => startEdit(t)}>Редактировать</button>
                   <button class="danger" on:click={() => adminDelete(t)}>Удалить из базы</button>
                 {/if}
-                {#if playlists.length}
-                  <div class="sep">В плейлист:</div>
-                  {#each playlists as p}<button on:click={() => addToPlaylist(t, p.id)}>{p.name}</button
-                    >{/each}
-                {/if}
+                <div class="sep">В плейлист:</div>
+                {#each playlists as p}<button on:click={() => addToPlaylist(t, p.id)}>{p.name}</button
+                  >{/each}
+                <button on:click={() => startCreatePlaylist(t)}>+ Добавить плейлист</button>
               </div>
             {/if}
           </td>
@@ -174,6 +193,15 @@
       {/each}
     </tbody>
   </table>
+{/if}
+
+{#if creatingFor}
+  <EditModal
+    title="Новый плейлист"
+    fields={[{ key: 'name', label: 'Название', value: '' }]}
+    on:save={createAndAdd}
+    on:close={() => (creatingFor = null)}
+  />
 {/if}
 
 {#if editing}

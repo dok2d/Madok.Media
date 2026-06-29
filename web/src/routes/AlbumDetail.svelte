@@ -49,6 +49,20 @@
     }
     showPlMenu = false;
   }
+  // Create a new playlist inline, then add all album tracks to it.
+  let creatingPl = false;
+  function startCreatePl() {
+    showPlMenu = false;
+    creatingPl = true;
+  }
+  async function createPlAndAdd(e: CustomEvent<Record<string, string | number>>) {
+    const name = String(e.detail.name ?? '').trim();
+    creatingPl = false;
+    if (!name) return;
+    const res = await api.post<{ id: string }>('/playlists', { name });
+    await addAllTo(res.id);
+    plLoaded = false; // refresh next open
+  }
 
   async function saveAlbum(e: CustomEvent<Record<string, string | number>>) {
     if (!album) return;
@@ -99,8 +113,8 @@
           <button on:click={togglePlMenu} disabled={!tracks.length}>В плейлист ▾</button>
           {#if showPlMenu}
             <div class="plmenu card">
-              {#if playlists.length === 0}<span class="muted">нет плейлистов</span>{/if}
               {#each playlists as p}<button on:click={() => addAllTo(p.id)}>{p.name}</button>{/each}
+              <button on:click={startCreatePl}>+ Добавить плейлист</button>
             </div>
           {/if}
         </div>
@@ -127,6 +141,15 @@
     ]}
     on:save={saveAlbum}
     on:close={() => (editing = false)}
+  />
+{/if}
+
+{#if creatingPl}
+  <EditModal
+    title="Новый плейлист"
+    fields={[{ key: 'name', label: 'Название', value: '' }]}
+    on:save={createPlAndAdd}
+    on:close={() => (creatingPl = false)}
   />
 {/if}
 
