@@ -63,7 +63,14 @@
 {#if results.tracks?.length}
   <h2>Треки</h2>
   <ul>
-    {#each results.tracks as t}<li>{t.title} <span class="muted">{t.artist_name ?? ''}</span></li>{/each}
+    {#each results.tracks as t}
+      <li>
+        {#if t.album_id}<a href={`#/music/albums/${t.album_id}?track=${t.id}`}>{t.title}</a
+          >{:else}{t.title}{/if}
+        {#if t.artist_id}<a class="muted" href={'#/music/artists/' + t.artist_id}>{t.artist_name ?? ''}</a
+          >{:else}<span class="muted">{t.artist_name ?? ''}</span>{/if}
+      </li>
+    {/each}
   </ul>
 {/if}
 {#if results.movies?.length}
