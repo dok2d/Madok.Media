@@ -25,6 +25,11 @@
   let importResult: { matched: number; unmatched: string[] } | null = null;
 
   let openMenu: string | null = null;
+  let view: 'grid' | 'list' = (localStorage.getItem('playlistsView') as 'grid' | 'list') || 'grid';
+  function setView(v: 'grid' | 'list') {
+    view = v;
+    localStorage.setItem('playlistsView', v);
+  }
 
   async function load() {
     try {
@@ -32,6 +37,21 @@
     } catch (e) {
       error = (e as Error).message;
     }
+  }
+
+  // Drag-and-drop reordering; persisted immediately.
+  let dragIndex = -1;
+  function onDragStart(i: number) {
+    dragIndex = i;
+  }
+  function onDrop(i: number) {
+    if (dragIndex < 0 || dragIndex === i) return;
+    const next = [...playlists];
+    const [moved] = next.splice(dragIndex, 1);
+    next.splice(i, 0, moved);
+    playlists = next;
+    dragIndex = -1;
+    void api.patch('/users/me/playlist-order', { ids: playlists.map((p) => p.id) });
   }
 
   async function copyToMe(id: string) {
@@ -77,7 +97,13 @@
   onMount(load);
 </script>
 
-<h1>Плейлисты</h1>
+<div class="head">
+  <h1>Плейлисты</h1>
+  <div class="views">
+    <button class:active={view === 'grid'} on:click={() => setView('grid')}>▦ Плитка</button>
+    <button class:active={view === 'list'} on:click={() => setView('list')}>≡ Список</button>
+  </div>
+</div>
 {#if error}<p class="err">{error}</p>{/if}
 
 <form class="create" on:submit|preventDefault={create}>
@@ -111,15 +137,29 @@
 {#if playlists.length === 0}
   <p class="muted">Пока нет плейлистов.</p>
 {:else}
-  <ul class="list">
-    {#each playlists as p (p.id)}
-      <li>
-        <a href={'#/playlists/' + p.id}
-          >{#if p.is_smart}🪄
-          {/if}{p.name}</a
-        >
-        <span class="muted">{p.track_count} трек(ов)</span>
-        {#if p.shared}<span class="badge">общий</span>{/if}
+  <p class="hint muted">Перетаскивайте, чтобы изменить порядок.</p>
+  <div class="pls" class:grid={view === 'grid'} class:list={view === 'list'}>
+    {#each playlists as p, i (p.id)}
+      <div
+        class="pl"
+        draggable="true"
+        on:dragstart={() => onDragStart(i)}
+        on:dragover|preventDefault
+        on:drop|preventDefault={() => onDrop(i)}
+        role="listitem"
+      >
+        <a class="open" href={'#/playlists/' + p.id}>
+          {#if view === 'grid'}
+            <div class="art" style={`background-image:url('/api/v1/covers/${p.id}?size=512')`}>
+              <span class="title">{#if p.is_smart}🪄 {/if}{p.name}</span>
+            </div>
+          {:else}
+            <span class="grip">⠿</span>
+            <span>{#if p.is_smart}🪄 {/if}{p.name}</span>
+            <span class="muted">{p.track_count} трек(ов)</span>
+            {#if p.shared}<span class="badge">общий</span>{/if}
+          {/if}
+        </a>
         <span class="actions">
           <button class="link" on:click={() => (openMenu = openMenu === p.id ? null : p.id)}
             aria-label="Действия">⋯</button
@@ -131,9 +171,9 @@
             </div>
           {/if}
         </span>
-      </li>
+      </div>
     {/each}
-  </ul>
+  </div>
 {/if}
 
 <style>
@@ -187,16 +227,78 @@
     max-width: 480px;
     margin-bottom: 1rem;
   }
-  .list {
-    list-style: none;
-    padding: 0;
+  .head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 1rem;
+    flex-wrap: wrap;
   }
-  .list li {
+  .views button.active {
+    background: var(--accent);
+    color: var(--accent-text);
+  }
+  .hint {
+    font-size: 0.8rem;
+  }
+  /* List view */
+  .pls.list .pl {
     display: flex;
     gap: 0.75rem;
     align-items: center;
     padding: 0.5rem 0;
     border-bottom: 1px solid var(--border);
+  }
+  .pls.list .open {
+    display: flex;
+    gap: 0.75rem;
+    align-items: center;
+    flex: 1;
+    text-decoration: none;
+    color: inherit;
+  }
+  .grip {
+    cursor: grab;
+    color: var(--text-secondary);
+  }
+  /* Grid view */
+  .pls.grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(180px, 1fr));
+    gap: 1rem;
+  }
+  .pls.grid .pl {
+    position: relative;
+  }
+  .pls.grid .open {
+    text-decoration: none;
+  }
+  .pls.grid .art {
+    aspect-ratio: 1 / 1;
+    border-radius: 8px;
+    background: var(--bg-secondary);
+    background-size: cover;
+    background-position: center;
+    display: flex;
+    align-items: flex-end;
+    overflow: hidden;
+  }
+  .pls.grid .art .title {
+    width: 100%;
+    padding: 0.5rem 0.6rem;
+    background: linear-gradient(transparent, rgba(0, 0, 0, 0.75));
+    color: #fff;
+    font-weight: 600;
+    font-size: 0.9rem;
+    text-shadow: 0 1px 3px rgba(0, 0, 0, 0.6);
+  }
+  .pls.grid .actions {
+    position: absolute;
+    top: 6px;
+    right: 6px;
+  }
+  .pl[draggable='true'] {
+    cursor: grab;
   }
   .badge {
     font-size: 0.7rem;
