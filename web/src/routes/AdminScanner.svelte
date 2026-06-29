@@ -98,10 +98,28 @@
     await loadFailed();
   }
 
+  // Artist "do not split" exceptions (multi-artist parsing).
+  let noSplit: string[] = [];
+  let nsName = '';
+  async function loadNoSplit() {
+    noSplit = (await api.get<{ data: string[] }>('/admin/artist-no-split')).data ?? [];
+  }
+  async function addNoSplit() {
+    if (!nsName.trim()) return;
+    await api.post('/admin/artist-no-split', { name: nsName.trim() });
+    nsName = '';
+    await loadNoSplit();
+  }
+  async function delNoSplit(name: string) {
+    await api.del('/admin/artist-no-split?name=' + encodeURIComponent(name));
+    await loadNoSplit();
+  }
+
   onMount(() => {
     loadStatus();
     loadFailed();
     loadRoots();
+    loadNoSplit();
     timer = setInterval(loadStatus, 2000);
   });
   onDestroy(() => clearInterval(timer));
@@ -154,6 +172,34 @@
     </div>
   </div>
 {/if}
+
+<h2>Исполнители: список-исключений</h2>
+<p class="muted">
+  Имена из этого списка не разбиваются на нескольких исполнителей при сканировании (например «Earth,
+  Wind &amp; Fire», «AC/DC»). Изменения применяются при следующем сканировании.
+</p>
+<div class="card">
+  <div class="nsadd">
+    <input
+      placeholder="Имя, которое нельзя разбивать"
+      bind:value={nsName}
+      on:keydown={(e) => e.key === 'Enter' && addNoSplit()}
+    />
+    <button class="primary" on:click={addNoSplit}>Добавить</button>
+  </div>
+  {#if noSplit.length}
+    <ul class="nslist">
+      {#each noSplit as n (n)}
+        <li>
+          <span>{n}</span>
+          <button class="link danger" on:click={() => delNoSplit(n)}>удалить</button>
+        </li>
+      {/each}
+    </ul>
+  {:else}
+    <p class="muted">Список пуст.</p>
+  {/if}
+</div>
 
 <h2>Failed-файлы ({failed.length})</h2>
 <table>
@@ -209,6 +255,26 @@
   }
   .link.danger {
     color: var(--danger);
+  }
+  .nsadd {
+    display: flex;
+    gap: 0.5rem;
+    margin-bottom: 0.5rem;
+  }
+  .nsadd input {
+    flex: 1;
+  }
+  .nslist {
+    list-style: none;
+    padding: 0;
+    margin: 0;
+  }
+  .nslist li {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    padding: 0.3rem 0;
+    border-bottom: 1px solid var(--border);
   }
   table {
     width: 100%;

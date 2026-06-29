@@ -1,20 +1,28 @@
 <script lang="ts">
+  import type { ArtistRef } from '../api/types';
+  import ArtistLinks from './ArtistLinks.svelte';
+
   // Album tile: the cover fills the cell background; the title/artist sit on a
   // subtle gradient so they stay readable over any artwork.
   export let id: string;
   export let title: string;
   export let artistId: string | undefined = undefined;
   export let artistName: string | undefined = undefined;
+  export let artists: ArtistRef[] | undefined = undefined;
+
+  $: names = artists && artists.length ? artists.map((a) => a.name).join(', ') : (artistName ?? '');
 </script>
 
 <div class="album">
   <a class="art" href={'#/music/albums/' + id} style={`background-image:url('/api/v1/covers/${id}?size=512')`}>
     <div class="overlay">
       <span class="title">{title}</span>
-      {#if artistName}<span class="artist">{artistName}</span>{/if}
+      {#if names}<span class="artist">{names}</span>{/if}
     </div>
   </a>
-  {#if artistId}<a class="below" href={'#/music/artists/' + artistId}>{artistName ?? ''}</a>{/if}
+  {#if names}
+    <span class="below"><ArtistLinks {artists} {artistId} {artistName} muted /></span>
+  {/if}
 </div>
 
 <style>

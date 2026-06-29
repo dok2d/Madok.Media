@@ -10,36 +10,44 @@ type Artist struct {
 	CreatedAt time.Time `json:"created_at"`
 }
 
+// ArtistRef is a lightweight artist reference used in multi-artist lists.
+type ArtistRef struct {
+	ID   string `json:"id"`
+	Name string `json:"name"`
+}
+
 type Album struct {
-	ID          string    `json:"id"`
-	Title       string    `json:"title"`
-	ArtistID    *string   `json:"artist_id,omitempty"`
-	ArtistName  *string   `json:"artist_name,omitempty"`
-	Year        *int      `json:"year,omitempty"`
-	GenreID     *string   `json:"genre_id,omitempty"`
-	CoverPath   *string   `json:"cover_path,omitempty"`
-	Description *string   `json:"description,omitempty"`
-	CreatedAt   time.Time `json:"created_at"`
+	ID          string      `json:"id"`
+	Title       string      `json:"title"`
+	ArtistID    *string     `json:"artist_id,omitempty"`
+	ArtistName  *string     `json:"artist_name,omitempty"`
+	Artists     []ArtistRef `json:"artists,omitempty"`
+	Year        *int        `json:"year,omitempty"`
+	GenreID     *string     `json:"genre_id,omitempty"`
+	CoverPath   *string     `json:"cover_path,omitempty"`
+	Description *string     `json:"description,omitempty"`
+	CreatedAt   time.Time   `json:"created_at"`
 }
 
 type Track struct {
-	ID              string    `json:"id"`
-	Title           string    `json:"title"`
-	ArtistID        *string   `json:"artist_id,omitempty"`
-	ArtistName      *string   `json:"artist_name,omitempty"`
-	AlbumID         *string   `json:"album_id,omitempty"`
-	AlbumTitle      *string   `json:"album_title,omitempty"`
-	TrackNo         *int      `json:"track_no,omitempty"`
-	DiscNo          *int      `json:"disc_no,omitempty"`
-	Year            *int      `json:"year,omitempty"`
-	GenreID         *string   `json:"genre_id,omitempty"`
-	DurationSeconds *float64  `json:"duration_seconds,omitempty"`
-	Bitrate         *int      `json:"bitrate,omitempty"`
-	Format          *string   `json:"format,omitempty"`
-	BPM             *int      `json:"bpm,omitempty"`
-	ReplayGainTrack *float64  `json:"replaygain_track,omitempty"`
-	ReplayGainAlbum *float64  `json:"replaygain_album,omitempty"`
-	CreatedAt       time.Time `json:"created_at"`
+	ID              string      `json:"id"`
+	Title           string      `json:"title"`
+	ArtistID        *string     `json:"artist_id,omitempty"`
+	ArtistName      *string     `json:"artist_name,omitempty"`
+	Artists         []ArtistRef `json:"artists,omitempty"`
+	AlbumID         *string     `json:"album_id,omitempty"`
+	AlbumTitle      *string     `json:"album_title,omitempty"`
+	TrackNo         *int        `json:"track_no,omitempty"`
+	DiscNo          *int        `json:"disc_no,omitempty"`
+	Year            *int        `json:"year,omitempty"`
+	GenreID         *string     `json:"genre_id,omitempty"`
+	DurationSeconds *float64    `json:"duration_seconds,omitempty"`
+	Bitrate         *int        `json:"bitrate,omitempty"`
+	Format          *string     `json:"format,omitempty"`
+	BPM             *int        `json:"bpm,omitempty"`
+	ReplayGainTrack *float64    `json:"replaygain_track,omitempty"`
+	ReplayGainAlbum *float64    `json:"replaygain_album,omitempty"`
+	CreatedAt       time.Time   `json:"created_at"`
 }
 
 type Genre struct {

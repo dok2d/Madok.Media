@@ -2,6 +2,7 @@ package catalog
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"net/http"
 	"strings"
@@ -64,14 +65,31 @@ func (s *Store) getArtist(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	albums, _ := s.albumsByArtist(ctx, id)
-	writeJSON(w, http.StatusOK, map[string]interface{}{"artist": a, "albums": albums})
+	tracks, _ := s.tracksByArtist(ctx, id, userID(r))
+	writeJSON(w, http.StatusOK, map[string]interface{}{"artist": a, "albums": albums, "tracks": tracks})
+}
+
+// tracksByArtist returns tracks where the artist is any of the credited artists.
+func (s *Store) tracksByArtist(ctx context.Context, artistID, uid string) ([]Track, error) {
+	rows, err := s.pool.Query(ctx, trackSelect+`
+		WHERE t.deleted_at IS NULL
+		  AND t.id IN (SELECT track_id FROM track_artists WHERE artist_id = $1)
+		  AND NOT EXISTS (SELECT 1 FROM dislikes d WHERE d.track_id = t.id AND d.user_id = $2)
+		ORDER BY al.title NULLS LAST, t.disc_no NULLS FIRST, t.track_no NULLS FIRST, t.title`, artistID, uid)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	return scanTracks(rows)
 }
 
 func (s *Store) albumsByArtist(ctx context.Context, artistID string) ([]Album, error) {
 	rows, err := s.pool.Query(ctx, `
-		SELECT al.id, al.title, al.artist_id, ar.name, al.year, al.genre_id, al.cover_path, al.description, al.created_at
+		SELECT al.id, al.title, al.artist_id, ar.name, al.year, al.genre_id, al.cover_path, al.description, al.created_at,
+			(SELECT COALESCE(json_agg(json_build_object('id', ar3.id, 'name', ar3.name) ORDER BY aa.position), '[]') FROM album_artists aa JOIN artists ar3 ON ar3.id = aa.artist_id WHERE aa.album_id = al.id)
 		FROM albums al LEFT JOIN artists ar ON ar.id = al.artist_id
-		WHERE al.artist_id = $1 ORDER BY al.year NULLS LAST, al.title`, artistID)
+		WHERE al.id IN (SELECT album_id FROM album_artists WHERE artist_id = $1)
+		ORDER BY al.year NULLS LAST, al.title`, artistID)
 	if err != nil {
 		return nil, err
 	}
@@ -116,7 +134,8 @@ func (s *Store) listAlbums(w http.ResponseWriter, r *http.Request) {
 
 	args = append(args, p.limit, p.offset)
 	sql := fmt.Sprintf(`
-		SELECT al.id, al.title, al.artist_id, ar.name, al.year, al.genre_id, al.cover_path, al.description, al.created_at
+		SELECT al.id, al.title, al.artist_id, ar.name, al.year, al.genre_id, al.cover_path, al.description, al.created_at,
+			(SELECT COALESCE(json_agg(json_build_object('id', ar3.id, 'name', ar3.name) ORDER BY aa.position), '[]') FROM album_artists aa JOIN artists ar3 ON ar3.id = aa.artist_id WHERE aa.album_id = al.id)
 		FROM albums al LEFT JOIN artists ar ON ar.id = al.artist_id
 		%s ORDER BY al.%s %s NULLS LAST LIMIT $%d OFFSET $%d`,
 		where, strings.TrimPrefix(p.sortBy, "al."), p.order, len(args)-1, len(args))
@@ -138,14 +157,17 @@ func (s *Store) getAlbum(w http.ResponseWriter, r *http.Request) {
 	id := chi.URLParam(r, "id")
 	ctx := r.Context()
 	var a Album
+	var artistsJSON []byte
 	err := s.pool.QueryRow(ctx, `
-		SELECT al.id, al.title, al.artist_id, ar.name, al.year, al.genre_id, al.cover_path, al.description, al.created_at
+		SELECT al.id, al.title, al.artist_id, ar.name, al.year, al.genre_id, al.cover_path, al.description, al.created_at,
+			(SELECT COALESCE(json_agg(json_build_object('id', ar3.id, 'name', ar3.name) ORDER BY aa.position), '[]') FROM album_artists aa JOIN artists ar3 ON ar3.id = aa.artist_id WHERE aa.album_id = al.id)
 		FROM albums al LEFT JOIN artists ar ON ar.id = al.artist_id WHERE al.id=$1`, id).
-		Scan(&a.ID, &a.Title, &a.ArtistID, &a.ArtistName, &a.Year, &a.GenreID, &a.CoverPath, &a.Description, &a.CreatedAt)
+		Scan(&a.ID, &a.Title, &a.ArtistID, &a.ArtistName, &a.Year, &a.GenreID, &a.CoverPath, &a.Description, &a.CreatedAt, &artistsJSON)
 	if err != nil {
 		writeErr(w, http.StatusNotFound, "not_found", "album not found")
 		return
 	}
+	_ = json.Unmarshal(artistsJSON, &a.Artists)
 	tracks, _ := s.tracksByAlbum(ctx, id, userID(r))
 	writeJSON(w, http.StatusOK, map[string]interface{}{"album": a, "tracks": tracks})
 }
@@ -164,11 +186,18 @@ func (s *Store) tracksByAlbum(ctx context.Context, albumID, uid string) ([]Track
 
 // ── Tracks ─────────────────────────────────────────────────────────
 
+// trackArtistsAgg / albumArtistsAgg build the ordered multi-artist JSON arrays.
+const trackArtistsAgg = `(SELECT COALESCE(json_agg(json_build_object('id', ar2.id, 'name', ar2.name) ORDER BY ta.position), '[]')
+	FROM track_artists ta JOIN artists ar2 ON ar2.id = ta.artist_id WHERE ta.track_id = t.id)`
+const albumArtistsAgg = `(SELECT COALESCE(json_agg(json_build_object('id', ar3.id, 'name', ar3.name) ORDER BY aa.position), '[]')
+	FROM album_artists aa JOIN artists ar3 ON ar3.id = aa.artist_id WHERE aa.album_id = al.id)`
+
 const trackSelect = `
 	SELECT t.id, COALESCE(o.title, t.title), t.artist_id, COALESCE(o.artist, ar.name),
 		t.album_id, COALESCE(o.album, al.title),
 		COALESCE(o.track_no, t.track_no), COALESCE(o.disc_no, t.disc_no), COALESCE(o.year, t.year),
-		t.genre_id, t.duration_seconds, t.bitrate, t.format, t.bpm, t.replaygain_track, t.replaygain_album, t.created_at
+		t.genre_id, t.duration_seconds, t.bitrate, t.format, t.bpm, t.replaygain_track, t.replaygain_album, t.created_at,
+		` + trackArtistsAgg + `
 	FROM tracks t
 	LEFT JOIN artists ar ON ar.id = t.artist_id
 	LEFT JOIN albums al ON al.id = t.album_id
@@ -281,7 +310,8 @@ func (s *Store) getGenre(w http.ResponseWriter, r *http.Request) {
 	}
 
 	albRows, err := s.pool.Query(ctx, `
-		SELECT al.id, al.title, al.artist_id, ar.name, al.year, al.genre_id, al.cover_path, al.description, al.created_at
+		SELECT al.id, al.title, al.artist_id, ar.name, al.year, al.genre_id, al.cover_path, al.description, al.created_at,
+			(SELECT COALESCE(json_agg(json_build_object('id', ar3.id, 'name', ar3.name) ORDER BY aa.position), '[]') FROM album_artists aa JOIN artists ar3 ON ar3.id = aa.artist_id WHERE aa.album_id = al.id)
 		FROM albums al LEFT JOIN artists ar ON ar.id = al.artist_id
 		WHERE al.genre_id = $1 ORDER BY ar.name NULLS LAST, al.year NULLS LAST, al.title`, id)
 	var albums []Album
@@ -313,9 +343,11 @@ func scanAlbums(rows interface {
 	out := []Album{}
 	for rows.Next() {
 		var a Album
-		if err := rows.Scan(&a.ID, &a.Title, &a.ArtistID, &a.ArtistName, &a.Year, &a.GenreID, &a.CoverPath, &a.Description, &a.CreatedAt); err != nil {
+		var artistsJSON []byte
+		if err := rows.Scan(&a.ID, &a.Title, &a.ArtistID, &a.ArtistName, &a.Year, &a.GenreID, &a.CoverPath, &a.Description, &a.CreatedAt, &artistsJSON); err != nil {
 			return nil, err
 		}
+		_ = json.Unmarshal(artistsJSON, &a.Artists)
 		out = append(out, a)
 	}
 	return out, nil
@@ -328,11 +360,13 @@ func scanTracks(rows interface {
 	out := []Track{}
 	for rows.Next() {
 		var t Track
+		var artistsJSON []byte
 		if err := rows.Scan(&t.ID, &t.Title, &t.ArtistID, &t.ArtistName, &t.AlbumID, &t.AlbumTitle,
 			&t.TrackNo, &t.DiscNo, &t.Year, &t.GenreID, &t.DurationSeconds, &t.Bitrate, &t.Format, &t.BPM,
-			&t.ReplayGainTrack, &t.ReplayGainAlbum, &t.CreatedAt); err != nil {
+			&t.ReplayGainTrack, &t.ReplayGainAlbum, &t.CreatedAt, &artistsJSON); err != nil {
 			return nil, err
 		}
+		_ = json.Unmarshal(artistsJSON, &t.Artists)
 		out = append(out, t)
 	}
 	return out, nil

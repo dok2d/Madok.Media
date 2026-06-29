@@ -7,6 +7,7 @@
   import { engine } from '../audio/engine';
   import TrackList from '../lib/TrackList.svelte';
   import EditModal from '../lib/EditModal.svelte';
+  import ArtistLinks from '../lib/ArtistLinks.svelte';
   import { user } from '../stores/auth';
   import { push, querystring } from 'svelte-spa-router';
   import { tick } from 'svelte';
@@ -102,8 +103,7 @@
     <div>
       <h1>{album.title}</h1>
       <p class="muted">
-        {#if album.artist_id}<a href={'#/music/artists/' + album.artist_id}>{album.artist_name ?? ''}</a
-          >{:else}{album.artist_name ?? ''}{/if}{#if album.year}
+        <ArtistLinks artists={album.artists} artistId={album.artist_id} artistName={album.artist_name} />{#if album.year}
           · {album.year}{/if}
       </p>
       <div class="actions">

@@ -2,6 +2,7 @@
   import { querystring } from 'svelte-spa-router';
   import { api } from '../api/client';
   import type { Track, Album, Artist, Movie, Series } from '../api/types';
+  import ArtistLinks from '../lib/ArtistLinks.svelte';
 
   interface EpisodeHit {
     id: string;
@@ -67,8 +68,9 @@
       <li>
         {#if t.album_id}<a href={`#/music/albums/${t.album_id}?track=${t.id}`}>{t.title}</a
           >{:else}{t.title}{/if}
-        {#if t.artist_id}<a class="muted" href={'#/music/artists/' + t.artist_id}>{t.artist_name ?? ''}</a
-          >{:else}<span class="muted">{t.artist_name ?? ''}</span>{/if}
+        <span class="muted"
+          >— <ArtistLinks artists={t.artists} artistId={t.artist_id} artistName={t.artist_name} muted /></span
+        >
       </li>
     {/each}
   </ul>

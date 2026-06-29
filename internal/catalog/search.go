@@ -69,7 +69,8 @@ func (s *Store) searchArtists(ctx context.Context, q string, limit int) ([]Artis
 
 func (s *Store) searchAlbums(ctx context.Context, q string, limit int) ([]Album, error) {
 	rows, err := s.pool.Query(ctx, `
-		SELECT al.id, al.title, al.artist_id, ar.name, al.year, al.genre_id, al.cover_path, al.description, al.created_at
+		SELECT al.id, al.title, al.artist_id, ar.name, al.year, al.genre_id, al.cover_path, al.description, al.created_at,
+			(SELECT COALESCE(json_agg(json_build_object('id', ar3.id, 'name', ar3.name) ORDER BY aa.position), '[]') FROM album_artists aa JOIN artists ar3 ON ar3.id = aa.artist_id WHERE aa.album_id = al.id)
 		FROM albums al LEFT JOIN artists ar ON ar.id = al.artist_id, plainto_tsquery('russian', $1) AS query
 		WHERE al.search_tsv @@ query ORDER BY ts_rank(al.search_tsv, query) DESC LIMIT $2`, q, limit)
 	if err != nil {

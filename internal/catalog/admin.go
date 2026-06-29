@@ -19,6 +19,55 @@ func (s *Store) AdminRoutes(r chi.Router) {
 	r.Put("/api/v1/admin/episodes/{id}", s.adminEditEpisode)
 	r.Delete("/api/v1/admin/episodes/{id}", s.adminDeleteEpisode)
 	r.Post("/api/v1/admin/cleanup", s.adminCleanup)
+	r.Get("/api/v1/admin/artist-no-split", s.adminListNoSplit)
+	r.Post("/api/v1/admin/artist-no-split", s.adminAddNoSplit)
+	r.Delete("/api/v1/admin/artist-no-split", s.adminDelNoSplit)
+}
+
+// adminListNoSplit returns the artist names that must never be split.
+func (s *Store) adminListNoSplit(w http.ResponseWriter, r *http.Request) {
+	rows, err := s.pool.Query(r.Context(), `SELECT name FROM artist_no_split ORDER BY name`)
+	if err != nil {
+		writeErr(w, http.StatusInternalServerError, "db_error", err.Error())
+		return
+	}
+	defer rows.Close()
+	out := []string{}
+	for rows.Next() {
+		var n string
+		if err := rows.Scan(&n); err != nil {
+			writeErr(w, http.StatusInternalServerError, "db_error", err.Error())
+			return
+		}
+		out = append(out, n)
+	}
+	writeJSON(w, http.StatusOK, map[string]interface{}{"data": out})
+}
+
+func (s *Store) adminAddNoSplit(w http.ResponseWriter, r *http.Request) {
+	var req struct {
+		Name string `json:"name"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil || req.Name == "" {
+		writeErr(w, http.StatusBadRequest, "invalid_request", "name required")
+		return
+	}
+	// stored lower-cased for case-insensitive matching in the scanner
+	if _, err := s.pool.Exec(r.Context(),
+		`INSERT INTO artist_no_split (name) VALUES (lower($1)) ON CONFLICT DO NOTHING`, req.Name); err != nil {
+		writeErr(w, http.StatusInternalServerError, "db_error", err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]string{"status": "ok"})
+}
+
+func (s *Store) adminDelNoSplit(w http.ResponseWriter, r *http.Request) {
+	name := r.URL.Query().Get("name")
+	if _, err := s.pool.Exec(r.Context(), `DELETE FROM artist_no_split WHERE name=lower($1)`, name); err != nil {
+		writeErr(w, http.StatusInternalServerError, "db_error", err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]string{"status": "deleted"})
 }
 
 // adminCleanup merges case-insensitive duplicate artists/albums (re-linking
@@ -193,6 +242,13 @@ func (s *Store) adminEditTrack(w http.ResponseWriter, r *http.Request) {
 		id, artistID, albumID, genreID); err != nil {
 		writeErr(w, http.StatusInternalServerError, "db_error", err.Error())
 		return
+	}
+	// Keep the multi-artist link in sync with a manual single-artist correction.
+	if artistID != nil {
+		_, _ = s.pool.Exec(ctx, `DELETE FROM track_artists WHERE track_id=$1`, id)
+		_, _ = s.pool.Exec(ctx,
+			`INSERT INTO track_artists (track_id, artist_id, position) VALUES ($1,$2,0) ON CONFLICT DO NOTHING`,
+			id, *artistID)
 	}
 
 	// Track-specific display fields stay as overrides; clear the entity overrides

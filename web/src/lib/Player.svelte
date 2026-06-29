@@ -5,6 +5,7 @@
   import { engine } from '../audio/engine';
   import { VOLUME_MIN, VOLUME_MAX } from '../audio/volume';
   import { register, hotkeyContext } from '../stores/hotkeys';
+  import ArtistLinks from './ArtistLinks.svelte';
 
   let audioEl: HTMLAudioElement;
   let showEq = false;
@@ -125,11 +126,9 @@
         {:else}
           <div class="title">{track.title}</div>
         {/if}
-        {#if track.artist_id}
-          <a class="sub" href={`#/music/artists/${track.artist_id}`}>{track.artist_name ?? ''}</a>
-        {:else}
-          <div class="sub">{track.artist_name ?? ''}</div>
-        {/if}
+        <div class="sub">
+          <ArtistLinks artists={track.artists} artistId={track.artist_id} artistName={track.artist_name} />
+        </div>
       </div>
       <button class="icon" class:on={$player.liked} title="Лайк (L)" on:click={() => engine.like()}>♥</button
       >

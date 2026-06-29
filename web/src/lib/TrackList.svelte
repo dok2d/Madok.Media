@@ -7,6 +7,7 @@
   import { engine } from '../audio/engine';
   import { user } from '../stores/auth';
   import EditModal from './EditModal.svelte';
+  import ArtistLinks from './ArtistLinks.svelte';
 
   $: isAdmin = $user?.role === 'admin';
   let editing: Track | null = null;
@@ -162,9 +163,8 @@
             <td class="title">
               {#if t.album_id}
                 <a class="titlelink" href={`#/music/albums/${t.album_id}?track=${t.id}`}>{t.title}</a>
-              {:else}{t.title}{/if}{#if t.artist_name}<span class="inlineartist"> — {#if t.artist_id}<a
-                    href={'#/music/artists/' + t.artist_id}>{t.artist_name}</a
-                  >{:else}{t.artist_name}{/if}</span
+              {:else}{t.title}{/if}{#if t.artist_name || t.artists?.length}<span class="inlineartist">
+                  — <ArtistLinks artists={t.artists} artistId={t.artist_id} artistName={t.artist_name} /></span
                 >{/if}
             </td>
           {:else}
@@ -177,8 +177,7 @@
               {:else}{t.title}{/if}
             </td>
             <td class="muted">
-              {#if t.artist_id}<a href={'#/music/artists/' + t.artist_id}>{t.artist_name ?? ''}</a
-                >{:else}{t.artist_name ?? ''}{/if}
+              <ArtistLinks artists={t.artists} artistId={t.artist_id} artistName={t.artist_name} />
             </td>
             <td class="muted">
               {#if t.album_id}<a href={'#/music/albums/' + t.album_id}>{t.album_title ?? ''}</a
@@ -284,13 +283,6 @@
   }
   .inlineartist {
     color: var(--text-secondary);
-  }
-  .inlineartist a {
-    color: inherit;
-    text-decoration: none;
-  }
-  .inlineartist a:hover {
-    text-decoration: underline;
   }
   .dur {
     text-align: right;

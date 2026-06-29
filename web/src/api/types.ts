@@ -8,11 +8,17 @@ export interface User {
   created_at: string;
 }
 
+export interface ArtistRef {
+  id: string;
+  name: string;
+}
+
 export interface Track {
   id: string;
   title: string;
   artist_id?: string;
   artist_name?: string;
+  artists?: ArtistRef[];
   album_id?: string;
   album_title?: string;
   track_no?: number;
@@ -29,6 +35,7 @@ export interface Album {
   title: string;
   artist_id?: string;
   artist_name?: string;
+  artists?: ArtistRef[];
   year?: number;
   description?: string;
   cover_path?: string;
