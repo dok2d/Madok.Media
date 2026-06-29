@@ -44,18 +44,21 @@
   <button on:click={logout}>Выйти</button>
 </div>
 
-{#if lastfm.enabled}
-  <div class="card">
-    <h2>Last.fm</h2>
-    {#if lastfm.connected}
-      <p class="muted">Подключено — прослушивания скробблятся.</p>
-      <button on:click={disconnectLastfm}>Отключить</button>
-    {:else}
-      <p class="muted">Подключите аккаунт, чтобы отправлять скроблы.</p>
-      <button class="primary" on:click={connectLastfm}>Подключить Last.fm</button>
-    {/if}
-  </div>
-{/if}
+<div class="card">
+  <h2>Last.fm</h2>
+  {#if !lastfm.enabled}
+    <p class="muted">
+      Скробблинг не настроен на сервере. Задайте <code>LASTFM_API_KEY</code> и
+      <code>LASTFM_API_SECRET</code> в <code>containers/.env</code> и перезапустите сервис.
+    </p>
+  {:else if lastfm.connected}
+    <p class="muted">Подключено — прослушивания скробблятся.</p>
+    <button on:click={disconnectLastfm}>Отключить</button>
+  {:else}
+    <p class="muted">Подключите аккаунт, чтобы отправлять скроблы.</p>
+    <button class="primary" on:click={connectLastfm}>Подключить Last.fm</button>
+  {/if}
+</div>
 
 <style>
   .card {

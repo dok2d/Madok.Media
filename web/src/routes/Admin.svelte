@@ -34,6 +34,28 @@
     ['unidentified', 'Не опознано'],
     ['pending_scrobbles', 'Pending скроблов'],
   ];
+
+  let cleaning = false;
+  let cleanupMsg = '';
+  async function cleanup() {
+    if (!confirm('Слить дубликаты исполнителей/альбомов и удалить пустые (без треков)?')) return;
+    cleaning = true;
+    cleanupMsg = '';
+    try {
+      const r = await api.post<{
+        merged_artists: number;
+        merged_albums: number;
+        deleted_albums: number;
+        deleted_artists: number;
+        deleted_genres: number;
+      }>('/admin/cleanup');
+      cleanupMsg = `Слито исполнителей: ${r.merged_artists}, альбомов: ${r.merged_albums}. Удалено пустых — альбомов: ${r.deleted_albums}, исполнителей: ${r.deleted_artists}, жанров: ${r.deleted_genres}.`;
+    } catch (e) {
+      cleanupMsg = 'Ошибка: ' + (e as Error).message;
+    } finally {
+      cleaning = false;
+    }
+  }
 </script>
 
 <h1>Админ-панель</h1>
@@ -55,6 +77,17 @@
     {/each}
   </div>
 {/if}
+
+<div class="card maint">
+  <h2>Очистка каталога</h2>
+  <p class="lbl">
+    Сливает дубликаты исполнителей и альбомов (одинаковые названия) и удаляет записи без треков.
+  </p>
+  <button class="primary" on:click={cleanup} disabled={cleaning}
+    >{cleaning ? 'Очистка…' : 'Слить дубликаты и очистить пустые'}</button
+  >
+  {#if cleanupMsg}<p class="lbl">{cleanupMsg}</p>{/if}
+</div>
 
 <style>
   .err {
@@ -80,5 +113,13 @@
   .lbl {
     color: var(--text-secondary);
     font-size: 0.85rem;
+  }
+  .maint {
+    margin-top: 1.5rem;
+    max-width: 560px;
+    display: flex;
+    flex-direction: column;
+    gap: 0.5rem;
+    align-items: flex-start;
   }
 </style>

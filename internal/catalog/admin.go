@@ -18,6 +18,87 @@ func (s *Store) AdminRoutes(r chi.Router) {
 	r.Delete("/api/v1/admin/movies/{id}", s.adminDeleteMovie)
 	r.Put("/api/v1/admin/episodes/{id}", s.adminEditEpisode)
 	r.Delete("/api/v1/admin/episodes/{id}", s.adminDeleteEpisode)
+	r.Post("/api/v1/admin/cleanup", s.adminCleanup)
+}
+
+// adminCleanup merges case-insensitive duplicate artists/albums (re-linking
+// tracks) and removes artists/albums/genres that have no tracks left.
+func (s *Store) adminCleanup(w http.ResponseWriter, r *http.Request) {
+	ctx := r.Context()
+	tx, err := s.pool.Begin(ctx)
+	if err != nil {
+		writeErr(w, http.StatusInternalServerError, "db_error", err.Error())
+		return
+	}
+	defer tx.Rollback(ctx) //nolint:errcheck
+
+	exec := func(sql string) (int64, error) {
+		tag, e := tx.Exec(ctx, sql)
+		if e != nil {
+			return 0, e
+		}
+		return tag.RowsAffected(), nil
+	}
+
+	// 1) Merge duplicate artists by lower(name) → keep earliest, repoint, delete.
+	if _, err = exec(`WITH canon AS (SELECT id, first_value(id) OVER (PARTITION BY lower(name) ORDER BY created_at, id) AS keep FROM artists)
+		UPDATE tracks t SET artist_id=c.keep FROM canon c WHERE t.artist_id=c.id AND c.id<>c.keep`); err != nil {
+		writeErr(w, http.StatusInternalServerError, "db_error", err.Error())
+		return
+	}
+	if _, err = exec(`WITH canon AS (SELECT id, first_value(id) OVER (PARTITION BY lower(name) ORDER BY created_at, id) AS keep FROM artists)
+		UPDATE albums a SET artist_id=c.keep FROM canon c WHERE a.artist_id=c.id AND c.id<>c.keep`); err != nil {
+		writeErr(w, http.StatusInternalServerError, "db_error", err.Error())
+		return
+	}
+	mergedArtists, err := exec(`WITH canon AS (SELECT id, first_value(id) OVER (PARTITION BY lower(name) ORDER BY created_at, id) AS keep FROM artists)
+		DELETE FROM artists a USING canon c WHERE a.id=c.id AND c.id<>c.keep`)
+	if err != nil {
+		writeErr(w, http.StatusInternalServerError, "db_error", err.Error())
+		return
+	}
+
+	// 2) Merge duplicate albums by (artist_id, lower(title)).
+	if _, err = exec(`WITH canon AS (SELECT id, first_value(id) OVER (PARTITION BY artist_id, lower(title) ORDER BY created_at, id) AS keep FROM albums)
+		UPDATE tracks t SET album_id=c.keep FROM canon c WHERE t.album_id=c.id AND c.id<>c.keep`); err != nil {
+		writeErr(w, http.StatusInternalServerError, "db_error", err.Error())
+		return
+	}
+	mergedAlbums, err := exec(`WITH canon AS (SELECT id, first_value(id) OVER (PARTITION BY artist_id, lower(title) ORDER BY created_at, id) AS keep FROM albums)
+		DELETE FROM albums a USING canon c WHERE a.id=c.id AND c.id<>c.keep`)
+	if err != nil {
+		writeErr(w, http.StatusInternalServerError, "db_error", err.Error())
+		return
+	}
+
+	// 3) Drop entities with no tracks left.
+	delAlbums, err := exec(`DELETE FROM albums a WHERE NOT EXISTS (SELECT 1 FROM tracks t WHERE t.album_id=a.id)`)
+	if err != nil {
+		writeErr(w, http.StatusInternalServerError, "db_error", err.Error())
+		return
+	}
+	delArtists, err := exec(`DELETE FROM artists a WHERE NOT EXISTS (SELECT 1 FROM tracks t WHERE t.artist_id=a.id)
+		AND NOT EXISTS (SELECT 1 FROM albums al WHERE al.artist_id=a.id)`)
+	if err != nil {
+		writeErr(w, http.StatusInternalServerError, "db_error", err.Error())
+		return
+	}
+	delGenres, err := exec(`DELETE FROM genres g WHERE NOT EXISTS (SELECT 1 FROM tracks t WHERE t.genre_id=g.id)
+		AND NOT EXISTS (SELECT 1 FROM albums al WHERE al.genre_id=g.id)
+		AND NOT EXISTS (SELECT 1 FROM movies m WHERE m.genre_id=g.id)`)
+	if err != nil {
+		writeErr(w, http.StatusInternalServerError, "db_error", err.Error())
+		return
+	}
+
+	if err = tx.Commit(ctx); err != nil {
+		writeErr(w, http.StatusInternalServerError, "db_error", err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]int64{
+		"merged_artists": mergedArtists, "merged_albums": mergedAlbums,
+		"deleted_albums": delAlbums, "deleted_artists": delArtists, "deleted_genres": delGenres,
+	})
 }
 
 // strPtr treats "" as "clear this override" (NULL).
