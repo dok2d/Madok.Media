@@ -27,6 +27,17 @@ interface Deck {
   gain: GainNode; // RG × fade
 }
 
+// (1) In "gapless" mode a very short equal-base fade bridges the inherent
+// latency of swapping <audio> elements, so albums recorded as a continuous mix
+// play without an audible gap. The window must stay above the ~250 ms timeupdate
+// cadence so the hand-off is reliably caught before the track ends.
+const GAPLESS_LEAD = 0.4; // s — begin the hand-off within this of the end
+const GAPLESS_MIN = 0.05; // s — floor for the micro-fade duration
+// (3) Signed play-url tokens live ~10 min; an idle deck preloaded longer ago
+// than this may carry an expired token (e.g. a long pause near a track's end),
+// so we re-resolve the URL before relying on it.
+const MAX_PREFETCH_AGE_MS = 8 * 60 * 1000;
+
 class AudioEngine {
   private ctx: AudioContext | null = null;
   private decks: Deck[] = [];
@@ -34,6 +45,7 @@ class AudioEngine {
   private master: GainNode | null = null;
   private active = 0; // index into decks
   private prefetched = -1; // queue index currently preloaded on the idle deck
+  private prefetchedAt = 0; // ms timestamp the idle deck's src was (re)loaded
   private crossfading = false;
   private primary: HTMLAudioElement | null = null;
   private secondary: HTMLAudioElement | null = null;
@@ -511,26 +523,43 @@ class AudioEngine {
 
     const upcoming = this.upcomingIndex(s);
     if (upcoming < 0) return;
-    if (upcoming !== this.prefetched) {
+
+    // (1/3) Preload the next track onto the idle deck. Re-resolve when the slot
+    // holds a different track, or when the prefetched URL is old enough that its
+    // signed token may have expired (a long pause near the end of a track). Give
+    // the deck a tick to begin buffering before we attempt the hand-off below.
+    const stale = Date.now() - this.prefetchedAt > MAX_PREFETCH_AGE_MS;
+    if (upcoming !== this.prefetched || stale) {
       this.prefetched = upcoming;
+      this.prefetchedAt = Date.now();
       void this.resolveURL(s.queue[upcoming].id).then((url) => {
         const idle = this.idleDeck();
         idle.el.src = url;
         idle.el.load();
       });
+      return;
     }
 
-    // Begin the crossfade once inside the crossfade window.
-    if (s.playbackMode === 'crossfade' && !this.crossfading && remaining <= s.crossfadeSeconds) {
-      this.startCrossfade(upcoming, s);
+    // (2) Only hand off / crossfade once the incoming deck has buffered enough to
+    // play without stuttering; otherwise defer to a later tick. If it never gets
+    // ready in time, onEnded's plain swap is the graceful fallback.
+    const idle = this.idleDeck();
+    if (this.crossfading || idle.el.readyState < 3 /* HAVE_FUTURE_DATA */) return;
+
+    if (s.playbackMode === 'crossfade' && remaining <= s.crossfadeSeconds) {
+      this.startCrossfade(upcoming, s, s.crossfadeSeconds);
+    } else if (s.playbackMode === 'gapless' && remaining <= GAPLESS_LEAD) {
+      // (1) Fade across exactly the remaining tail so the next track reaches full
+      // gain right at the boundary — a ~0.1–0.4 s bridge that is inaudible on a
+      // continuous mix yet removes the element-swap gap.
+      this.startCrossfade(upcoming, s, Math.max(GAPLESS_MIN, remaining));
     }
   }
 
-  private startCrossfade(upcoming: number, s: PlayerState): void {
+  private startCrossfade(upcoming: number, s: PlayerState, cf: number): void {
     if (!this.ctx) return;
     this.crossfading = true;
     const now = this.ctx.currentTime;
-    const cf = s.crossfadeSeconds;
     const idle = this.idleDeck();
     const act = this.activeDeck();
     const rgNew = replayGainLinear(s.queue[upcoming], s.replayGainMode);
