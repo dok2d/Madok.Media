@@ -16,6 +16,32 @@
   $: isAdmin = $user?.role === 'admin';
   let editing = false;
 
+  // "Add to playlist" menu
+  let showPlMenu = false;
+  let playlists: { id: string; name: string }[] = [];
+  let plLoaded = false;
+  async function togglePlMenu() {
+    showPlMenu = !showPlMenu;
+    if (showPlMenu && !plLoaded) {
+      plLoaded = true;
+      try {
+        playlists = (await api.get<{ data: { id: string; name: string }[] }>('/playlists')).data ?? [];
+      } catch {
+        playlists = [];
+      }
+    }
+  }
+  async function addAllTo(plID: string) {
+    for (const t of tracks) {
+      try {
+        await api.post(`/playlists/${plID}/tracks`, { track_id: t.id });
+      } catch {
+        /* ignore individual failures */
+      }
+    }
+    showPlMenu = false;
+  }
+
   async function saveAlbum(e: CustomEvent<Record<string, string | number>>) {
     if (!album) return;
     const v = e.detail;
@@ -61,6 +87,18 @@
           >▶ Воспроизвести</button
         >
         <button on:click={() => engine.appendToQueue(tracks)} disabled={!tracks.length}>В очередь</button>
+        <div class="plwrap">
+          <button on:click={togglePlMenu} disabled={!tracks.length}>В плейлист ▾</button>
+          {#if showPlMenu}
+            <div class="plmenu card">
+              {#if playlists.length === 0}<span class="muted">нет плейлистов</span>{/if}
+              {#each playlists as p}<button on:click={() => addAllTo(p.id)}>{p.name}</button>{/each}
+            </div>
+          {/if}
+        </div>
+        <button on:click={() => album && api.download(`/albums/${album.id}/download`)} disabled={!tracks.length}
+          >Скачать</button
+        >
         {#if isAdmin}
           <button on:click={() => (editing = true)}>Редактировать</button>
           <button class="danger" on:click={deleteAlbum}>Удалить</button>
@@ -111,5 +149,33 @@
   }
   .danger {
     color: var(--danger);
+  }
+  .plwrap {
+    position: relative;
+  }
+  .plmenu {
+    position: absolute;
+    top: 100%;
+    left: 0;
+    z-index: 10;
+    display: flex;
+    flex-direction: column;
+    min-width: 180px;
+    padding: 0.25rem;
+  }
+  .plmenu button {
+    text-align: left;
+    background: none;
+    border: none;
+    padding: 0.4rem 0.5rem;
+    color: var(--text-primary);
+    cursor: pointer;
+    border-radius: 4px;
+  }
+  .plmenu button:hover {
+    background: var(--bg-secondary);
+  }
+  .plmenu .muted {
+    padding: 0.4rem 0.5rem;
   }
 </style>

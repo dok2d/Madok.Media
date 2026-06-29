@@ -23,12 +23,28 @@
   let importFormat: 'txt' | 'm3u' = 'txt';
   let importResult: { matched: number; unmatched: string[] } | null = null;
 
+  let openMenu: string | null = null;
+
   async function load() {
     try {
       playlists = (await api.get<{ data: Playlist[] }>('/playlists')).data ?? [];
     } catch (e) {
       error = (e as Error).message;
     }
+  }
+
+  async function copyToMe(id: string) {
+    openMenu = null;
+    try {
+      await api.post(`/playlists/${id}/copy`);
+      await load();
+    } catch (e) {
+      error = (e as Error).message;
+    }
+  }
+  function downloadPl(id: string) {
+    openMenu = null;
+    api.download(`/playlists/${id}/download`);
   }
 
   async function create() {
@@ -103,6 +119,17 @@
         >
         <span class="muted">{p.track_count} трек(ов)</span>
         {#if p.shared}<span class="badge">общий</span>{/if}
+        <span class="actions">
+          <button class="link" on:click={() => (openMenu = openMenu === p.id ? null : p.id)}
+            aria-label="Действия">⋯</button
+          >
+          {#if openMenu === p.id}
+            <div class="menu card">
+              {#if p.shared}<button on:click={() => copyToMe(p.id)}>Добавить себе</button>{/if}
+              <button on:click={() => downloadPl(p.id)}>Скачать</button>
+            </div>
+          {/if}
+        </span>
       </li>
     {/each}
   </ul>
@@ -114,6 +141,38 @@
   }
   .muted {
     color: var(--text-secondary);
+  }
+  .actions {
+    position: relative;
+    display: inline-block;
+  }
+  .link {
+    border: none;
+    background: none;
+    color: var(--accent);
+    cursor: pointer;
+  }
+  .menu {
+    position: absolute;
+    right: 0;
+    top: 100%;
+    z-index: 10;
+    display: flex;
+    flex-direction: column;
+    min-width: 160px;
+    padding: 0.25rem;
+  }
+  .menu button {
+    text-align: left;
+    background: none;
+    border: none;
+    padding: 0.4rem 0.5rem;
+    color: var(--text-primary);
+    cursor: pointer;
+    border-radius: 4px;
+  }
+  .menu button:hover {
+    background: var(--bg-secondary);
   }
   .create {
     display: flex;

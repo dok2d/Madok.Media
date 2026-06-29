@@ -73,6 +73,15 @@ export const api = {
     request<T>(path, { method: 'GET', query, redirectOn401 }),
   post: <T>(path: string, body?: unknown) => request<T>(path, { method: 'POST', body }),
   put: <T>(path: string, body?: unknown) => request<T>(path, { method: 'PUT', body }),
+  // download triggers a browser file download (attachment) for the given API path.
+  download: (path: string) => {
+    const a = document.createElement('a');
+    a.href = BASE + path;
+    a.rel = 'noopener';
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+  },
   patch: <T>(path: string, body?: unknown) => request<T>(path, { method: 'PATCH', body }),
   del: <T>(path: string) => request<T>(path, { method: 'DELETE' }),
 };

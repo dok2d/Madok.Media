@@ -149,6 +149,9 @@
                 <button on:click={() => playNext(t)}>После текущего</button>
                 <button on:click={() => like(t)}>Лайк</button>
                 <button class="danger" on:click={() => dislike(t)}>Дизлайк</button>
+                <button on:click={() => { api.download(`/audio/download/${t.id}`); openMenu = null; }}
+                  >Скачать</button
+                >
                 {#if t.album_id}<a href={'#/music/albums/' + t.album_id}>К альбому</a>{/if}
                 {#if isAdmin}
                   <div class="sep">Админ:</div>

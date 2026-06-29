@@ -32,11 +32,17 @@
 {#if error}<p class="err">{error}</p>{/if}
 <h1>{title || 'Эпизод'}</h1>
 {#if params.id}
+  <div class="bar">
+    <button on:click={() => api.download(`/video/download/episode/${params.id}`)}>Скачать</button>
+  </div>
   <VideoPlayer mediaType="episode" mediaId={params.id} {audioTracks} {langPriority} />
 {/if}
 
 <style>
   .err {
     color: var(--danger);
+  }
+  .bar {
+    margin-bottom: 0.5rem;
   }
 </style>
