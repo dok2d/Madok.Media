@@ -5,8 +5,10 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"path/filepath"
 
 	"github.com/dok/madok-media/internal/auth"
+	"github.com/dok/madok-media/internal/download"
 	"github.com/dok/madok-media/internal/playlists/smart"
 	"github.com/go-chi/chi/v5"
 )
@@ -43,6 +45,8 @@ func (s *Store) Routes(r chi.Router) {
 	r.Post("/api/v1/playlists/{id}/share", s.handleShare)
 	r.Delete("/api/v1/playlists/{id}/share/{user_id}", s.handleUnshare)
 	r.Get("/api/v1/playlists/{id}/export", s.handleExport)
+	r.Post("/api/v1/playlists/{id}/copy", s.handleCopy)
+	r.Get("/api/v1/playlists/{id}/download", s.handleDownload)
 	r.Patch("/api/v1/users/me/playlist-order", s.handlePlaylistOrder)
 }
 
@@ -206,6 +210,113 @@ func (s *Store) handlePatch(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	writeJSON(w, http.StatusOK, map[string]string{"status": "ok"})
+}
+
+// handleCopy clones a viewable playlist (e.g. one shared by another user) into
+// the current user's library.
+func (s *Store) handleCopy(w http.ResponseWriter, r *http.Request) {
+	id := chi.URLParam(r, "id")
+	ctx := r.Context()
+	if ok, _ := s.canView(ctx, id, uid(r)); !ok {
+		writeErr(w, http.StatusNotFound, "not_found", "playlist not found")
+		return
+	}
+	pl, err := s.get(ctx, id)
+	if err != nil {
+		writeErr(w, http.StatusNotFound, "not_found", "playlist not found")
+		return
+	}
+	name := pl.Name + " (копия)"
+
+	var newID string
+	if pl.IsSmart {
+		rs, rerr := s.smartRules(ctx, id)
+		if rerr != nil {
+			writeErr(w, http.StatusInternalServerError, "db_error", rerr.Error())
+			return
+		}
+		raw, _ := json.Marshal(rs)
+		newID, err = s.createSmart(ctx, uid(r), name, raw)
+	} else {
+		tracks, terr := s.tracks(ctx, id)
+		if terr != nil {
+			writeErr(w, http.StatusInternalServerError, "db_error", terr.Error())
+			return
+		}
+		ids := make([]string, 0, len(tracks))
+		for _, t := range tracks {
+			ids = append(ids, t.ID)
+		}
+		newID, err = s.create(ctx, uid(r), name, ids)
+	}
+	if err != nil {
+		writeErr(w, http.StatusInternalServerError, "db_error", err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]string{"id": newID})
+}
+
+// handleDownload zips every track file of a viewable playlist (regular or smart).
+func (s *Store) handleDownload(w http.ResponseWriter, r *http.Request) {
+	id := chi.URLParam(r, "id")
+	ctx := r.Context()
+	if ok, _ := s.canView(ctx, id, uid(r)); !ok {
+		writeErr(w, http.StatusNotFound, "not_found", "playlist not found")
+		return
+	}
+	pl, err := s.get(ctx, id)
+	if err != nil {
+		writeErr(w, http.StatusNotFound, "not_found", "playlist not found")
+		return
+	}
+	var tracks []PlaylistTrack
+	if pl.IsSmart {
+		if rs, rerr := s.smartRules(ctx, id); rerr == nil {
+			tracks, err = s.evaluate(ctx, rs, uid(r))
+		}
+	} else {
+		tracks, err = s.tracks(ctx, id)
+	}
+	if err != nil {
+		writeErr(w, http.StatusInternalServerError, "db_error", err.Error())
+		return
+	}
+
+	ids := make([]string, 0, len(tracks))
+	for _, t := range tracks {
+		ids = append(ids, t.ID)
+	}
+	paths := map[string]string{}
+	if len(ids) > 0 {
+		rows, qerr := s.pool.Query(ctx,
+			`SELECT id, path FROM tracks WHERE id = ANY($1) AND deleted_at IS NULL`, ids)
+		if qerr != nil {
+			writeErr(w, http.StatusInternalServerError, "db_error", qerr.Error())
+			return
+		}
+		for rows.Next() {
+			var tid, p string
+			if err := rows.Scan(&tid, &p); err != nil {
+				rows.Close()
+				writeErr(w, http.StatusInternalServerError, "db_error", err.Error())
+				return
+			}
+			paths[tid] = p
+		}
+		rows.Close()
+	}
+
+	var files []download.File
+	for _, t := range tracks { // preserve playlist order
+		if p, ok := paths[t.ID]; ok {
+			files = append(files, download.File{Path: filepath.FromSlash(p)})
+		}
+	}
+	name := pl.Name
+	if name == "" {
+		name = "playlist"
+	}
+	download.ServeZip(w, r, name+".zip", files)
 }
 
 func (s *Store) handleDelete(w http.ResponseWriter, r *http.Request) {

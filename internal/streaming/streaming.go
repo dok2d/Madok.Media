@@ -12,6 +12,7 @@ import (
 	"path/filepath"
 	"time"
 
+	"github.com/dok/madok-media/internal/download"
 	"github.com/go-chi/chi/v5"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
@@ -60,6 +61,10 @@ func (s *Store) Shutdown() { s.hls.shutdown() }
 func (s *Store) Routes(r chi.Router) {
 	r.Get("/api/v1/audio/play-url/{id}", s.audioPlayURL)
 	r.Get("/api/v1/audio/stream/{token}", s.audioStream)
+
+	r.Get("/api/v1/audio/download/{id}", s.audioDownload)
+	r.Get("/api/v1/video/download/{media_type}/{id}", s.videoDownload)
+	r.Get("/api/v1/albums/{id}/download", s.albumDownload)
 
 	r.Get("/api/v1/video/play-url/{media_type}/{id}", s.videoPlayURL)
 	r.Get("/api/v1/video/raw/{token}", s.videoRaw)
@@ -149,6 +154,66 @@ func (s *Store) videoRaw(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	serveFile(w, r, path)
+}
+
+// ── Downloads (source files) ───────────────────────────────────────
+
+func (s *Store) audioDownload(w http.ResponseWriter, r *http.Request) {
+	if _, ok := s.auth.Authenticate(r); !ok {
+		writeErr(w, http.StatusUnauthorized, "unauthorized", "session required")
+		return
+	}
+	path, err := s.trackPath(r.Context(), chi.URLParam(r, "id"))
+	if err != nil {
+		writeErr(w, http.StatusNotFound, "not_found", "track not found")
+		return
+	}
+	download.ServeFile(w, r, path)
+}
+
+func (s *Store) videoDownload(w http.ResponseWriter, r *http.Request) {
+	if _, ok := s.auth.Authenticate(r); !ok {
+		writeErr(w, http.StatusUnauthorized, "unauthorized", "session required")
+		return
+	}
+	path, err := s.videoPathByType(r.Context(), chi.URLParam(r, "media_type"), chi.URLParam(r, "id"))
+	if err != nil {
+		writeErr(w, http.StatusNotFound, "not_found", "video not found")
+		return
+	}
+	download.ServeFile(w, r, path)
+}
+
+// albumDownload zips every track file of an album.
+func (s *Store) albumDownload(w http.ResponseWriter, r *http.Request) {
+	if _, ok := s.auth.Authenticate(r); !ok {
+		writeErr(w, http.StatusUnauthorized, "unauthorized", "session required")
+		return
+	}
+	id := chi.URLParam(r, "id")
+	var albumTitle string
+	_ = s.pool.QueryRow(r.Context(), `SELECT title FROM albums WHERE id=$1`, id).Scan(&albumTitle)
+	rows, err := s.pool.Query(r.Context(),
+		`SELECT path FROM tracks WHERE album_id=$1 AND deleted_at IS NULL
+		 ORDER BY disc_no NULLS FIRST, track_no NULLS FIRST, title`, id)
+	if err != nil {
+		writeErr(w, http.StatusInternalServerError, "db_error", err.Error())
+		return
+	}
+	defer rows.Close()
+	var files []download.File
+	for rows.Next() {
+		var p string
+		if err := rows.Scan(&p); err != nil {
+			writeErr(w, http.StatusInternalServerError, "db_error", err.Error())
+			return
+		}
+		files = append(files, download.File{Path: filepath.FromSlash(p)})
+	}
+	if albumTitle == "" {
+		albumTitle = "album"
+	}
+	download.ServeZip(w, r, albumTitle+".zip", files)
 }
 
 // ── Chapters ───────────────────────────────────────────────────────
