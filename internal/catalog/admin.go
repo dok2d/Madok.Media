@@ -22,6 +22,7 @@ func (s *Store) AdminRoutes(r chi.Router) {
 	r.Get("/api/v1/admin/artist-no-split", s.adminListNoSplit)
 	r.Post("/api/v1/admin/artist-no-split", s.adminAddNoSplit)
 	r.Delete("/api/v1/admin/artist-no-split", s.adminDelNoSplit)
+	r.Delete("/api/v1/admin/radio/{id}", s.adminDeleteRadio)
 }
 
 // adminListNoSplit returns the artist names that must never be split.

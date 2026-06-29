@@ -8,6 +8,13 @@ export interface User {
   created_at: string;
 }
 
+export interface RadioStation {
+  id: string;
+  name: string;
+  stream_url: string;
+  created_at: string;
+}
+
 export interface ArtistRef {
   id: string;
   name: string;

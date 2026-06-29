@@ -6,6 +6,7 @@
   import Section from '../lib/Section.svelte';
   import Card from '../lib/Card.svelte';
   import AlbumCard from '../lib/AlbumCard.svelte';
+  import RadioSection from '../lib/RadioSection.svelte';
 
   interface GenreBlock {
     id: string;
@@ -110,6 +111,8 @@
     {/each}
   </Section>
 {/if}
+
+<RadioSection />
 
 <style>
   .section {

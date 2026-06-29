@@ -21,6 +21,7 @@ export interface PlayerState {
   equalizer: number[]; // 10 band gains in dB
   replayGainMode: ReplayGainMode;
   liked: boolean; // whether the active track is favorited
+  radio: { name: string; url: string } | null; // live internet-radio stream, if any
 }
 
 export const EQ_BANDS = [31, 62, 125, 250, 500, 1000, 2000, 4000, 8000, 16000];
@@ -84,6 +85,7 @@ export const player = writable<PlayerState>({
   equalizer: persisted.equalizer,
   replayGainMode: persisted.replayGainMode,
   liked: false,
+  radio: null,
 });
 
 export function persistVolume(v: number): void {

@@ -59,6 +59,7 @@ class AudioEngine {
     // Final state on tab close (SPEC §13): beacon the completion + resume.
     const flush = () => {
       const s = get(player);
+      if (s.radio) return; // don't persist a live stream as a resumable queue
       if (this.eventID) completeListening(this.eventID, s.position, true);
       if (s.queue.length > 0) putAudioResume(s.queue, s.activeIndex, s.position, true);
     };
@@ -160,8 +161,41 @@ class AudioEngine {
       originalQueue: tracks,
       activeIndex: start,
       shuffleMode: false,
+      radio: null,
     }));
     await this.loadActive(true);
+  }
+
+  // playRadio streams a live internet-radio station. Unlike a queue it has no
+  // duration, history, prefetch or resume — it just plays the URL until stopped.
+  async playRadio(name: string, url: string): Promise<void> {
+    if (this.eventID) {
+      completeListening(this.eventID, get(player).position);
+      this.eventID = null;
+    }
+    this.ensureGraph();
+    const synthetic: Track = {
+      id: 'radio:' + url,
+      title: name,
+      artist_name: 'Радио',
+    } as Track;
+    player.update((s) => ({
+      ...s,
+      queue: [synthetic],
+      originalQueue: [synthetic],
+      activeIndex: 0,
+      position: 0,
+      duration: 0,
+      liked: false,
+      radio: { name, url },
+    }));
+    const deck = this.activeDeck();
+    deck.el.src = url;
+    deck.el.load();
+    if (deck.gain) deck.gain.gain.value = 1;
+    this.prefetched = -1;
+    this.updateMediaSession(synthetic);
+    await this.play();
   }
 
   async appendToQueue(tracks: Track[]): Promise<void> {
@@ -450,6 +484,7 @@ class AudioEngine {
     if (el !== this.activeDeck()?.el) return;
     const pos = el.currentTime;
     player.update((s) => ({ ...s, position: pos }));
+    if (get(player).radio) return; // live stream: no prefetch/history/resume
     this.maybePrefetch(pos, el.duration);
 
     // Every ~5s: report progress + persist resume state (SPEC §13).
