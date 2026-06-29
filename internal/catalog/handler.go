@@ -45,6 +45,7 @@ func (s *Store) Routes(r chi.Router) {
 	r.Get("/api/v1/search", s.search)
 	r.Get("/api/v1/search/suggest", s.suggest)
 
+	r.Get("/api/v1/music/home", s.musicHome)
 	r.Get("/api/v1/sections/recent-added", s.sectionRecentAdded)
 	r.Get("/api/v1/sections/recent-played", s.sectionRecentPlayed)
 	r.Get("/api/v1/sections/most-played", s.sectionMostPlayed)

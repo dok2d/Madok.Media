@@ -304,8 +304,7 @@
     text-overflow: ellipsis;
     text-decoration: none;
   }
-  a.title:hover,
-  a.sub:hover {
+  a.title:hover {
     color: var(--accent);
     text-decoration: underline;
   }
