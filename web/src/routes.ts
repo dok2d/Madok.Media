@@ -12,6 +12,7 @@ import GenreDetail from './routes/GenreDetail.svelte';
 import Tracks from './routes/Tracks.svelte';
 import MusicVideos from './routes/MusicVideos.svelte';
 import Radio from './routes/Radio.svelte';
+import PlaylistOfDay from './routes/PlaylistOfDay.svelte';
 import Queue from './routes/Queue.svelte';
 import Video from './routes/Video.svelte';
 import Movies from './routes/Movies.svelte';
@@ -52,6 +53,7 @@ export const routes: Record<string, ComponentType> = {
   '/music/videos': MusicVideos,
   '/music/sections/:id': SectionView,
   '/music/radio': Radio,
+  '/music/playlist-of-day': PlaylistOfDay,
   '/queue': Queue,
   '/video': Video,
   '/video/movies': Movies,
