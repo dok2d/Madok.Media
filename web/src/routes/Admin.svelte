@@ -45,11 +45,12 @@
       const r = await api.post<{
         merged_artists: number;
         merged_albums: number;
+        merged_genres: number;
         deleted_albums: number;
         deleted_artists: number;
         deleted_genres: number;
       }>('/admin/cleanup');
-      cleanupMsg = `Слито исполнителей: ${r.merged_artists}, альбомов: ${r.merged_albums}. Удалено пустых — альбомов: ${r.deleted_albums}, исполнителей: ${r.deleted_artists}, жанров: ${r.deleted_genres}.`;
+      cleanupMsg = `Слито — исполнителей: ${r.merged_artists}, альбомов: ${r.merged_albums}, жанров: ${r.merged_genres}. Удалено пустых — альбомов: ${r.deleted_albums}, исполнителей: ${r.deleted_artists}, жанров: ${r.deleted_genres}.`;
     } catch (e) {
       cleanupMsg = 'Ошибка: ' + (e as Error).message;
     } finally {

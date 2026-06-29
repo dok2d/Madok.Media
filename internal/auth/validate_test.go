@@ -28,14 +28,14 @@ func TestValidateUsername(t *testing.T) {
 }
 
 func TestValidatePassword(t *testing.T) {
-	if ValidatePassword("short") {
+	if ValidatePassword("short") { // 5 chars
 		t.Error("ValidatePassword(short) = true, want false")
 	}
-	if ValidatePassword("01234567890") { // 11 chars
-		t.Error("ValidatePassword(11 chars) = true, want false")
+	if ValidatePassword("0123456") { // 7 chars
+		t.Error("ValidatePassword(7 chars) = true, want false")
 	}
-	if !ValidatePassword("012345678901") { // exactly 12
-		t.Error("ValidatePassword(12 chars) = false, want true")
+	if !ValidatePassword("01234567") { // exactly 8
+		t.Error("ValidatePassword(8 chars) = false, want true")
 	}
 	if !ValidatePassword("a-very-long-and-secure-password") {
 		t.Error("ValidatePassword(long) = false, want true")

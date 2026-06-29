@@ -4,6 +4,7 @@
   import type { Album, Track } from '../api/types';
   import { engine } from '../audio/engine';
   import TrackList from '../lib/TrackList.svelte';
+  import AlbumCard from '../lib/AlbumCard.svelte';
 
   export let params: { id?: string } = {};
 
@@ -38,16 +39,11 @@
 
   {#if albums.length}
     <h2>Альбомы</h2>
-    <ul class="grid">
-      {#each albums as a}
-        <li>
-          <a href={'#/music/albums/' + a.id}>{a.title}</a><br />
-          {#if a.artist_id}<a class="muted" href={'#/music/artists/' + a.artist_id}
-              >{a.artist_name ?? ''}</a
-            >{:else}<span class="muted">{a.artist_name ?? ''}</span>{/if}
-        </li>
+    <div class="grid">
+      {#each albums as a (a.id)}
+        <AlbumCard id={a.id} title={a.title} artistId={a.artist_id} artistName={a.artist_name} />
       {/each}
-    </ul>
+    </div>
   {/if}
 
   {#if tracks.length}
@@ -60,25 +56,14 @@
   .err {
     color: var(--danger);
   }
-  .muted {
-    color: var(--text-secondary);
-    font-size: 0.85rem;
-  }
   .actions {
     display: flex;
     gap: 0.5rem;
     margin: 0.5rem 0 1rem;
   }
   .grid {
-    list-style: none;
-    padding: 0;
     display: grid;
     grid-template-columns: repeat(auto-fill, minmax(180px, 1fr));
-    gap: 0.5rem;
-  }
-  .grid li {
-    padding: 0.6rem;
-    background: var(--bg-secondary);
-    border-radius: 6px;
+    gap: 1rem;
   }
 </style>

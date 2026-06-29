@@ -2,6 +2,7 @@
   import { onMount } from 'svelte';
   import { api } from '../api/client';
   import type { Album, Artist } from '../api/types';
+  import AlbumCard from '../lib/AlbumCard.svelte';
 
   export let params: { id?: string } = {};
 
@@ -25,9 +26,11 @@
   <h1>{artist.name}</h1>
   {#if artist.bio}<p class="muted">{artist.bio}</p>{/if}
   <h2>Альбомы</h2>
-  <ul class="grid">
-    {#each albums as a}<li><a href={'#/music/albums/' + a.id}>{a.title}</a></li>{/each}
-  </ul>
+  <div class="grid">
+    {#each albums as a (a.id)}
+      <AlbumCard id={a.id} title={a.title} artistId={a.artist_id} artistName={a.artist_name} />
+    {/each}
+  </div>
 {/if}
 
 <style>
@@ -38,15 +41,8 @@
     color: var(--text-secondary);
   }
   .grid {
-    list-style: none;
-    padding: 0;
     display: grid;
     grid-template-columns: repeat(auto-fill, minmax(180px, 1fr));
-    gap: 0.5rem;
-  }
-  .grid li {
-    padding: 0.6rem;
-    background: var(--bg-secondary);
-    border-radius: 6px;
+    gap: 1rem;
   }
 </style>

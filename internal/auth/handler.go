@@ -684,6 +684,19 @@ func (h *Handler) UpdateUser(w http.ResponseWriter, r *http.Request) {
 
 	ctx := r.Context()
 
+	// An admin may not change their own role or deactivate themselves (avoids
+	// locking the last admin out / accidental self-demotion).
+	if self, _ := UserFromContext(ctx); self == id {
+		if patch.Role != nil {
+			writeError(w, http.StatusForbidden, "forbidden", "cannot change your own role")
+			return
+		}
+		if patch.Active != nil && !*patch.Active {
+			writeError(w, http.StatusForbidden, "forbidden", "cannot deactivate yourself")
+			return
+		}
+	}
+
 	if patch.Role != nil {
 		if err := h.userStore.UpdateRole(ctx, id, *patch.Role); err != nil {
 			writeError(w, http.StatusBadRequest, "validation_error", err.Error())
@@ -705,6 +718,11 @@ func (h *Handler) UpdateUser(w http.ResponseWriter, r *http.Request) {
 // AnonymizeUser soft-deletes a user account.
 func (h *Handler) AnonymizeUser(w http.ResponseWriter, r *http.Request) {
 	id := chi.URLParam(r, "id")
+
+	if self, _ := UserFromContext(r.Context()); self == id {
+		writeError(w, http.StatusForbidden, "forbidden", "cannot delete yourself")
+		return
+	}
 
 	tx, err := h.userStore.Pool().Begin(r.Context())
 	if err != nil {

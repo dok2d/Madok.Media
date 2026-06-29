@@ -373,15 +373,13 @@ func (e *Engine) insertMovie(ctx context.Context, fi *FileInfo, isMusicVideo boo
 
 	fi.VideoInfo = info
 	title := sanitize(info.Title)
-	dirTitle, dirYear := MovieTitleFromPath(fi.Path, e.cfg.VideoRoot)
+	_, dirYear := MovieTitleFromPath(fi.Path, e.cfg.VideoRoot)
 	year := dirYear
 	if title == "" {
+		// Use the file's own name (not its directory) as the title.
+		title = filenameWithoutExt(fi.Path)
 		if webChannel != "" {
-			// Web videos use the file name (the folder is the channel, shared by all).
-			title = filenameWithoutExt(fi.Path)
 			year = 0
-		} else {
-			title = dirTitle
 		}
 	}
 
@@ -512,12 +510,7 @@ func (e *Engine) updateVideo(ctx context.Context, mediaType, mediaID string, fi 
 	case "movie":
 		webCh, isWeb := e.webChannel(fi.Path)
 		if title == "" {
-			if isWeb {
-				title = filenameWithoutExt(fi.Path)
-			} else {
-				t, _ := MovieTitleFromPath(fi.Path, e.cfg.VideoRoot)
-				title = t
-			}
+			title = filenameWithoutExt(fi.Path) // file name, not the directory
 		}
 		_, err = e.pool.Exec(ctx, `
 			UPDATE movies SET size=$1, mtime=$2, hash_head=$3, title=$4, duration_seconds=$5,

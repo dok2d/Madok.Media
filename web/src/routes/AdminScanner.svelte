@@ -190,11 +190,13 @@
     margin: 0.5rem 0;
   }
   .tree {
-    max-height: 240px;
+    max-height: 65vh;
+    min-height: 320px;
     overflow: auto;
     border: 1px solid var(--border);
     border-radius: 6px;
     padding: 0.5rem;
+    resize: vertical;
   }
   .link {
     border: none;

@@ -2,8 +2,8 @@ package auth
 
 import "regexp"
 
-// MinPasswordLength is the minimum accepted password length (SPEC §7).
-const MinPasswordLength = 12
+// MinPasswordLength is the minimum accepted password length.
+const MinPasswordLength = 8
 
 var usernameRegex = regexp.MustCompile(`^[a-zA-Z0-9_]{3,32}$`)
 

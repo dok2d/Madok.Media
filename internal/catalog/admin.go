@@ -71,7 +71,22 @@ func (s *Store) adminCleanup(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	// 3) Drop entities with no tracks left.
+	// 3) Merge duplicate genres by lower(name), repointing tracks/albums/movies.
+	for _, tbl := range []string{"tracks", "albums", "movies"} {
+		if _, err = exec(`WITH canon AS (SELECT id, first_value(id) OVER (PARTITION BY lower(name) ORDER BY id) AS keep FROM genres)
+			UPDATE ` + tbl + ` x SET genre_id=c.keep FROM canon c WHERE x.genre_id=c.id AND c.id<>c.keep`); err != nil {
+			writeErr(w, http.StatusInternalServerError, "db_error", err.Error())
+			return
+		}
+	}
+	mergedGenres, err := exec(`WITH canon AS (SELECT id, first_value(id) OVER (PARTITION BY lower(name) ORDER BY id) AS keep FROM genres)
+		DELETE FROM genres g USING canon c WHERE g.id=c.id AND c.id<>c.keep`)
+	if err != nil {
+		writeErr(w, http.StatusInternalServerError, "db_error", err.Error())
+		return
+	}
+
+	// 4) Drop entities with no tracks left.
 	delAlbums, err := exec(`DELETE FROM albums a WHERE NOT EXISTS (SELECT 1 FROM tracks t WHERE t.album_id=a.id)`)
 	if err != nil {
 		writeErr(w, http.StatusInternalServerError, "db_error", err.Error())
@@ -96,7 +111,7 @@ func (s *Store) adminCleanup(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]int64{
-		"merged_artists": mergedArtists, "merged_albums": mergedAlbums,
+		"merged_artists": mergedArtists, "merged_albums": mergedAlbums, "merged_genres": mergedGenres,
 		"deleted_albums": delAlbums, "deleted_artists": delArtists, "deleted_genres": delGenres,
 	})
 }

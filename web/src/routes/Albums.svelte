@@ -3,6 +3,7 @@
   import { api } from '../api/client';
   import type { ListResponse, Album } from '../api/types';
   import Pager from '../lib/Pager.svelte';
+  import AlbumCard from '../lib/AlbumCard.svelte';
 
   const LIMIT = 60;
   let albums: Album[] = [];
@@ -28,35 +29,20 @@
 
 <h1>Альбомы</h1>
 {#if error}<p class="err">{error}</p>{/if}
-<ul class="grid">
-  {#each albums as a}
-    <li>
-      <a href={'#/music/albums/' + a.id}>{a.title}</a><br />
-      {#if a.artist_id}<a class="muted" href={'#/music/artists/' + a.artist_id}>{a.artist_name ?? ''}</a
-        >{:else}<span class="muted">{a.artist_name ?? ''}</span>{/if}
-    </li>
+<div class="grid">
+  {#each albums as a (a.id)}
+    <AlbumCard id={a.id} title={a.title} artistId={a.artist_id} artistName={a.artist_name} />
   {/each}
-</ul>
+</div>
 <Pager {page} limit={LIMIT} {total} on:page={onPage} />
 
 <style>
   .err {
     color: var(--danger);
   }
-  .muted {
-    color: var(--text-secondary);
-    font-size: 0.85rem;
-  }
   .grid {
-    list-style: none;
-    padding: 0;
     display: grid;
     grid-template-columns: repeat(auto-fill, minmax(180px, 1fr));
-    gap: 0.5rem;
-  }
-  .grid li {
-    padding: 0.6rem;
-    background: var(--bg-secondary);
-    border-radius: 6px;
+    gap: 1rem;
   }
 </style>
