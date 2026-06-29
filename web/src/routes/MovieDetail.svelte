@@ -77,7 +77,13 @@
   </div>
   {#if params.id}
     {#key params.id}
-      <VideoPlayer mediaType="movie" mediaId={params.id} {audioTracks} {langPriority} />
+      <VideoPlayer
+        mediaType="movie"
+        mediaId={params.id}
+        {audioTracks}
+        {langPriority}
+        totalDuration={movie.duration_seconds ?? 0}
+      />
     {/key}
   {/if}
   {#if movie.description}<p class="muted">{movie.description}</p>{/if}

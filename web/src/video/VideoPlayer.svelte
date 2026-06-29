@@ -18,6 +18,9 @@
   // Optional sibling navigation (e.g. next/previous episode in a series).
   export let nextHref = '';
   export let prevHref = '';
+  // Full runtime from the catalog metadata; lets the HLS timeline show/seek the
+  // whole length even though the on-the-fly playlist is still being packaged.
+  export let totalDuration = 0;
 
   let container: HTMLDivElement;
   let video: HTMLVideoElement;
@@ -43,7 +46,8 @@
   let playOnLoad = sessionStorage.getItem('videoAutoplay') === '1';
   if (playOnLoad) sessionStorage.removeItem('videoAutoplay');
   $: absPos = position + timeOffset;
-  $: absDur = duration + timeOffset;
+  // Prefer the catalog runtime so the bar spans the whole video in HLS.
+  $: absDur = totalDuration > 0 ? totalDuration : duration + timeOffset;
   // Volume is global: the shared player store (0..100 extended scale) is the
   // single source of truth; the <video> element uses a 0..1 mapping of it.
   $: videoVol = Math.max(0, Math.min(1, $player.volume / 100));
@@ -156,7 +160,7 @@
     else video.pause();
   }
   function seekBy(d: number) {
-    video.currentTime = Math.max(0, Math.min(duration, video.currentTime + d));
+    void seekAbsolute(absPos + d);
   }
   function changeVolume(d: number) {
     engine.changeVolume(d * 100); // d on 0..1 → extended 0..100 scale
@@ -232,14 +236,17 @@
   // seekAbsolute seeks on the absolute timeline; seeking before the current HLS
   // start offset re-packages from the new point.
   async function seekAbsolute(target: number) {
-    target = Math.max(0, target);
-    if (mode === 'hls' && timeOffset > 0 && target < timeOffset) {
+    target = Math.max(0, Math.min(target, absDur || target));
+    const local = target - timeOffset;
+    // In HLS the playlist is packaged on the fly: if the target isn't within the
+    // available window, re-package from there (ffmpeg -ss) so any point is seekable.
+    if (mode === 'hls' && (local < 0 || local > video.duration + 0.5)) {
       timeOffset = Math.floor(target);
       playOnLoad = !video.paused;
       await attachSource();
       return;
     }
-    video.currentTime = target - timeOffset;
+    video.currentTime = local;
   }
   function frameStep(dir: number) {
     if (video.paused) video.currentTime = Math.max(0, video.currentTime + dir / 30); // ~30fps

@@ -9,6 +9,7 @@
   let langPriority: string[] = ['en'];
   let nextHref = '';
   let prevHref = '';
+  let dur = 0;
   let error = '';
 
   // Reload when the episode id changes (svelte-spa-router reuses this component
@@ -23,12 +24,13 @@
     error = '';
     try {
       const res = await api.get<{
-        episode: { title: string };
+        episode: { title: string; duration_seconds?: number };
         audio_tracks: typeof audioTracks;
         next_id?: string;
         prev_id?: string;
       }>('/episodes/' + id);
       title = res.episode.title;
+      dur = res.episode.duration_seconds ?? 0;
       audioTracks = res.audio_tracks ?? [];
       nextHref = res.next_id ? '/video/episodes/' + res.next_id : '';
       prevHref = res.prev_id ? '/video/episodes/' + res.prev_id : '';
@@ -58,6 +60,7 @@
       {langPriority}
       {nextHref}
       {prevHref}
+      totalDuration={dur}
     />
   {/key}
 {/if}

@@ -46,6 +46,7 @@ export interface Movie {
   year?: number;
   description?: string;
   poster_path?: string;
+  duration_seconds?: number;
 }
 
 export interface Series {
