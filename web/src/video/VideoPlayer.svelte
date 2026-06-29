@@ -24,7 +24,7 @@
   // Playback speed — YouTube-style discrete steps, persisted across the session.
   const SPEEDS = [0.25, 0.5, 0.75, 1, 1.25, 1.5, 1.75, 2];
   let speed = Number(localStorage.getItem('videoSpeed') || '1') || 1;
-  let activeAudio = -1; // chosen audio track index (-1 = default)
+  let activeAudio = -1; // chosen audio track position in audioTracks (-1 = default)
 
   let rawUrl = '';
   let hlsUrl = '';
@@ -34,6 +34,15 @@
   let playing = false;
   let position = 0;
   let duration = 0;
+  // When the HLS fallback re-packages from a seek point (audio switch without
+  // native track support), timeOffset shifts element time → absolute timeline.
+  let timeOffset = 0;
+  // start playback once the (re)loaded source has metadata — set when arriving via
+  // prev/next navigation (auto-advance) so the next episode plays, not pauses.
+  let playOnLoad = sessionStorage.getItem('videoAutoplay') === '1';
+  if (playOnLoad) sessionStorage.removeItem('videoAutoplay');
+  $: absPos = position + timeOffset;
+  $: absDur = duration + timeOffset;
   // Volume is global: the shared player store (0..100 extended scale) is the
   // single source of truth; the <video> element uses a 0..1 mapping of it.
   $: videoVol = Math.max(0, Math.min(1, $player.volume / 100));
@@ -101,9 +110,9 @@
     const now = Date.now();
     if (now - lastReport >= 5000) {
       lastReport = now;
-      putVideoResume(mediaType, mediaId, position);
+      putVideoResume(mediaType, mediaId, absPos);
     }
-    if (!watchedSent && mediaType === 'episode' && duration > 0 && position >= 0.9 * duration) {
+    if (!watchedSent && mediaType === 'episode' && absDur > 0 && absPos >= 0.9 * absDur) {
       watchedSent = true;
       markWatched(mediaId);
     }
@@ -115,8 +124,14 @@
       hls = null;
     }
     // The chosen audio track is selected server-side by re-packaging the HLS
-    // stream with the matching ffmpeg -map (browsers can't switch audio on raw).
-    const hlsSrc = activeAudio >= 0 ? `${hlsUrl}?a=${activeAudio}` : hlsUrl;
+    // stream with the matching ffmpeg -map, optionally from a start offset so the
+    // position is preserved (browsers can't switch audio on raw playback).
+    const streamIdx = activeAudio >= 0 ? (audioTracks[activeAudio]?.index ?? -1) : -1;
+    const params = new URLSearchParams();
+    if (streamIdx >= 0) params.set('a', String(streamIdx));
+    if (timeOffset > 0) params.set('t', String(Math.floor(timeOffset)));
+    const qs = params.toString();
+    const hlsSrc = qs ? `${hlsUrl}?${qs}` : hlsUrl;
     const nativeHls = video.canPlayType('application/vnd.apple.mpegurl') !== '';
     if (mode === 'hls' && !nativeHls) {
       const Hls = (await import('hls.js')).default;
@@ -173,44 +188,72 @@
     setSpeed(SPEEDS[Math.max(0, Math.min(SPEEDS.length - 1, i + dir))]);
   }
 
-  // Audio-track options come from the file metadata (absolute stream index);
-  // selection is applied server-side by re-packaging HLS with that -map.
+  // Audio-track options: the value is the position in audioTracks (0-based).
   $: audioOptions = audioTracks.map((a, i) => ({
-    idx: a.index,
+    pos: i,
     label: a.language ? a.language : 'дорожка ' + (i + 1),
   }));
   // Reflect the default track in the selector (display only; raw mode ignores it).
   $: if (activeAudio < 0 && audioTracks.length) {
-    activeAudio = (audioTracks.find((a) => a.is_default) ?? audioTracks[0]).index;
+    const d = audioTracks.findIndex((a) => a.is_default);
+    activeAudio = d >= 0 ? d : 0;
   }
-  let seekAfter = 0; // restore playback position after a source reload
-  async function selectAudio(idx: number) {
-    if (idx === activeAudio) return;
-    activeAudio = idx;
+
+  // When the browser exposes switchable element audio tracks (Firefox), switch in
+  // place — no reload, no position loss. Otherwise fall back to re-packaged HLS.
+  function nativeAudioTracks(): { enabled: boolean }[] | null {
+    const at = (video as unknown as { audioTracks?: { enabled: boolean; length: number }[] }).audioTracks;
+    return at && at.length > 1 ? (at as unknown as { enabled: boolean }[]) : null;
+  }
+  async function selectAudio(pos: number) {
+    if (pos === activeAudio) return;
+    activeAudio = pos;
+    const at = nativeAudioTracks();
+    if (at && pos < at.length) {
+      for (let k = 0; k < at.length; k++) at[k].enabled = k === pos;
+      return;
+    }
     if (mode !== 'hls') {
-      mode = 'hls'; // raw playback can't switch audio; force server-side HLS
+      mode = 'hls'; // raw can't switch audio; force server-side HLS
       localStorage.setItem('videoMode', 'hls');
     }
-    seekAfter = video.currentTime;
-    const wasPlaying = !video.paused;
+    timeOffset = Math.floor(absPos); // re-package from here to keep the position
+    playOnLoad = !video.paused;
     await attachSource();
-    if (wasPlaying) void video.play();
   }
   function onAudioChange(e: Event) {
     void selectAudio(Number((e.currentTarget as HTMLSelectElement).value));
   }
 
   function seekToFraction(f: number) {
-    if (duration) video.currentTime = f * duration;
+    if (absDur) seekAbsolute(f * absDur);
+  }
+  // seekAbsolute seeks on the absolute timeline; seeking before the current HLS
+  // start offset re-packages from the new point.
+  async function seekAbsolute(target: number) {
+    target = Math.max(0, target);
+    if (mode === 'hls' && timeOffset > 0 && target < timeOffset) {
+      timeOffset = Math.floor(target);
+      playOnLoad = !video.paused;
+      await attachSource();
+      return;
+    }
+    video.currentTime = target - timeOffset;
   }
   function frameStep(dir: number) {
     if (video.paused) video.currentTime = Math.max(0, video.currentTime + dir / 30); // ~30fps
   }
   function goNext() {
-    if (nextHref) push(nextHref);
+    if (nextHref) {
+      sessionStorage.setItem('videoAutoplay', '1'); // the next one should play, not pause
+      push(nextHref);
+    }
   }
   function goPrev() {
-    if (prevHref) push(prevHref);
+    if (prevHref) {
+      sessionStorage.setItem('videoAutoplay', '1');
+      push(prevHref);
+    }
   }
   function onEnded() {
     goNext(); // auto-advance to the next episode in the series
@@ -249,7 +292,7 @@
     const bar = e.currentTarget as HTMLElement;
     const rect = bar.getBoundingClientRect();
     const frac = (e.clientX - rect.left) / rect.width;
-    const time = frac * duration;
+    const time = frac * absDur; // thumbnails are on the absolute timeline
     const cue = thumbAt(thumbCues, time);
     hover = cue ? { x: e.clientX - rect.left, cue } : null;
   }
@@ -270,7 +313,7 @@
   function onSeekClick(e: MouseEvent) {
     const bar = e.currentTarget as HTMLElement;
     const rect = bar.getBoundingClientRect();
-    video.currentTime = ((e.clientX - rect.left) / rect.width) * duration;
+    void seekAbsolute(((e.clientX - rect.left) / rect.width) * absDur);
   }
 
   function revealControls() {
@@ -359,9 +402,9 @@
       updateDuration();
       applyAudioPreference();
       applySpeed();
-      if (seekAfter > 0) {
-        video.currentTime = seekAfter;
-        seekAfter = 0;
+      if (playOnLoad) {
+        playOnLoad = false;
+        void video.play();
       }
     }}
     on:durationchange={updateDuration}
@@ -405,7 +448,7 @@
         aria-label="Перемотка"
         aria-valuenow={position}
       >
-        <div class="played" style={`width:${duration ? (position / duration) * 100 : 0}%`}></div>
+        <div class="played" style={`width:${absDur ? (absPos / absDur) * 100 : 0}%`}></div>
         {#if hover}
           <div
             class="thumb"
@@ -415,11 +458,14 @@
       </div>
       <div class="buttons">
         <button on:click={togglePlay}>{playing ? '⏸' : '▶'}</button>
+        {#if nextHref}
+          <button on:click={goNext} title="Следующее (Shift+N)">⏭</button>
+        {/if}
         {#if chapters.length >= 2}
           <button on:click={prevChapter} title="Предыдущая глава">⤓⏮</button>
           <button on:click={nextChapter} title="Следующая глава">⏭⤓</button>
         {/if}
-        <span class="time">{fmt(position)} / {fmt(duration)}</span>
+        <span class="time">{fmt(absPos)} / {fmt(absDur)}</span>
         <span class="spacer"></span>
         <!-- Volume is the single global control in the bottom player panel. -->
         <button on:click={() => (showSettings = !showSettings)} title="Настройки">⚙</button>
@@ -445,7 +491,7 @@
             <label
               >Аудиодорожка
               <select value={activeAudio} on:change={onAudioChange}>
-                {#each audioOptions as a}<option value={a.idx}>{a.label}</option>{/each}
+                {#each audioOptions as a}<option value={a.pos}>{a.label}</option>{/each}
               </select>
             </label>
           {/if}

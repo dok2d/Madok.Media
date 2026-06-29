@@ -9,6 +9,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"regexp"
+	"strconv"
 	"sync"
 	"time"
 
@@ -22,12 +23,17 @@ type hlsSession struct {
 	cancel     context.CancelFunc
 	lastAccess time.Time
 	audio      int // absolute audio stream index this session was packaged with (-1 = default)
+	start      int // input seek offset in seconds the playlist begins at
 }
 
 // hlsFFmpeg starts the HLS packager for srcPath into dir, mapping the chosen
-// audio stream (audio<0 → ffmpeg's default selection).
-func hlsFFmpeg(ctx context.Context, srcPath, dir string, audio int) *exec.Cmd {
-	args := []string{"-y", "-i", srcPath}
+// audio stream (audio<0 → ffmpeg's default selection) and seeking to start sec.
+func hlsFFmpeg(ctx context.Context, srcPath, dir string, audio, start int) *exec.Cmd {
+	args := []string{"-y"}
+	if start > 0 {
+		args = append(args, "-ss", strconv.Itoa(start))
+	}
+	args = append(args, "-i", srcPath)
 	if audio >= 0 {
 		args = append(args, "-map", "0:v:0", "-map", fmt.Sprintf("0:%d", audio))
 	}
@@ -60,20 +66,20 @@ func NewHLSManager(baseDir string, log *slog.Logger, idle time.Duration) *HLSMan
 
 // ensure starts (once) the HLS packaging for id with the given audio stream and
 // waits for the playlist. Switching audio restarts ffmpeg in the same dir.
-func (m *HLSManager) ensure(id, srcPath string, audio int) (string, error) {
+func (m *HLSManager) ensure(id, srcPath string, audio, start int) (string, error) {
 	m.mu.Lock()
 	if sess, ok := m.sessions[id]; ok {
 		sess.lastAccess = time.Now()
 		dir := sess.dir
-		if sess.audio == audio {
+		if sess.audio == audio && sess.start == start {
 			m.mu.Unlock()
 			return dir, m.waitForPlaylist(dir)
 		}
-		// Audio track changed → restart the packager in place with the new map.
+		// Audio track or start offset changed → restart the packager in place.
 		sess.cancel()
 		clearSegments(dir)
 		ctx, cancel := context.WithCancel(context.Background())
-		cmd := hlsFFmpeg(ctx, srcPath, dir, audio)
+		cmd := hlsFFmpeg(ctx, srcPath, dir, audio, start)
 		if err := cmd.Start(); err != nil {
 			cancel()
 			m.mu.Unlock()
@@ -82,6 +88,7 @@ func (m *HLSManager) ensure(id, srcPath string, audio int) (string, error) {
 		go func() { _ = cmd.Wait() }()
 		sess.cancel = cancel
 		sess.audio = audio
+		sess.start = start
 		m.mu.Unlock()
 		return dir, m.waitForPlaylist(dir)
 	}
@@ -92,14 +99,14 @@ func (m *HLSManager) ensure(id, srcPath string, audio int) (string, error) {
 		return "", fmt.Errorf("create hls dir: %w", err)
 	}
 	ctx, cancel := context.WithCancel(context.Background())
-	cmd := hlsFFmpeg(ctx, srcPath, dir, audio)
+	cmd := hlsFFmpeg(ctx, srcPath, dir, audio, start)
 	if err := cmd.Start(); err != nil {
 		cancel()
 		m.mu.Unlock()
 		return "", fmt.Errorf("start ffmpeg hls: %w", err)
 	}
 	go func() { _ = cmd.Wait() }()
-	m.sessions[id] = &hlsSession{dir: dir, cancel: cancel, lastAccess: time.Now(), audio: audio}
+	m.sessions[id] = &hlsSession{dir: dir, cancel: cancel, lastAccess: time.Now(), audio: audio, start: start}
 	m.mu.Unlock()
 
 	return dir, m.waitForPlaylist(dir)
@@ -220,7 +227,8 @@ func (s *Store) hlsIndex(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	audio := atoiDefault(r.URL.Query().Get("a"), -1)
-	dir, err := s.hls.ensure(id, path, audio)
+	start := atoiDefault(r.URL.Query().Get("t"), 0)
+	dir, err := s.hls.ensure(id, path, audio, start)
 	if err != nil {
 		writeErr(w, http.StatusInternalServerError, "hls_error", err.Error())
 		return
