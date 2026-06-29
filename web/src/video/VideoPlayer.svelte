@@ -142,6 +142,14 @@
       const Hls = (await import('hls.js')).default;
       if (Hls.isSupported()) {
         hls = new Hls();
+        // Auto-recover instead of silently freezing (#17): network → reload,
+        // media → recover, else rebuild the source.
+        hls.on(Hls.Events.ERROR, (_e, data) => {
+          if (!data.fatal || !hls) return;
+          if (data.type === Hls.ErrorTypes.NETWORK_ERROR) hls.startLoad();
+          else if (data.type === Hls.ErrorTypes.MEDIA_ERROR) hls.recoverMediaError();
+          else void attachSource();
+        });
         hls.loadSource(hlsSrc);
         hls.attachMedia(video);
         return;
@@ -373,7 +381,35 @@
       ),
     ];
     document.addEventListener('fullscreenchange', onFsChange);
+    startWatchdog();
   });
+
+  // Watchdog (#17): if playback should be running but the time isn't advancing,
+  // nudge it (re-play, reload HLS, hop a buffer hole) instead of freezing.
+  let lastT = 0;
+  let stalls = 0;
+  let watchdog: ReturnType<typeof setInterval>;
+  function startWatchdog() {
+    watchdog = setInterval(() => {
+      if (!video || video.paused || video.ended || video.seeking || video.readyState < 2) {
+        lastT = video?.currentTime ?? 0;
+        stalls = 0;
+        return;
+      }
+      if (Math.abs(video.currentTime - lastT) < 0.05) {
+        stalls++;
+        void video.play().catch(() => {});
+        if (hls && stalls >= 2) hls.startLoad();
+        if (stalls >= 3) {
+          video.currentTime = video.currentTime + 0.2; // skip a stuck segment/hole
+          stalls = 0;
+        }
+      } else {
+        stalls = 0;
+      }
+      lastT = video.currentTime;
+    }, 3000);
+  }
 
   function onFsChange() {
     isFullscreen = !!document.fullscreenElement;
@@ -384,6 +420,7 @@
     hotkeyContext.set('audio');
     document.removeEventListener('fullscreenchange', onFsChange);
     clearTimeout(hideTimer);
+    clearInterval(watchdog);
     if (video && position > 0) putVideoResume(mediaType, mediaId, position, true);
     if (hls) hls.destroy();
   });

@@ -66,6 +66,31 @@ class AudioEngine {
     document.addEventListener('visibilitychange', () => {
       if (document.visibilityState === 'hidden') flush();
     });
+
+    // Watchdog (#17): if the track should be playing but isn't advancing, nudge
+    // it (re-play, then hop a stuck spot) instead of freezing silently.
+    let lastPos = 0;
+    let stalls = 0;
+    setInterval(() => {
+      const el = this.activeDeck()?.el;
+      const s = get(player);
+      if (!el || !s.isPlaying || el.paused || el.ended || el.seeking || el.readyState < 2) {
+        lastPos = el?.currentTime ?? 0;
+        stalls = 0;
+        return;
+      }
+      if (Math.abs(el.currentTime - lastPos) < 0.05) {
+        stalls++;
+        void el.play().catch(() => {});
+        if (stalls >= 3) {
+          el.currentTime = el.currentTime + 0.2;
+          stalls = 0;
+        }
+      } else {
+        stalls = 0;
+      }
+      lastPos = el.currentTime;
+    }, 3000);
   }
 
   // restoreSession reloads the last queue + position without autoplaying.
