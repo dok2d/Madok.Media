@@ -27,11 +27,15 @@
       {#each $player.queue as t, i (t.id + '-' + i)}
         <tr class:active={i === $player.activeIndex}>
           <td class="num">
-            {#if i === $player.activeIndex}▶{:else}{i + 1}{/if}
+            <button class="link" title="Воспроизвести" on:click={() => engine.setActiveIndex(i)}
+              >{#if i === $player.activeIndex}▶{:else}{i + 1}{/if}</button
+            >
           </td>
-          <td class="title"
-            ><button class="link titlelink" on:click={() => engine.setActiveIndex(i)}>{t.title}</button></td
-          >
+          <td class="title">
+            {#if t.album_id}
+              <a class="titlelink" href={`#/music/albums/${t.album_id}?track=${t.id}`}>{t.title}</a>
+            {:else}{t.title}{/if}
+          </td>
           <td class="muted">
             {#if t.artist_id}<a href={'#/music/artists/' + t.artist_id}>{t.artist_name ?? ''}</a
               >{:else}{t.artist_name ?? ''}{/if}
@@ -89,10 +93,8 @@
     cursor: pointer;
   }
   .titlelink {
-    padding: 0;
-    text-align: left;
     color: var(--text-primary);
-    font: inherit;
+    text-decoration: none;
   }
   .titlelink:hover {
     text-decoration: underline;

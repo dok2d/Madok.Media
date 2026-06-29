@@ -6,13 +6,21 @@
   import TrackList from '../lib/TrackList.svelte';
   import EditModal from '../lib/EditModal.svelte';
   import { user } from '../stores/auth';
-  import { push } from 'svelte-spa-router';
+  import { push, querystring } from 'svelte-spa-router';
+  import { tick } from 'svelte';
 
   export let params: { id?: string } = {};
 
   let album: Album | null = null;
   let tracks: Track[] = [];
   let error = '';
+  // ?track=<id> — softly highlight that track and scroll to it (no playback).
+  $: highlight = new URLSearchParams($querystring).get('track') ?? '';
+  $: if (highlight && tracks.length) void scrollToTrack(highlight);
+  async function scrollToTrack(id: string) {
+    await tick();
+    document.getElementById('track-' + id)?.scrollIntoView({ block: 'center', behavior: 'smooth' });
+  }
   $: isAdmin = $user?.role === 'admin';
   let editing = false;
 
@@ -106,7 +114,7 @@
       </div>
     </div>
   </div>
-  <TrackList {tracks} />
+  <TrackList {tracks} {highlight} />
 {/if}
 
 {#if editing && album}

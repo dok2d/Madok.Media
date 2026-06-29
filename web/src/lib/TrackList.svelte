@@ -12,6 +12,8 @@
   export let tracks: Track[];
   // context lets dislike physically remove a track from a playlist (scenario B).
   export let context: { type: 'playlist' | 'favorites' | 'catalog'; id?: string } = { type: 'catalog' };
+  // highlight: id of a track to softly highlight (e.g. opened from the player).
+  export let highlight = '';
 
   const dispatch = createEventDispatcher<{ changed: void }>();
   let openMenu: string | null = null;
@@ -124,13 +126,15 @@
   <table class="tl">
     <tbody>
       {#each tracks as t, i (t.id)}
-        <tr>
+        <tr id={'track-' + t.id} class:hl={t.id === highlight}>
           <td class="num"
             ><button class="link" on:click={() => play(i)} aria-label="Воспроизвести">▶</button></td
           >
-          <td class="title"
-            ><button class="link titlelink" on:click={() => play(i)}>{t.title}</button></td
-          >
+          <td class="title">
+            {#if t.album_id}
+              <a class="titlelink" href={`#/music/albums/${t.album_id}?track=${t.id}`}>{t.title}</a>
+            {:else}{t.title}{/if}
+          </td>
           <td class="muted">
             {#if t.artist_id}<a href={'#/music/artists/' + t.artist_id}>{t.artist_name ?? ''}</a
               >{:else}{t.artist_name ?? ''}{/if}
@@ -218,14 +222,15 @@
     cursor: pointer;
   }
   .titlelink {
-    padding: 0;
-    text-align: left;
     color: var(--text-primary);
-    font: inherit;
+    text-decoration: none;
   }
   .titlelink:hover {
     color: var(--accent);
     text-decoration: underline;
+  }
+  tr.hl {
+    background: color-mix(in srgb, var(--accent) 18%, transparent);
   }
   .tl td a:hover {
     text-decoration: underline;

@@ -92,9 +92,17 @@
       {#if track.album_id}
         <img class="cover" src={`/api/v1/covers/${track.album_id}?size=128`} alt="" />
       {/if}
-      <div>
-        <div class="title">{track.title}</div>
-        <div class="sub">{track.artist_name ?? ''}</div>
+      <div class="names">
+        {#if track.album_id}
+          <a class="title" href={`#/music/albums/${track.album_id}?track=${track.id}`}>{track.title}</a>
+        {:else}
+          <div class="title">{track.title}</div>
+        {/if}
+        {#if track.artist_id}
+          <a class="sub" href={`#/music/artists/${track.artist_id}`}>{track.artist_name ?? ''}</a>
+        {:else}
+          <div class="sub">{track.artist_name ?? ''}</div>
+        {/if}
       </div>
       <button class="icon" class:on={$player.liked} title="Лайк (L)" on:click={() => engine.like()}>♥</button
       >
@@ -216,15 +224,31 @@
     border-radius: 4px;
     object-fit: cover;
   }
+  .names {
+    min-width: 0;
+    display: flex;
+    flex-direction: column;
+  }
   .title {
     font-weight: 600;
     white-space: nowrap;
     overflow: hidden;
     text-overflow: ellipsis;
+    color: var(--text-primary);
+    text-decoration: none;
   }
   .sub {
     color: var(--text-secondary);
     font-size: 0.85rem;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    text-decoration: none;
+  }
+  a.title:hover,
+  a.sub:hover {
+    color: var(--accent);
+    text-decoration: underline;
   }
   .center {
     display: flex;
