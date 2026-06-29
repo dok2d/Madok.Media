@@ -114,17 +114,20 @@
       hls.destroy();
       hls = null;
     }
+    // The chosen audio track is selected server-side by re-packaging the HLS
+    // stream with the matching ffmpeg -map (browsers can't switch audio on raw).
+    const hlsSrc = activeAudio >= 0 ? `${hlsUrl}?a=${activeAudio}` : hlsUrl;
     const nativeHls = video.canPlayType('application/vnd.apple.mpegurl') !== '';
     if (mode === 'hls' && !nativeHls) {
       const Hls = (await import('hls.js')).default;
       if (Hls.isSupported()) {
         hls = new Hls();
-        hls.loadSource(hlsUrl);
+        hls.loadSource(hlsSrc);
         hls.attachMedia(video);
         return;
       }
     }
-    video.src = mode === 'hls' ? hlsUrl : rawUrl;
+    video.src = mode === 'hls' ? hlsSrc : rawUrl;
   }
 
   function applyAudioPreference() {
@@ -170,19 +173,31 @@
     setSpeed(SPEEDS[Math.max(0, Math.min(SPEEDS.length - 1, i + dir))]);
   }
 
-  // Audio-track options: from hls.js in HLS mode, else from API metadata.
-  $: audioOptions =
-    mode === 'hls' && hls && hls.audioTracks.length
-      ? hls.audioTracks.map((a, i) => ({ i, label: a.name || a.lang || 'track ' + (i + 1) }))
-      : audioTracks.map((a, i) => ({ i, label: a.language || 'track ' + (i + 1) }));
-  function selectAudio(i: number) {
-    activeAudio = i;
-    if (hls && i >= 0 && i < hls.audioTracks.length) hls.audioTrack = i;
-    const at = (video as unknown as { audioTracks?: { enabled: boolean; length: number }[] }).audioTracks;
-    if (at && at.length) for (let k = 0; k < at.length; k++) at[k].enabled = k === i;
+  // Audio-track options come from the file metadata (absolute stream index);
+  // selection is applied server-side by re-packaging HLS with that -map.
+  $: audioOptions = audioTracks.map((a, i) => ({
+    idx: a.index,
+    label: a.language ? a.language : 'дорожка ' + (i + 1),
+  }));
+  // Reflect the default track in the selector (display only; raw mode ignores it).
+  $: if (activeAudio < 0 && audioTracks.length) {
+    activeAudio = (audioTracks.find((a) => a.is_default) ?? audioTracks[0]).index;
+  }
+  let seekAfter = 0; // restore playback position after a source reload
+  async function selectAudio(idx: number) {
+    if (idx === activeAudio) return;
+    activeAudio = idx;
+    if (mode !== 'hls') {
+      mode = 'hls'; // raw playback can't switch audio; force server-side HLS
+      localStorage.setItem('videoMode', 'hls');
+    }
+    seekAfter = video.currentTime;
+    const wasPlaying = !video.paused;
+    await attachSource();
+    if (wasPlaying) void video.play();
   }
   function onAudioChange(e: Event) {
-    selectAudio(Number((e.currentTarget as HTMLSelectElement).value));
+    void selectAudio(Number((e.currentTarget as HTMLSelectElement).value));
   }
 
   function seekToFraction(f: number) {
@@ -344,6 +359,10 @@
       updateDuration();
       applyAudioPreference();
       applySpeed();
+      if (seekAfter > 0) {
+        video.currentTime = seekAfter;
+        seekAfter = 0;
+      }
     }}
     on:durationchange={updateDuration}
     on:ended={onEnded}
@@ -426,7 +445,7 @@
             <label
               >Аудиодорожка
               <select value={activeAudio} on:change={onAudioChange}>
-                {#each audioOptions as a}<option value={a.i}>{a.label}</option>{/each}
+                {#each audioOptions as a}<option value={a.idx}>{a.label}</option>{/each}
               </select>
             </label>
           {/if}
