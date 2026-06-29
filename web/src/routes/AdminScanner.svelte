@@ -123,6 +123,9 @@
         Папка: {selectedPath || 'вся медиатека'}
         {#if selectedPath}
           <button class="link" on:click={() => pick(selectedPath)}>сбросить</button>
+          <button class="link" on:click={() => start('all')} disabled={status.is_running}
+            >сканировать папку</button
+          >
           {#if selectedCount > 0}
             · в базе: {selectedCount}
             <button class="link" on:click={() => (editingPath = selectedPath)}>редактировать мету</button>
