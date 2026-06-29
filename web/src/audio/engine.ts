@@ -314,6 +314,11 @@ class AudioEngine {
     persistSettings(get(player));
   }
 
+  setRepeat(mode: PlayerState['repeatMode']): void {
+    player.update((s) => ({ ...s, repeatMode: mode }));
+    persistSettings(get(player));
+  }
+
   toggleShuffle(): void {
     const s = get(player);
     if (!s.shuffleMode) {

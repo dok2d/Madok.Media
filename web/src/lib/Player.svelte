@@ -8,8 +8,34 @@
 
   let audioEl: HTMLAudioElement;
   let showEq = false;
+  let showOrder = false; // play-order popover
+  let showSleep = false; // sleep-timer popover
 
   $: track = $player.queue[$player.activeIndex] ?? null;
+
+  // ── Sleep timer: pause audio + video after a chosen delay ──
+  let sleepHandle: ReturnType<typeof setTimeout> | null = null;
+  let sleepEndsAt = 0; // epoch ms, 0 = off
+  function pauseEverything() {
+    engine.pause();
+    document.querySelectorAll('video').forEach((v) => v.pause());
+  }
+  function setSleep(minutes: number) {
+    if (sleepHandle) clearTimeout(sleepHandle);
+    showSleep = false;
+    if (minutes <= 0) {
+      sleepHandle = null;
+      sleepEndsAt = 0;
+      return;
+    }
+    sleepEndsAt = Date.now() + minutes * 60000;
+    sleepHandle = setTimeout(() => {
+      pauseEverything();
+      sleepHandle = null;
+      sleepEndsAt = 0;
+    }, minutes * 60000);
+  }
+  $: sleepLeftMin = sleepEndsAt ? Math.max(1, Math.round((sleepEndsAt - Date.now()) / 60000)) : 0;
 
   function fmt(sec: number): string {
     if (!sec || isNaN(sec)) return '0:00';
@@ -115,25 +141,58 @@
 
   <div class="center">
     <div class="controls">
-      <button
-        class="icon"
-        class:on={$player.shuffleMode}
-        title="Перемешать (S)"
-        on:click={() => engine.toggleShuffle()}>🔀</button
-      >
+      <div class="pop">
+        <button
+          class="icon"
+          class:on={$player.shuffleMode || $player.repeatMode !== 'off'}
+          title="Порядок воспроизведения"
+          on:click={() => (showOrder = !showOrder)}
+        >
+          {$player.repeatMode === 'track' ? '🔂' : $player.shuffleMode ? '🔀' : '🔁'}
+        </button>
+        {#if showOrder}
+          <div class="menu card" use:clickOutside={() => (showOrder = false)}>
+            <div class="sep">Повтор</div>
+            <button class:on={$player.repeatMode === 'off'} on:click={() => engine.setRepeat('off')}
+              >Без повтора</button
+            >
+            <button class:on={$player.repeatMode === 'queue'} on:click={() => engine.setRepeat('queue')}
+              >Повтор очереди</button
+            >
+            <button class:on={$player.repeatMode === 'track'} on:click={() => engine.setRepeat('track')}
+              >Повтор трека</button
+            >
+            <div class="sep">Перемешивание</div>
+            <button class:on={$player.shuffleMode} on:click={() => engine.toggleShuffle()}>
+              {$player.shuffleMode ? '✓ ' : ''}Перемешать
+            </button>
+          </div>
+        {/if}
+      </div>
       <button class="icon" title="Предыдущий" on:click={() => engine.previous()}>⏮</button>
       <button class="primary" title="Play/Pause (Space)" on:click={() => engine.togglePlay()}
         >{$player.isPlaying ? '⏸' : '▶'}</button
       >
       <button class="icon" title="Следующий" on:click={() => engine.next()}>⏭</button>
-      <button
-        class="icon"
-        class:on={$player.repeatMode !== 'off'}
-        title="Повтор (R): {$player.repeatMode}"
-        on:click={() => engine.cycleRepeat()}
-      >
-        {$player.repeatMode === 'track' ? '🔂' : '🔁'}
-      </button>
+      <div class="pop">
+        <button
+          class="icon"
+          class:on={sleepEndsAt > 0}
+          title={sleepEndsAt > 0 ? `Таймер сна: ~${sleepLeftMin} мин` : 'Таймер сна'}
+          on:click={() => (showSleep = !showSleep)}>⏲</button
+        >
+        {#if showSleep}
+          <div class="menu card" use:clickOutside={() => (showSleep = false)}>
+            <div class="sep">Пауза через</div>
+            {#each [15, 30, 45, 60, 90] as m}
+              <button on:click={() => setSleep(m)}>{m} мин</button>
+            {/each}
+            {#if sleepEndsAt > 0}
+              <button class="danger" on:click={() => setSleep(0)}>Отменить (~{sleepLeftMin} мин)</button>
+            {/if}
+          </div>
+        {/if}
+      </div>
     </div>
     <div class="progress">
       <span>{fmt($player.position)}</span>
@@ -261,6 +320,45 @@
     display: flex;
     gap: 0.4rem;
     align-items: center;
+  }
+  .pop {
+    position: relative;
+    display: inline-flex;
+  }
+  .pop .menu {
+    position: absolute;
+    bottom: 100%;
+    left: 50%;
+    transform: translateX(-50%);
+    margin-bottom: 6px;
+    z-index: 20;
+    display: flex;
+    flex-direction: column;
+    min-width: 170px;
+    padding: 0.25rem;
+  }
+  .pop .menu button {
+    text-align: left;
+    background: none;
+    border: none;
+    padding: 0.4rem 0.5rem;
+    color: var(--text-primary);
+    cursor: pointer;
+    border-radius: 4px;
+  }
+  .pop .menu button:hover {
+    background: var(--bg-secondary);
+  }
+  .pop .menu button.on {
+    color: var(--accent);
+  }
+  .pop .menu .danger {
+    color: var(--danger);
+  }
+  .pop .menu .sep {
+    font-size: 0.72rem;
+    color: var(--text-secondary);
+    padding: 0.35rem 0.5rem 0.1rem;
   }
   .progress {
     display: flex;
