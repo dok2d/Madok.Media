@@ -651,6 +651,16 @@
     border-radius: 3px;
     cursor: pointer;
   }
+  /* Touch / TV: a fat seek bar and bigger buttons so it's easy to hit (#3). */
+  @media (pointer: coarse) {
+    .scrub {
+      height: 16px;
+    }
+    .buttons button {
+      font-size: 1.3rem;
+      padding: 0.5rem;
+    }
+  }
   .played {
     height: 100%;
     background: var(--accent);

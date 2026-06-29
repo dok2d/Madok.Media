@@ -1,11 +1,15 @@
 <script lang="ts">
-  import { onMount } from 'svelte';
+  import { onMount, createEventDispatcher } from 'svelte';
   import { clickOutside } from './clickOutside';
   import { player, EQ_BANDS } from '../stores/player';
   import { engine } from '../audio/engine';
   import { VOLUME_MIN, VOLUME_MAX } from '../audio/volume';
   import { register, hotkeyContext } from '../stores/hotkeys';
   import ArtistLinks from './ArtistLinks.svelte';
+
+  // mini: compact one-line bar for mobile; clicking it dispatches 'expand'.
+  export let mini = false;
+  const dispatch = createEventDispatcher<{ expand: void }>();
 
   let audioEl: HTMLAudioElement;
   let showEq = false;
@@ -112,9 +116,39 @@
   });
 </script>
 
-<footer class="player" data-testid="player">
+<footer class="player" class:mini data-testid="player">
   <audio bind:this={audioEl} data-testid="audio-element"></audio>
 
+  {#if mini}
+    <div
+      class="minibar"
+      role="button"
+      tabindex="0"
+      on:click={() => dispatch('expand')}
+      on:keydown={(e) => (e.key === 'Enter' || e.key === ' ') && dispatch('expand')}
+    >
+      {#if track?.album_id}
+        <img class="mcover" src={`/api/v1/covers/${track.album_id}?size=128`} alt="" />
+      {:else}
+        <span class="mcover ph">♪</span>
+      {/if}
+      <div class="mnames">
+        <div class="mtitle">{track?.title ?? 'Ничего не играет'}</div>
+        {#if track}
+          <div class="msub">
+            <ArtistLinks artists={track.artists} artistId={track.artist_id} artistName={track.artist_name} muted />
+          </div>
+        {/if}
+      </div>
+      <span class="mctrls">
+        <button class="icon" title="Предыдущий" on:click|stopPropagation={() => engine.previous()}>⏮</button>
+        <button class="primary" title="Play/Pause" on:click|stopPropagation={() => engine.togglePlay()}
+          >{$player.isPlaying ? '⏸' : '▶'}</button
+        >
+        <button class="icon" title="Следующий" on:click|stopPropagation={() => engine.next()}>⏭</button>
+      </span>
+    </div>
+  {:else}
   <div class="meta">
     {#if track}
       {#if track.album_id}
@@ -257,6 +291,7 @@
       </div>
     </div>
   {/if}
+  {/if}
 </footer>
 
 <style>
@@ -270,6 +305,58 @@
     padding: 0 1rem;
     border-top: 1px solid var(--border);
     background: var(--bg-elevated);
+  }
+  /* Mobile mini-bar */
+  .player.mini {
+    display: block;
+    grid-template-columns: none;
+    padding: 0;
+  }
+  .minibar {
+    display: flex;
+    align-items: center;
+    gap: 0.6rem;
+    width: 100%;
+    padding: 0.4rem 0.6rem;
+  }
+  .minibar .mcover {
+    width: 40px;
+    height: 40px;
+    border-radius: 4px;
+    object-fit: cover;
+    flex: 0 0 auto;
+  }
+  .minibar .mcover.ph {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    background: var(--bg-secondary);
+    color: var(--text-secondary);
+  }
+  .minibar .mnames {
+    flex: 1;
+    min-width: 0;
+    text-align: left;
+  }
+  .minibar .mtitle {
+    font-weight: 600;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    font-size: 0.9rem;
+  }
+  .minibar .msub {
+    font-size: 0.8rem;
+    color: var(--text-secondary);
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  .minibar .mctrls {
+    display: flex;
+    align-items: center;
+    gap: 0.25rem;
+    flex: 0 0 auto;
   }
   .meta {
     display: flex;

@@ -9,7 +9,15 @@
   import Sidebar from './lib/Sidebar.svelte';
   import Player from './lib/Player.svelte';
   import ModalHost from './lib/ModalHost.svelte';
+  import MobileShell from './lib/mobile/MobileShell.svelte';
+  import { device } from './stores/device';
   import { api } from './api/client';
+
+  // TV mode bumps the global font scale / control sizing via the data-tv flag.
+  $: if (typeof document !== 'undefined') {
+    if ($device === 'tv') document.documentElement.setAttribute('data-tv', '1');
+    else document.documentElement.removeAttribute('data-tv');
+  }
 
   const PUBLIC = ['/login', '/register'];
   function isPublic(loc: string): boolean {
@@ -48,6 +56,10 @@
   <main class="auth-shell">
     <Router {routes} />
   </main>
+{:else if $device === 'mobile'}
+  <MobileShell>
+    <Router {routes} />
+  </MobileShell>
 {:else}
   <div class="shell">
     <Header />
