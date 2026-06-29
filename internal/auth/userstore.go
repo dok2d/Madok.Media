@@ -26,9 +26,9 @@ func (u *UserStore) Pool() *pgxpool.Pool { return u.pool }
 func (u *UserStore) GetByUsername(ctx context.Context, username string) (*User, error) {
 	var usr User
 	err := u.pool.QueryRow(
-		ctx, `SELECT id, username, password_hash, role, is_active, created_at FROM users WHERE username = $1 AND is_active = true`,
+		ctx, `SELECT id, username, password_hash, role, is_active, created_at, (avatar IS NOT NULL) FROM users WHERE username = $1 AND is_active = true`,
 		username,
-	).Scan(&usr.ID, &usr.Username, &usr.PasswordHash, &usr.Role, &usr.IsActive, &usr.CreatedAt)
+	).Scan(&usr.ID, &usr.Username, &usr.PasswordHash, &usr.Role, &usr.IsActive, &usr.CreatedAt, &usr.HasAvatar)
 	if err != nil {
 		return nil, fmt.Errorf("get user by username: %w", err)
 	}
@@ -39,9 +39,9 @@ func (u *UserStore) GetByUsername(ctx context.Context, username string) (*User, 
 func (u *UserStore) GetByID(ctx context.Context, id string) (*User, error) {
 	var usr User
 	err := u.pool.QueryRow(
-		ctx, `SELECT id, username, password_hash, role, is_active, created_at FROM users WHERE id = $1`,
+		ctx, `SELECT id, username, password_hash, role, is_active, created_at, (avatar IS NOT NULL) FROM users WHERE id = $1`,
 		id,
-	).Scan(&usr.ID, &usr.Username, &usr.PasswordHash, &usr.Role, &usr.IsActive, &usr.CreatedAt)
+	).Scan(&usr.ID, &usr.Username, &usr.PasswordHash, &usr.Role, &usr.IsActive, &usr.CreatedAt, &usr.HasAvatar)
 	if err != nil {
 		return nil, fmt.Errorf("get user by id: %w", err)
 	}
@@ -51,7 +51,7 @@ func (u *UserStore) GetByID(ctx context.Context, id string) (*User, error) {
 // List returns paginated list of users.
 func (u *UserStore) List(ctx context.Context, limit, offset int) ([]User, error) {
 	rows, err := u.pool.Query(
-		ctx, `SELECT id, username, role, is_active, created_at FROM users ORDER BY created_at DESC LIMIT $1 OFFSET $2`,
+		ctx, `SELECT id, username, role, is_active, created_at, (avatar IS NOT NULL) FROM users ORDER BY created_at DESC LIMIT $1 OFFSET $2`,
 		limit, offset,
 	)
 	if err != nil {
@@ -62,7 +62,7 @@ func (u *UserStore) List(ctx context.Context, limit, offset int) ([]User, error)
 	var result []User
 	for rows.Next() {
 		var usr User
-		if err := rows.Scan(&usr.ID, &usr.Username, &usr.Role, &usr.IsActive, &usr.CreatedAt); err != nil {
+		if err := rows.Scan(&usr.ID, &usr.Username, &usr.Role, &usr.IsActive, &usr.CreatedAt, &usr.HasAvatar); err != nil {
 			return nil, fmt.Errorf("scan user row: %w", err)
 		}
 		result = append(result, usr)

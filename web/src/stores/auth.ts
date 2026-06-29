@@ -4,6 +4,8 @@ import type { User } from '../api/types';
 
 export const user = writable<User | null>(null);
 export const authReady = writable(false);
+// Bumped after an avatar upload/removal so <img> URLs bust the browser cache.
+export const avatarVersion = writable(0);
 
 interface AuthResponse {
   user: User;

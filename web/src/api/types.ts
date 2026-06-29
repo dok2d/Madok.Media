@@ -6,6 +6,7 @@ export interface User {
   role: 'admin' | 'user';
   is_active: boolean;
   created_at: string;
+  has_avatar?: boolean;
 }
 
 export interface RadioStation {

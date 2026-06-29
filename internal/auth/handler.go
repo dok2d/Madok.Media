@@ -59,6 +59,9 @@ func (h *Handler) Routes(r chi.Router) {
 		ar.Get("/api/v1/auth/me", h.Me)
 		ar.Get("/api/v1/users/me/settings", h.GetUserSettings)
 		ar.Patch("/api/v1/users/me/settings", h.UpdateUserSettings)
+		ar.Get("/api/v1/users/{id}/avatar", h.GetAvatar)
+		ar.Put("/api/v1/users/me/avatar", h.PutAvatar)
+		ar.Delete("/api/v1/users/me/avatar", h.DeleteAvatar)
 	})
 
 	// Admin endpoints — require a valid session AND the admin role.
@@ -872,6 +875,7 @@ func userInfoFromUser(u *User) interface{} {
 		"role":       u.Role,
 		"is_active":  u.IsActive,
 		"created_at": u.CreatedAt.Format(time.RFC3339),
+		"has_avatar": u.HasAvatar,
 	}
 }
 

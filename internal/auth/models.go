@@ -21,6 +21,7 @@ type User struct {
 	Role         string    `json:"role"`
 	IsActive     bool      `json:"is_active"`
 	CreatedAt    time.Time `json:"created_at"`
+	HasAvatar    bool      `json:"has_avatar"`
 }
 
 // Session represents a session row in the database.

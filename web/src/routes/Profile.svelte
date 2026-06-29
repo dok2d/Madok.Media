@@ -1,10 +1,53 @@
 <script lang="ts">
   import { onMount } from 'svelte';
-  import { user, logout } from '../stores/auth';
+  import { user, logout, bootstrap, avatarVersion } from '../stores/auth';
   import { theme, setTheme, type Theme } from '../stores/theme';
   import { api } from '../api/client';
+  import Avatar from '../lib/Avatar.svelte';
+  import { alertModal } from '../lib/modal';
 
   const themes: Theme[] = ['light', 'dark', 'system'];
+
+  let avatarInput: HTMLInputElement;
+  let avatarBusy = false;
+  async function uploadAvatar(e: Event) {
+    const file = (e.target as HTMLInputElement).files?.[0];
+    if (!file) return;
+    if (!file.type.startsWith('image/')) {
+      await alertModal('Выберите изображение.');
+      return;
+    }
+    if (file.size > 2 * 1024 * 1024) {
+      await alertModal('Файл больше 2 МБ.');
+      return;
+    }
+    avatarBusy = true;
+    try {
+      const res = await fetch('/api/v1/users/me/avatar', {
+        method: 'PUT',
+        credentials: 'include',
+        headers: { 'Content-Type': file.type },
+        body: file,
+      });
+      if (!res.ok) throw new Error('upload failed');
+      avatarVersion.update((n) => n + 1);
+      await bootstrap();
+    } catch {
+      await alertModal('Не удалось загрузить аватар.');
+    } finally {
+      avatarBusy = false;
+    }
+  }
+  async function resetAvatar() {
+    avatarBusy = true;
+    try {
+      await api.del('/users/me/avatar');
+      avatarVersion.update((n) => n + 1);
+      await bootstrap();
+    } finally {
+      avatarBusy = false;
+    }
+  }
 
   function onThemeChange(e: Event) {
     setTheme((e.target as HTMLSelectElement).value as Theme);
@@ -31,8 +74,28 @@
 
 <h1>Профиль</h1>
 <div class="card">
-  <p><strong>Пользователь:</strong> {$user?.username}</p>
-  <p><strong>Роль:</strong> {$user?.role}</p>
+  {#if $user}
+    <div class="who">
+      <Avatar userId={$user.id} username={$user.username} hasAvatar={$user.has_avatar} size={72} />
+      <div>
+        <p><strong>{$user.username}</strong></p>
+        <p class="muted">{$user.role}</p>
+        <div class="avbtns">
+          <button on:click={() => avatarInput.click()} disabled={avatarBusy}>Загрузить фото</button>
+          {#if $user.has_avatar}
+            <button on:click={resetAvatar} disabled={avatarBusy}>Сбросить</button>
+          {/if}
+        </div>
+        <input
+          type="file"
+          accept="image/*"
+          bind:this={avatarInput}
+          on:change={uploadAvatar}
+          style="display:none"
+        />
+      </div>
+    </div>
+  {/if}
 
   <label>
     Тема
@@ -71,5 +134,21 @@
     display: flex;
     gap: 0.5rem;
     align-items: center;
+  }
+  .who {
+    display: flex;
+    gap: 1rem;
+    align-items: center;
+  }
+  .who p {
+    margin: 0;
+  }
+  .muted {
+    color: var(--text-secondary);
+  }
+  .avbtns {
+    display: flex;
+    gap: 0.5rem;
+    margin-top: 0.4rem;
   }
 </style>

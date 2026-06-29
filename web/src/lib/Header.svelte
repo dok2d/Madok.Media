@@ -6,6 +6,7 @@
   import { api } from '../api/client';
   import { register } from '../stores/hotkeys';
   import { clickOutside } from './clickOutside';
+  import Avatar from './Avatar.svelte';
 
   let q = '';
   let input: HTMLInputElement;
@@ -77,7 +78,11 @@
     <button on:click={cycleTheme} title="Тема: {$theme}">
       {#if $theme === 'light'}☀️{:else if $theme === 'dark'}🌙{:else}🖥️{/if}
     </button>
-    <a class="profile" href="#/profile">{$user?.username ?? 'profile'}</a>
+    <a class="profile" href="#/profile" title={$user?.username ?? 'Профиль'}>
+      {#if $user}
+        <Avatar userId={$user.id} username={$user.username} hasAvatar={$user.has_avatar} size={32} />
+      {/if}
+    </a>
   </div>
 </header>
 
