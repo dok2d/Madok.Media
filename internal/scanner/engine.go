@@ -123,6 +123,9 @@ func (e *Engine) ScanPath(ctx context.Context, path string) error {
 	if !isAudioFile(path) && !isVideoFile(path) {
 		return nil
 	}
+	if hiddenPath(path, e.cfg.AudioRoot, e.cfg.VideoRoot) {
+		return nil // ignore dotfiles / hidden directories
+	}
 	if e.underEmptyMarker(path) {
 		return nil
 	}
@@ -450,6 +453,26 @@ func (e *Engine) PurgeUnderPath(ctx context.Context, dir string, hard bool) (int
 	return total, nil
 }
 
+// hiddenPath reports whether path or any of its components below a media root
+// starts with a dot (hidden file/dir).
+func hiddenPath(path string, roots ...string) bool {
+	p := filepath.ToSlash(filepath.Clean(path))
+	for _, root := range roots {
+		if root == "" || !pathUnder(p, root) {
+			continue
+		}
+		rel := strings.TrimPrefix(strings.TrimPrefix(p, filepath.ToSlash(filepath.Clean(root))), "/")
+		for _, seg := range strings.Split(rel, "/") {
+			if strings.HasPrefix(seg, ".") {
+				return true
+			}
+		}
+		return false
+	}
+	// Not under a known root — be conservative and check the base name.
+	return strings.HasPrefix(filepath.Base(p), ".")
+}
+
 // pathUnder reports whether p is root or lives inside root (slash-normalised).
 func pathUnder(p, root string) bool {
 	if root == "" {
@@ -659,6 +682,10 @@ func walkWithEmptyFilter(rootPath string, log *slog.Logger) ([]*FileInfo, error)
 			return nil
 		}
 		for _, ent := range entries {
+			// Skip hidden entries (dotfiles / dot-directories) entirely.
+			if strings.HasPrefix(ent.Name(), ".") {
+				continue
+			}
 			full := filepath.Join(dir, ent.Name())
 			if ent.IsDir() {
 				if err := walk(full); err != nil {

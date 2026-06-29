@@ -42,6 +42,9 @@ func (s *Store) search(w http.ResponseWriter, r *http.Request) {
 	if want("series") {
 		out["series"], _ = s.searchSeries(ctx, q, limit)
 	}
+	if want("episode") {
+		out["episodes"], _ = s.searchEpisodes(ctx, q, limit)
+	}
 	writeJSON(w, http.StatusOK, out)
 }
 
@@ -121,6 +124,40 @@ func (s *Store) searchSeries(ctx context.Context, q string, limit int) ([]Series
 }
 
 // suggest returns quick autocomplete strings via trigram similarity.
+// EpisodeHit is a search result for a single episode (with its series for links).
+type EpisodeHit struct {
+	ID       string `json:"id"`
+	Title    string `json:"title"`
+	SeriesID string `json:"series_id"`
+	Series   string `json:"series_title"`
+	Season   int    `json:"season"`
+	Number   int    `json:"number"`
+}
+
+func (s *Store) searchEpisodes(ctx context.Context, q string, limit int) ([]EpisodeHit, error) {
+	rows, err := s.pool.Query(ctx, `
+		SELECT e.id, e.title, se.series_id, sr.title, se.number, e.number
+		FROM episodes e
+		JOIN seasons se ON se.id = e.season_id
+		JOIN series sr ON sr.id = se.series_id,
+		plainto_tsquery('russian', $1) AS query
+		WHERE e.deleted_at IS NULL AND e.search_tsv @@ query
+		ORDER BY ts_rank(e.search_tsv, query) DESC LIMIT $2`, q, limit)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := []EpisodeHit{}
+	for rows.Next() {
+		var h EpisodeHit
+		if err := rows.Scan(&h.ID, &h.Title, &h.SeriesID, &h.Series, &h.Season, &h.Number); err != nil {
+			return nil, err
+		}
+		out = append(out, h)
+	}
+	return out, rows.Err()
+}
+
 func (s *Store) suggest(w http.ResponseWriter, r *http.Request) {
 	q := strings.TrimSpace(r.URL.Query().Get("q"))
 	if q == "" {

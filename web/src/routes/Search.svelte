@@ -3,12 +3,21 @@
   import { api } from '../api/client';
   import type { Track, Album, Artist, Movie, Series } from '../api/types';
 
+  interface EpisodeHit {
+    id: string;
+    title: string;
+    series_id: string;
+    series_title: string;
+    season: number;
+    number: number;
+  }
   interface Results {
     artists?: Artist[];
     albums?: Album[];
     tracks?: Track[];
     movies?: Movie[];
     series?: Series[];
+    episodes?: EpisodeHit[];
   }
 
   let q = '';
@@ -67,6 +76,17 @@
   <h2>Сериалы</h2>
   <ul>
     {#each results.series as s}<li><a href={'#/video/series/' + s.id}>{s.title}</a></li>{/each}
+  </ul>
+{/if}
+{#if results.episodes?.length}
+  <h2>Эпизоды</h2>
+  <ul>
+    {#each results.episodes as e}
+      <li>
+        <a href={'#/video/episodes/' + e.id}>{e.title}</a>
+        <span class="muted">{e.series_title} · S{e.season}E{e.number}</span>
+      </li>
+    {/each}
   </ul>
 {/if}
 
