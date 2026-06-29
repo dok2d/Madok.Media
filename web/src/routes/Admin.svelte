@@ -65,6 +65,7 @@
   <a href="#/admin/users">Пользователи</a>
   <a href="#/admin/invites">Инвайты</a>
   <a href="#/admin/scanner">Сканер</a>
+  <a href="#/admin/sections">Разделы</a>
   <a href="#/admin/unidentified">Не опознано</a>
 </nav>
 

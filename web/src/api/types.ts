@@ -15,6 +15,19 @@ export interface RadioStation {
   created_at: string;
 }
 
+export interface Section {
+  id: string;
+  name: string;
+  domain: 'music' | 'video';
+  display_type: 'grid' | 'list' | 'tiles' | 'table_preview';
+  content_type: 'generic' | 'series' | 'clips';
+  auto_advance: boolean;
+  shuffle: boolean;
+  is_builtin: boolean;
+  position: number;
+  item_count: number;
+}
+
 export interface ArtistRef {
   id: string;
   name: string;

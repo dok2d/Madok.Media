@@ -15,6 +15,25 @@
   $: isAdmin = $user?.role === 'admin';
   let editing = false;
 
+  // When arriving from an auto-advancing section, chain to the next movie in the
+  // (optionally shuffled) section order so it plays automatically when this ends.
+  let nextHref = '';
+  $: nextHref = computeNext(params.id);
+  function computeNext(id?: string): string {
+    if (!id) return '';
+    try {
+      const raw = sessionStorage.getItem('sectionPlayback');
+      if (!raw) return '';
+      const sp = JSON.parse(raw) as { ids: string[]; auto: boolean };
+      if (!sp.auto || !Array.isArray(sp.ids)) return '';
+      const idx = sp.ids.indexOf(id);
+      if (idx < 0 || idx + 1 >= sp.ids.length) return '';
+      return '#/video/movies/' + sp.ids[idx + 1];
+    } catch {
+      return '';
+    }
+  }
+
   async function saveMovie(e: CustomEvent<Record<string, string | number>>) {
     if (!movie) return;
     const v = e.detail;
@@ -83,6 +102,7 @@
         mediaId={params.id}
         {audioTracks}
         {langPriority}
+        {nextHref}
         totalDuration={movie.duration_seconds ?? 0}
       />
     {/key}

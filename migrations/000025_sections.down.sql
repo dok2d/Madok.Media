@@ -1,0 +1,3 @@
+ALTER TABLE movies DROP COLUMN IF EXISTS section_id;
+DROP TABLE IF EXISTS section_dirs;
+DROP TABLE IF EXISTS sections;

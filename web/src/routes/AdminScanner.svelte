@@ -2,6 +2,7 @@
   import { onMount, onDestroy } from 'svelte';
   import { api } from '../api/client';
   import { confirmModal, alertModal } from '../lib/modal';
+  import type { Section } from '../api/types';
   import TreeNode from '../lib/TreeNode.svelte';
   import MetaEditor from '../lib/MetaEditor.svelte';
 
@@ -33,9 +34,34 @@
   let selectedPath = '';
   let selectedCount = 0; // catalog rows under the selected folder
 
+  // Directory → section assignment.
+  let sections: Section[] = [];
+  let dirSectionId = '';
+  async function loadSections() {
+    try {
+      const [v, m] = await Promise.all([
+        api.get<{ data: Section[] }>('/sections', { domain: 'video' }),
+        api.get<{ data: Section[] }>('/sections', { domain: 'music' }),
+      ]);
+      sections = [...(v.data ?? []), ...(m.data ?? [])];
+    } catch {
+      sections = [];
+    }
+  }
+  async function assignSection() {
+    if (!selectedPath) return;
+    try {
+      await api.put('/admin/section-dir', { path: selectedPath, section_id: dirSectionId });
+      await loadSections(); // refresh item counts
+    } catch (e) {
+      error = (e as Error).message;
+    }
+  }
+
   async function pick(p: string) {
     selectedPath = selectedPath === p ? '' : p; // toggle off if re-clicked
     selectedCount = 0;
+    dirSectionId = '';
     if (selectedPath) {
       try {
         selectedCount = (
@@ -43,6 +69,13 @@
         ).count;
       } catch {
         selectedCount = 0;
+      }
+      try {
+        dirSectionId =
+          (await api.get<{ section_id: string | null }>('/admin/section-dir', { path: selectedPath }))
+            .section_id ?? '';
+      } catch {
+        dirSectionId = '';
       }
     }
   }
@@ -120,6 +153,7 @@
     loadFailed();
     loadRoots();
     loadNoSplit();
+    loadSections();
     timer = setInterval(loadStatus, 2000);
   });
   onDestroy(() => clearInterval(timer));
@@ -153,6 +187,17 @@
           {/if}
         {/if}
       </p>
+      {#if selectedPath}
+        <p class="muted secassign">
+          Раздел этой папки:
+          <select bind:value={dirSectionId} on:change={assignSection}>
+            <option value="">— не назначен —</option>
+            {#each sections as sec (sec.id)}
+              <option value={sec.id}>{sec.domain === 'music' ? '♪' : '🎬'} {sec.name}</option>
+            {/each}
+          </select>
+        </p>
+      {/if}
       <div class="tree">
         {#each roots as r (r.path)}
           <TreeNode name={r.name} path={r.path} {selectedPath} onSelect={pick} />

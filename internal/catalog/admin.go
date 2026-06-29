@@ -23,6 +23,12 @@ func (s *Store) AdminRoutes(r chi.Router) {
 	r.Post("/api/v1/admin/artist-no-split", s.adminAddNoSplit)
 	r.Delete("/api/v1/admin/artist-no-split", s.adminDelNoSplit)
 	r.Delete("/api/v1/admin/radio/{id}", s.adminDeleteRadio)
+	r.Post("/api/v1/admin/sections", s.adminCreateSection)
+	r.Put("/api/v1/admin/sections/{id}", s.adminUpdateSection)
+	r.Delete("/api/v1/admin/sections/{id}", s.adminDeleteSection)
+	r.Get("/api/v1/admin/section-dirs", s.adminListSectionDirs)
+	r.Get("/api/v1/admin/section-dir", s.adminGetSectionDir)
+	r.Put("/api/v1/admin/section-dir", s.adminSetSectionDir)
 }
 
 // adminListNoSplit returns the artist names that must never be split.

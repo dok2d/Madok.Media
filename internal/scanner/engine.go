@@ -655,6 +655,18 @@ func (e *Engine) runScan(parentCtx context.Context, opts ScanOpts) error {
 		e.log.Info("scan complete for root", "root", root.Name, "files_processed", processed)
 	}
 
+	// Resolve each movie/clip to its assigned custom section (nearest assigned
+	// ancestor directory) so freshly scanned files land in the right section.
+	if _, err := e.pool.Exec(parentCtx, `
+		UPDATE movies m SET section_id = (
+			SELECT sd.section_id FROM section_dirs sd
+			WHERE m.path LIKE sd.path || '/%'
+			ORDER BY length(sd.path) DESC
+			LIMIT 1
+		)`); err != nil {
+		e.log.Warn("section assignment recompute failed", "error", err)
+	}
+
 	// Record completion time once per run, keyed on the scan kind.
 	e.mu.Lock()
 	if incremental {

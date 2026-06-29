@@ -1,0 +1,230 @@
+<script lang="ts">
+  import { onMount } from 'svelte';
+  import { api } from '../api/client';
+  import type { Section } from '../api/types';
+  import { confirmModal, alertModal } from '../lib/modal';
+
+  let sections: Section[] = [];
+  let error = '';
+
+  // Editing buffer for create/update. id === '' means "new".
+  const blank = (): Partial<Section> => ({
+    id: '',
+    name: '',
+    domain: 'video',
+    display_type: 'grid',
+    content_type: 'generic',
+    auto_advance: false,
+    shuffle: false,
+    position: 0,
+  });
+  let form: Partial<Section> = blank();
+  let editingId = '';
+
+  const displayLabels: Record<string, string> = {
+    grid: 'Сетка (постеры)',
+    tiles: 'Плитка (превью 16:9)',
+    table_preview: 'Таблица с превью',
+    list: 'Список',
+  };
+  const contentLabels: Record<string, string> = {
+    generic: 'Обычный',
+    clips: 'Клипы (видео)',
+  };
+
+  async function load() {
+    error = '';
+    try {
+      const [v, m] = await Promise.all([
+        api.get<{ data: Section[] }>('/sections', { domain: 'video' }),
+        api.get<{ data: Section[] }>('/sections', { domain: 'music' }),
+      ]);
+      sections = [...(v.data ?? []), ...(m.data ?? [])];
+    } catch (e) {
+      error = (e as Error).message;
+    }
+  }
+
+  function startNew() {
+    form = blank();
+    editingId = 'new';
+  }
+  function startEdit(s: Section) {
+    form = { ...s };
+    editingId = s.id;
+  }
+  function cancel() {
+    editingId = '';
+    form = blank();
+  }
+
+  async function save() {
+    if (!form.name?.trim()) {
+      await alertModal('Укажите название раздела.');
+      return;
+    }
+    const body = {
+      name: form.name,
+      domain: form.domain,
+      display_type: form.display_type,
+      content_type: form.content_type,
+      auto_advance: form.auto_advance,
+      shuffle: form.shuffle,
+      position: form.position ?? 0,
+    };
+    try {
+      if (form.id) {
+        await api.put('/admin/sections/' + form.id, body);
+      } else {
+        await api.post('/admin/sections', body);
+      }
+      cancel();
+      await load();
+    } catch (e) {
+      error = (e as Error).message;
+    }
+  }
+
+  async function remove(s: Section) {
+    if (s.is_builtin) return;
+    if (!(await confirmModal(`Удалить раздел «${s.name}»?`, { ok: 'Удалить', danger: true }))) return;
+    try {
+      await api.del('/admin/sections/' + s.id);
+      await load();
+    } catch (e) {
+      error = (e as Error).message;
+    }
+  }
+
+  onMount(load);
+</script>
+
+<h1>Разделы</h1>
+<p><a href="#/admin">← Дашборд</a></p>
+<p class="muted">
+  Разделы группируют контент в МУЗЫКЕ и ВИДЕО. Папки назначаются разделам в
+  <a href="#/admin/scanner">Сканере</a> (древо). Главные страницы музыки и видео показывают всё
+  целиком. Встроенный раздел «Сериалы» удалить нельзя.
+</p>
+
+{#if error}<p class="err">{error}</p>{/if}
+
+<button class="primary" on:click={startNew} disabled={editingId === 'new'}>+ Новый раздел</button>
+
+{#if editingId}
+  <div class="card editor">
+    <h2>{form.id ? 'Редактирование раздела' : 'Новый раздел'}</h2>
+    <label>Название<input bind:value={form.name} /></label>
+    <label>
+      Область
+      <select bind:value={form.domain} disabled={!!form.id}>
+        <option value="video">Видео</option>
+        <option value="music">Музыка</option>
+      </select>
+    </label>
+    <label>
+      Тип отображения
+      <select bind:value={form.display_type}>
+        {#each Object.entries(displayLabels) as [v, l]}<option value={v}>{l}</option>{/each}
+      </select>
+    </label>
+    <label>
+      Тип контента
+      <select bind:value={form.content_type} disabled={form.content_type === 'series'}>
+        {#if form.content_type === 'series'}<option value="series">Сериалы (встроенный)</option>{/if}
+        {#each Object.entries(contentLabels) as [v, l]}<option value={v}>{l}</option>{/each}
+      </select>
+    </label>
+    <label class="check"><input type="checkbox" bind:checked={form.auto_advance} /> Автоматическое переключение</label>
+    {#if form.auto_advance}
+      <label class="check"><input type="checkbox" bind:checked={form.shuffle} /> В случайном порядке</label>
+    {/if}
+    <label>Позиция<input type="number" bind:value={form.position} /></label>
+    <div class="row">
+      <button class="primary" on:click={save}>Сохранить</button>
+      <button on:click={cancel}>Отмена</button>
+    </div>
+  </div>
+{/if}
+
+<table>
+  <thead>
+    <tr><th>Название</th><th>Область</th><th>Отображение</th><th>Контент</th><th>Автопереход</th><th>Элементов</th><th></th></tr>
+  </thead>
+  <tbody>
+    {#each sections as s (s.id)}
+      <tr>
+        <td>{s.name}{#if s.is_builtin} <span class="badge">встроенный</span>{/if}</td>
+        <td>{s.domain === 'music' ? 'Музыка' : 'Видео'}</td>
+        <td>{displayLabels[s.display_type] ?? s.display_type}</td>
+        <td>{s.content_type === 'series' ? 'Сериалы' : (contentLabels[s.content_type] ?? s.content_type)}</td>
+        <td>{s.auto_advance ? (s.shuffle ? 'да (случайно)' : 'да') : '—'}</td>
+        <td>{s.item_count}</td>
+        <td class="actions">
+          <button on:click={() => startEdit(s)}>Изм.</button>
+          {#if !s.is_builtin}<button class="danger" on:click={() => remove(s)}>Удалить</button>{/if}
+        </td>
+      </tr>
+    {/each}
+  </tbody>
+</table>
+
+<style>
+  .err {
+    color: var(--danger);
+  }
+  .muted {
+    color: var(--text-secondary);
+    max-width: 720px;
+  }
+  .editor {
+    max-width: 480px;
+    display: flex;
+    flex-direction: column;
+    gap: 0.6rem;
+    margin: 1rem 0;
+  }
+  .editor label {
+    display: flex;
+    flex-direction: column;
+    gap: 0.25rem;
+    font-size: 0.9rem;
+    color: var(--text-secondary);
+  }
+  .editor label.check {
+    flex-direction: row;
+    align-items: center;
+    gap: 0.5rem;
+    color: var(--text-primary);
+  }
+  .row {
+    display: flex;
+    gap: 0.5rem;
+  }
+  table {
+    width: 100%;
+    border-collapse: collapse;
+    margin-top: 1rem;
+  }
+  th,
+  td {
+    padding: 0.45rem 0.5rem;
+    border-bottom: 1px solid var(--border);
+    text-align: left;
+    font-size: 0.9rem;
+  }
+  .actions {
+    display: flex;
+    gap: 0.4rem;
+  }
+  .danger {
+    color: var(--danger);
+  }
+  .badge {
+    font-size: 0.7rem;
+    color: var(--text-secondary);
+    border: 1px solid var(--border);
+    border-radius: 4px;
+    padding: 0 0.3rem;
+  }
+</style>

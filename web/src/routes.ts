@@ -20,6 +20,7 @@ import WebChannels from './routes/WebChannels.svelte';
 import WebChannel from './routes/WebChannel.svelte';
 import SeriesDetail from './routes/SeriesDetail.svelte';
 import EpisodeDetail from './routes/EpisodeDetail.svelte';
+import SectionView from './routes/SectionView.svelte';
 import Search from './routes/Search.svelte';
 import Favorites from './routes/Favorites.svelte';
 import Dislikes from './routes/Dislikes.svelte';
@@ -31,6 +32,7 @@ import Admin from './routes/Admin.svelte';
 import AdminUsers from './routes/AdminUsers.svelte';
 import AdminInvites from './routes/AdminInvites.svelte';
 import AdminScanner from './routes/AdminScanner.svelte';
+import AdminSections from './routes/AdminSections.svelte';
 import AdminUnidentified from './routes/AdminUnidentified.svelte';
 import NotFound from './routes/NotFound.svelte';
 
@@ -47,6 +49,7 @@ export const routes: Record<string, ComponentType> = {
   '/music/genres/:id': GenreDetail,
   '/music/tracks': Tracks,
   '/music/videos': MusicVideos,
+  '/music/sections/:id': SectionView,
   '/queue': Queue,
   '/video': Video,
   '/video/movies': Movies,
@@ -56,6 +59,7 @@ export const routes: Record<string, ComponentType> = {
   '/video/web/:channel': WebChannel,
   '/video/series/:id': SeriesDetail,
   '/video/episodes/:id': EpisodeDetail,
+  '/video/sections/:id': SectionView,
   '/search': Search,
   '/favorites/tracks': Favorites,
   '/dislikes/tracks': Dislikes,
@@ -67,6 +71,7 @@ export const routes: Record<string, ComponentType> = {
   '/admin/users': AdminUsers,
   '/admin/invites': AdminInvites,
   '/admin/scanner': AdminScanner,
+  '/admin/sections': AdminSections,
   '/admin/unidentified': AdminUnidentified,
   '*': NotFound,
 };
