@@ -1,5 +1,6 @@
 <script lang="ts">
   import { onMount } from 'svelte';
+  import { clickOutside } from '../lib/clickOutside';
   import { api } from '../api/client';
   import type { Album, Track } from '../api/types';
   import { engine } from '../audio/engine';
@@ -112,7 +113,7 @@
         <div class="plwrap">
           <button on:click={togglePlMenu} disabled={!tracks.length}>В плейлист ▾</button>
           {#if showPlMenu}
-            <div class="plmenu card">
+            <div class="plmenu card" use:clickOutside={() => (showPlMenu = false)}>
               {#each playlists as p}<button on:click={() => addAllTo(p.id)}>{p.name}</button>{/each}
               <button on:click={startCreatePl}>+ Добавить плейлист</button>
             </div>
@@ -205,8 +206,5 @@
   }
   .plmenu button:hover {
     background: var(--bg-secondary);
-  }
-  .plmenu .muted {
-    padding: 0.4rem 0.5rem;
   }
 </style>

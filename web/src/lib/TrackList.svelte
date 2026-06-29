@@ -1,5 +1,6 @@
 <script lang="ts">
   import { createEventDispatcher } from 'svelte';
+  import { clickOutside } from './clickOutside';
   import { api } from '../api/client';
   import type { Track } from '../api/types';
   import { engine } from '../audio/engine';
@@ -167,7 +168,7 @@
           <td class="actions">
             <button class="link" on:click={() => toggleMenu(t.id)} aria-label="Действия">⋯</button>
             {#if openMenu === t.id}
-              <div class="menu card">
+              <div class="menu card" use:clickOutside={() => (openMenu = null)}>
                 <button on:click={() => play(i)}>Воспроизвести</button>
                 <button on:click={() => addQueue(t)}>В очередь</button>
                 <button on:click={() => playNext(t)}>После текущего</button>

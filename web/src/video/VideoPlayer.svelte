@@ -1,5 +1,6 @@
 <script lang="ts">
   import { onMount, onDestroy } from 'svelte';
+  import { clickOutside } from '../lib/clickOutside';
   import { api } from '../api/client';
   import { hotkeyContext, register } from '../stores/hotkeys';
   import { selectAudioTrack, nextChapterTime, prevChapterTime, type Chapter } from './tracks';
@@ -473,7 +474,7 @@
       </div>
 
       {#if showSettings}
-        <div class="settings card">
+        <div class="settings card" use:clickOutside={() => (showSettings = false)}>
           <label
             >Режим
             <select value={mode} on:change={onModeChange}>

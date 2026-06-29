@@ -114,9 +114,19 @@ func (s *Store) videoPlayURL(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusUnauthorized, "unauthorized", "session required")
 		return
 	}
+	mtype := chi.URLParam(r, "media_type")
 	id := chi.URLParam(r, "id")
 	exp := time.Now().Add(s.tokenTTL)
 	tok := signToken(s.secret, "video", id, exp)
+	// Build the scrubbing sprite in the background, in parallel with playback, so
+	// the timeline preview is ready by the time the user hovers.
+	if path, dur, err := s.videoPathAndDuration(context.Background(), mtype, id); err == nil {
+		go func() {
+			if _, gerr := s.thumbs.ensureSprite(context.Background(), mtype, id, path, dur); gerr != nil {
+				s.log.Warn("sprite pre-generation failed", "id", id, "error", gerr)
+			}
+		}()
+	}
 	writeJSON(w, http.StatusOK, map[string]interface{}{
 		"raw_url":    "/api/v1/video/raw/" + tok,
 		"hls_url":    "/api/v1/video/hls/" + tok + "/index.m3u8",

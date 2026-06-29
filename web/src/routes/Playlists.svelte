@@ -1,5 +1,6 @@
 <script lang="ts">
   import { onMount } from 'svelte';
+  import { clickOutside } from '../lib/clickOutside';
   import { api } from '../api/client';
 
   interface Playlist {
@@ -124,7 +125,7 @@
             aria-label="Действия">⋯</button
           >
           {#if openMenu === p.id}
-            <div class="menu card">
+            <div class="menu card" use:clickOutside={() => (openMenu = null)}>
               {#if p.shared}<button on:click={() => copyToMe(p.id)}>Добавить себе</button>{/if}
               <button on:click={() => downloadPl(p.id)}>Скачать</button>
             </div>

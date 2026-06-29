@@ -1,5 +1,6 @@
 <script lang="ts">
   import { onMount } from 'svelte';
+  import { clickOutside } from './clickOutside';
   import { player, EQ_BANDS } from '../stores/player';
   import { engine } from '../audio/engine';
   import { VOLUME_MIN, VOLUME_MAX } from '../audio/volume';
@@ -170,7 +171,7 @@
   </div>
 
   {#if showEq}
-    <div class="eq card">
+    <div class="eq card" use:clickOutside={() => (showEq = false)}>
       <label class="preset">
         Пресет
         <select value={currentPreset} on:change={onPreset}>
