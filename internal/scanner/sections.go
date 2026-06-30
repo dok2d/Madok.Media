@@ -52,3 +52,14 @@ func (e *Engine) sectionFor(path string) *sectionDir {
 	}
 	return nil
 }
+
+// musicSectionFor returns the id of the music section owning this path, or "" if
+// the path is unassigned or belongs to a video section. Used to tag tracks into
+// custom music sections (audiobooks/podcasts/clips) so they stay out of the
+// catalog; catalog tracks keep section_id NULL.
+func (e *Engine) musicSectionFor(path string) string {
+	if sec := e.sectionFor(path); sec != nil && sec.domain == "music" {
+		return sec.sectionID
+	}
+	return ""
+}
