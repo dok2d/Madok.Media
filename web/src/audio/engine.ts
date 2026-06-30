@@ -49,6 +49,7 @@ class AudioEngine {
   private crossfading = false;
   private primary: HTMLAudioElement | null = null;
   private secondary: HTMLAudioElement | null = null;
+  private radioEl: HTMLAudioElement | null = null; // standalone, not in the graph
   private eventID: string | null = null; // active listening_events id
   private lastReport = 0; // ms timestamp of last 5s report
   private pendingSeek = 0; // seek target applied once metadata loads (resume)
@@ -167,6 +168,7 @@ class AudioEngine {
   // ── Public actions ────────────────────────────────────────────────
 
   async playQueue(tracks: Track[], start = 0): Promise<void> {
+    this.stopRadio();
     player.update((s) => ({
       ...s,
       queue: tracks,
@@ -178,14 +180,19 @@ class AudioEngine {
     await this.loadActive(true);
   }
 
-  // playRadio streams a live internet-radio station. Unlike a queue it has no
-  // duration, history, prefetch or resume — it just plays the URL until stopped.
+  // playRadio streams a live internet-radio station. It plays through a dedicated
+  // <audio> element that is NOT wired into the Web Audio graph: cross-origin
+  // streams without CORS would otherwise be "tainted" and output silence through
+  // a MediaElementSource. No duration, history, prefetch or resume.
   async playRadio(name: string, url: string): Promise<void> {
     if (this.eventID) {
       completeListening(this.eventID, get(player).position);
       this.eventID = null;
     }
-    this.ensureGraph();
+    // Stop any queue playback on the decks.
+    this.activeDeck()?.el.pause();
+    if (this.eventID) this.eventID = null;
+
     const synthetic: Track = {
       id: 'radio:' + url,
       title: name,
@@ -201,13 +208,39 @@ class AudioEngine {
       liked: false,
       radio: { name, url },
     }));
-    const deck = this.activeDeck();
-    deck.el.src = url;
-    deck.el.load();
-    if (deck.gain) deck.gain.gain.value = 1;
-    this.prefetched = -1;
+
+    if (!this.radioEl) {
+      this.radioEl = new Audio();
+      this.radioEl.preload = 'none';
+      this.radioEl.addEventListener('playing', () =>
+        player.update((s) => ({ ...s, isPlaying: true })),
+      );
+      this.radioEl.addEventListener('pause', () => player.update((s) => ({ ...s, isPlaying: false })));
+    }
+    this.applyRadioVolume();
+    this.radioEl.src = url;
     this.updateMediaSession(synthetic);
-    await this.play();
+    try {
+      await this.radioEl.play();
+      player.update((s) => ({ ...s, isPlaying: true }));
+    } catch {
+      /* autoplay blocked until a gesture */
+    }
+  }
+
+  private applyRadioVolume(): void {
+    if (!this.radioEl) return;
+    const s = get(player);
+    this.radioEl.volume = s.muted ? 0 : Math.max(0, Math.min(1, s.volume / 100));
+  }
+
+  // stopRadio tears down radio playback when switching back to the queue.
+  private stopRadio(): void {
+    if (this.radioEl) {
+      this.radioEl.pause();
+      this.radioEl.removeAttribute('src');
+    }
+    if (get(player).radio) player.update((s) => ({ ...s, radio: null }));
   }
 
   async appendToQueue(tracks: Track[]): Promise<void> {
@@ -267,6 +300,15 @@ class AudioEngine {
   }
 
   async play(): Promise<void> {
+    if (get(player).radio) {
+      try {
+        await this.radioEl?.play();
+        player.update((s) => ({ ...s, isPlaying: true }));
+      } catch {
+        /* gesture required */
+      }
+      return;
+    }
     this.ensureGraph();
     await this.ctx?.resume();
     if (get(player).activeIndex < 0 && get(player).queue.length > 0) {
@@ -291,6 +333,11 @@ class AudioEngine {
   }
 
   pause(): void {
+    if (get(player).radio) {
+      this.radioEl?.pause();
+      player.update((s) => ({ ...s, isPlaying: false }));
+      return;
+    }
     this.activeDeck()?.el.pause();
     player.update((s) => ({ ...s, isPlaying: false }));
   }
@@ -334,6 +381,7 @@ class AudioEngine {
     persistVolume(vol);
     this.applyVolume(vol);
     this.applyEq(get(player).equalizer, vol);
+    this.applyRadioVolume();
   }
 
   changeVolume(delta: number): void {
@@ -346,6 +394,7 @@ class AudioEngine {
     if (this.master && this.ctx) {
       this.master.gain.value = s.muted ? masterGain(s.volume) : 0;
     }
+    this.applyRadioVolume();
   }
 
   setEqBand(index: number, db: number): void {
