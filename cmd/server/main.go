@@ -235,6 +235,7 @@ func main() {
 			r.Get("/api/v1/admin/scan/status", scannerHandler.Status)
 			r.Get("/api/v1/admin/scan/browse", scannerHandler.Browse)
 			r.Get("/api/v1/admin/scan/count", scannerHandler.Count)
+			r.Get("/api/v1/admin/scan/dirinfo", scannerHandler.DirInfo)
 			r.Get("/api/v1/admin/scan/items", scannerHandler.Items)
 			r.Post("/api/v1/admin/scan/purge", scannerHandler.Purge)
 			r.Post("/api/v1/admin/scan/start", scannerHandler.Start)

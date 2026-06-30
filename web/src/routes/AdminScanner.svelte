@@ -61,6 +61,7 @@
       await api.put('/admin/section-dir', { path: selectedPath, section_id: dirSectionId });
       await loadStatus();
       await loadSections();
+      await loadDirInfo();
       await alertModal(
         dirSectionId
           ? `Папка отнесена к разделу «${dest?.name ?? ''}». Идёт перенос на месте (без пересканирования) — прогресс в статусе сканера ниже.`
@@ -74,25 +75,30 @@
     }
   }
 
+  interface DirInfo {
+    audio_files: number;
+    audio_indexed: number;
+    video_files: number;
+    video_indexed: number;
+    section_id: string | null;
+  }
+  let dirInfo: DirInfo | null = null;
+
   async function pick(p: string) {
     selectedPath = selectedPath === p ? '' : p; // toggle off if re-clicked
     selectedCount = 0;
     dirSectionId = '';
-    if (selectedPath) {
-      try {
-        selectedCount = (
-          await api.get<{ count: number }>('/admin/scan/count', { path: selectedPath })
-        ).count;
-      } catch {
-        selectedCount = 0;
-      }
-      try {
-        dirSectionId =
-          (await api.get<{ section_id: string | null }>('/admin/section-dir', { path: selectedPath }))
-            .section_id ?? '';
-      } catch {
-        dirSectionId = '';
-      }
+    dirInfo = null;
+    if (selectedPath) await loadDirInfo();
+  }
+  async function loadDirInfo() {
+    if (!selectedPath) return;
+    try {
+      dirInfo = await api.get<DirInfo>('/admin/scan/dirinfo', { path: selectedPath });
+      dirSectionId = dirInfo.section_id ?? '';
+      selectedCount = dirInfo.audio_indexed + dirInfo.video_indexed;
+    } catch {
+      dirInfo = null;
     }
   }
   async function purge() {
@@ -112,6 +118,7 @@
     await alertModal(`Удалено записей: ${n}`);
     selectedCount = 0;
     await loadStatus();
+    await loadDirInfo();
   }
 
   async function loadStatus() {
@@ -189,38 +196,64 @@
     <p class="muted">Ошибок: {status.failed_count}</p>
 
     <div class="picker">
-      <p class="muted">
-        Папка: {selectedPath || 'вся медиатека'}
-        {#if selectedPath}
-          <button class="link" on:click={() => pick(selectedPath)}>сбросить</button>
-          <button class="link" on:click={() => start('all')} disabled={status.is_running}
-            >сканировать папку</button
-          >
-          {#if selectedCount > 0}
-            · в базе: {selectedCount}
-            <button class="link" on:click={() => (editingPath = selectedPath)}>редактировать мету</button>
-            <button class="link danger" on:click={purge}>вычистить базу по папке</button>
-          {/if}
-        {/if}
-      </p>
-      {#if selectedPath}
-        <p class="muted secassign">
-          Раздел этой папки:
-          <select bind:value={dirSectionId}>
-            <option value="">— не назначен —</option>
-            {#each sections as sec (sec.id)}
-              <option value={sec.id}>{sec.domain === 'music' ? '♪' : '🎬'} {sec.name}</option>
-            {/each}
-          </select>
-          <button class="link" on:click={assignSection} disabled={assignBusy}
-            >{assignBusy ? 'Перемещение…' : 'Переместить'}</button
-          >
-        </p>
-      {/if}
+      <!-- Left: directory chooser. Right: live info + all actions. -->
       <div class="tree">
         {#each roots as r (r.path)}
           <TreeNode name={r.name} path={r.path} {selectedPath} onSelect={pick} />
         {/each}
+      </div>
+
+      <div class="dirpanel">
+        {#if !selectedPath}
+          <p class="muted">Выберите директорию слева.</p>
+        {:else}
+          <div class="dphead">
+            <code class="dppath">{selectedPath}</code>
+            <button class="link" on:click={() => pick(selectedPath)}>сбросить</button>
+          </div>
+
+          {#if dirInfo}
+            <table class="counts">
+              <tbody>
+                <tr>
+                  <td>♪ Аудио</td>
+                  <td>{dirInfo.audio_indexed} / {dirInfo.audio_files}</td>
+                  <td class="muted">добавлено / на диске</td>
+                </tr>
+                <tr>
+                  <td>🎬 Видео</td>
+                  <td>{dirInfo.video_indexed} / {dirInfo.video_files}</td>
+                  <td class="muted">добавлено / на диске</td>
+                </tr>
+              </tbody>
+            </table>
+          {/if}
+
+          <label class="secassign">
+            Раздел этой папки:
+            <select bind:value={dirSectionId}>
+              <option value="">— не назначен —</option>
+              {#each sections as sec (sec.id)}
+                <option value={sec.id}>{sec.domain === 'music' ? '♪' : '🎬'} {sec.name}</option>
+              {/each}
+            </select>
+            <button on:click={assignSection} disabled={assignBusy}
+              >{assignBusy ? 'Перенос…' : 'Переместить'}</button
+            >
+          </label>
+
+          <div class="dpactions">
+            <button class="primary" on:click={() => start('all')} disabled={status.is_running}
+              >Сканировать в раздел</button
+            >
+            <button on:click={() => (editingPath = selectedPath)} disabled={selectedCount === 0}
+              >Редактировать мету</button
+            >
+            <button class="danger" on:click={purge} disabled={selectedCount === 0}
+              >Вычистить из базы</button
+            >
+          </div>
+        {/if}
       </div>
     </div>
 
@@ -300,6 +333,15 @@
   }
   .picker {
     margin: 0.5rem 0;
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 1rem;
+    align-items: start;
+  }
+  @media (max-width: 768px) {
+    .picker {
+      grid-template-columns: 1fr;
+    }
   }
   .tree {
     height: 55vh;
@@ -310,6 +352,47 @@
     border-radius: 6px;
     padding: 0.5rem;
     resize: vertical;
+  }
+  .dirpanel {
+    border: 1px solid var(--border);
+    border-radius: 6px;
+    padding: 0.75rem;
+    display: flex;
+    flex-direction: column;
+    gap: 0.75rem;
+  }
+  .dphead {
+    display: flex;
+    align-items: center;
+    gap: 0.5rem;
+    justify-content: space-between;
+  }
+  .dppath {
+    font-size: 0.8rem;
+    word-break: break-all;
+  }
+  .counts {
+    border-collapse: collapse;
+  }
+  .counts td {
+    padding: 0.2rem 0.6rem 0.2rem 0;
+    font-size: 0.9rem;
+  }
+  .secassign {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0.5rem;
+    font-size: 0.9rem;
+    color: var(--text-secondary);
+  }
+  .dpactions {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.5rem;
+  }
+  .danger {
+    color: var(--danger);
   }
   .link {
     border: none;

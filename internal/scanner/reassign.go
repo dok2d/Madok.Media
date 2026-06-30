@@ -3,6 +3,7 @@ package scanner
 import (
 	"context"
 	"fmt"
+	"path/filepath"
 )
 
 // ReassignPath re-parses the catalog rows under a directory IN PLACE after its
@@ -83,6 +84,51 @@ func (e *Engine) cleanOrphanContainers(ctx context.Context) {
 			return
 		}
 	}
+}
+
+// DirInfo summarises a directory for the admin tree's info panel: how many
+// audio/video files are on disk under it (recursively, honouring .empty/hidden)
+// and how many are already indexed in the DB, plus its current section.
+type DirInfo struct {
+	AudioFiles   int     `json:"audio_files"`
+	AudioIndexed int     `json:"audio_indexed"`
+	VideoFiles   int     `json:"video_files"`
+	VideoIndexed int     `json:"video_indexed"`
+	SectionID    *string `json:"section_id"`
+}
+
+func (e *Engine) DirInfo(ctx context.Context, dir string) (DirInfo, error) {
+	var di DirInfo
+	if !e.UnderAnyRoot(dir) {
+		return di, fmt.Errorf("path outside media roots")
+	}
+	// On-disk counts (reuses the .empty/hidden-aware walker).
+	files, err := walkWithEmptyFilter(dir, e.log)
+	if err != nil {
+		return di, err
+	}
+	for _, f := range files {
+		if isAudioFile(f.Path) {
+			di.AudioFiles++
+		} else if isVideoFile(f.Path) {
+			di.VideoFiles++
+		}
+	}
+	// Indexed counts.
+	like := escapeLike(filepath.ToSlash(dir)) + "/%"
+	p := filepath.ToSlash(dir)
+	_ = e.pool.QueryRow(ctx,
+		`SELECT count(*) FROM tracks WHERE deleted_at IS NULL AND (path=$1 OR path LIKE $2 ESCAPE '\')`,
+		p, like).Scan(&di.AudioIndexed)
+	_ = e.pool.QueryRow(ctx,
+		`SELECT count(*) FROM video_item WHERE deleted_at IS NULL AND (path=$1 OR path LIKE $2 ESCAPE '\')`,
+		p, like).Scan(&di.VideoIndexed)
+	// Current section assignment (exact dir).
+	var sid string
+	if err := e.pool.QueryRow(ctx, `SELECT section_id::text FROM section_dirs WHERE path=$1`, p).Scan(&sid); err == nil {
+		di.SectionID = &sid
+	}
+	return di, nil
 }
 
 // ReassignPathAsync runs ReassignPath as a background job, surfacing progress via
