@@ -173,8 +173,11 @@ func vttTime(sec float64) string {
 
 func (s *Store) videoPathAndDuration(ctx context.Context, mtype, id string) (string, float64, error) {
 	table := "movies"
-	if mtype == "episode" {
+	switch mtype {
+	case "episode":
 		table = "episodes"
+	case "item":
+		table = "video_item"
 	}
 	var path string
 	var dur *float64

@@ -235,9 +235,17 @@ func (s *Store) chapters(w http.ResponseWriter, r *http.Request) {
 	}
 	mtype := chi.URLParam(r, "media_type")
 	mid := chi.URLParam(r, "media_id")
-	rows, err := s.pool.Query(r.Context(),
-		`SELECT index, start_seconds, end_seconds FROM video_chapters
-		 WHERE media_type=$1 AND media_id=$2 ORDER BY index`, mtype, mid)
+	var rows pgx.Rows
+	var err error
+	if mtype == "item" {
+		rows, err = s.pool.Query(r.Context(),
+			`SELECT index, start_seconds, end_seconds FROM video_item_chapters
+			 WHERE item_id=$1 ORDER BY index`, mid)
+	} else {
+		rows, err = s.pool.Query(r.Context(),
+			`SELECT index, start_seconds, end_seconds FROM video_chapters
+			 WHERE media_type=$1 AND media_id=$2 ORDER BY index`, mtype, mid)
+	}
 	if err != nil {
 		writeErr(w, http.StatusInternalServerError, "db_error", err.Error())
 		return
@@ -286,8 +294,11 @@ func (s *Store) videoPath(ctx context.Context, id string) (string, string, error
 
 func (s *Store) videoPathByType(ctx context.Context, mtype, id string) (string, error) {
 	table := "movies"
-	if mtype == "episode" {
+	switch mtype {
+	case "episode":
 		table = "episodes"
+	case "item":
+		table = "video_item"
 	}
 	var path string
 	err := s.pool.QueryRow(ctx, `SELECT path FROM `+table+` WHERE id=$1 AND deleted_at IS NULL`, id).Scan(&path)

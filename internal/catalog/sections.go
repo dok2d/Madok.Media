@@ -36,13 +36,9 @@ func (s *Store) listSections(w http.ResponseWriter, r *http.Request) {
 		SELECT se.id, se.name, se.domain, se.display_type, se.content_type,
 		       se.auto_advance, se.shuffle, se.is_builtin, se.position,
 		       CASE
-		            WHEN se.content_type = 'series' AND se.is_builtin
-		                 THEN (SELECT count(*) FROM series sr WHERE sr.section_id = se.id OR sr.section_id IS NULL)
-		            WHEN se.content_type = 'series'
-		                 THEN (SELECT count(*) FROM series sr WHERE sr.section_id = se.id)
 		            WHEN se.domain = 'music' AND se.content_type <> 'clips'
 		                 THEN (SELECT count(*) FROM tracks t WHERE t.section_id = se.id AND t.deleted_at IS NULL)
-		            ELSE (SELECT count(*) FROM movies m WHERE m.section_id = se.id AND m.deleted_at IS NULL)
+		            ELSE (SELECT count(*) FROM video_item vi WHERE vi.section_id = se.id AND vi.deleted_at IS NULL)
 		       END AS item_count
 		FROM sections se
 		WHERE se.domain = $1
@@ -79,33 +75,6 @@ func (s *Store) getSection(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	if se.ContentType == "series" {
-		// The built-in Series section also shows untagged series (legacy / auto
-		// detected); custom series sections show only series tagged to them.
-		where := "WHERE section_id = $1"
-		if se.IsBuiltin {
-			where = "WHERE section_id = $1 OR section_id IS NULL"
-		}
-		rows, err := s.pool.Query(ctx,
-			`SELECT id, title, description, poster_path, created_at FROM series `+where+` ORDER BY title`, id)
-		if err != nil {
-			writeErr(w, http.StatusInternalServerError, "db_error", err.Error())
-			return
-		}
-		defer rows.Close()
-		out := []Series{}
-		for rows.Next() {
-			var se2 Series
-			if err := rows.Scan(&se2.ID, &se2.Title, &se2.Description, &se2.PosterPath, &se2.CreatedAt); err != nil {
-				writeErr(w, http.StatusInternalServerError, "db_error", err.Error())
-				return
-			}
-			out = append(out, se2)
-		}
-		writeJSON(w, http.StatusOK, map[string]interface{}{"section": se, "kind": "series", "items": out})
-		return
-	}
-
 	// Music sections (other than video clips) hold audio tracks.
 	if se.Domain == "music" && se.ContentType != "clips" {
 		rows, err := s.pool.Query(ctx, trackSelect+`
@@ -125,19 +94,21 @@ func (s *Store) getSection(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	rows, err := s.pool.Query(ctx, `SELECT id, title, year, genre_id, duration_seconds, description, poster_path, created_at
-		FROM movies WHERE section_id = $1 AND deleted_at IS NULL ORDER BY title`, id)
+	// Video section: top level is its containers (parent NULL) plus loose items
+	// (no container). The client drills into containers via /containers/{id}.
+	conts, err := s.videoContainers(ctx, id, nil)
 	if err != nil {
 		writeErr(w, http.StatusInternalServerError, "db_error", err.Error())
 		return
 	}
-	defer rows.Close()
-	movies, err := scanMovies(rows)
+	items, err := s.videoItems(ctx, id, nil)
 	if err != nil {
 		writeErr(w, http.StatusInternalServerError, "db_error", err.Error())
 		return
 	}
-	writeJSON(w, http.StatusOK, map[string]interface{}{"section": se, "kind": "movies", "items": movies})
+	writeJSON(w, http.StatusOK, map[string]interface{}{
+		"section": se, "kind": "video", "containers": conts, "items": items,
+	})
 }
 
 // ── Admin: section CRUD ────────────────────────────────────────────

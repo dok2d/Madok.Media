@@ -1,0 +1,162 @@
+package catalog
+
+import (
+	"context"
+	"net/http"
+
+	"github.com/go-chi/chi/v5"
+)
+
+// VideoContainer is a grouping node (series, season, channel, …).
+type VideoContainer struct {
+	ID       string  `json:"id"`
+	ParentID *string `json:"parent_id,omitempty"`
+	Level    int     `json:"level"`
+	Label    *string `json:"label,omitempty"`
+	Title    string  `json:"title"`
+	Ordinal  int     `json:"ordinal"`
+	CoverID  *string `json:"cover_id,omitempty"`
+}
+
+// VideoItem is a single playable video file.
+type VideoItem struct {
+	ID              string   `json:"id"`
+	ContainerID     *string  `json:"container_id,omitempty"`
+	Title           string   `json:"title"`
+	Ordinal         int      `json:"ordinal"`
+	Year            *int     `json:"year,omitempty"`
+	DurationSeconds *float64 `json:"duration_seconds,omitempty"`
+	PosterPath      *string  `json:"poster_path,omitempty"`
+	Description     *string  `json:"description,omitempty"`
+}
+
+// videoContainers returns containers of a section under parentID (nil = top).
+func (s *Store) videoContainers(ctx context.Context, sectionID string, parentID *string) ([]VideoContainer, error) {
+	where := "section_id=$1 AND parent_id IS NULL"
+	args := []interface{}{sectionID}
+	if parentID != nil {
+		where = "parent_id=$1"
+		args = []interface{}{*parentID}
+	}
+	rows, err := s.pool.Query(ctx,
+		`SELECT id, parent_id, level, label, title, ordinal, cover_id FROM video_container
+		 WHERE `+where+` ORDER BY ordinal, title`, args...)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := []VideoContainer{}
+	for rows.Next() {
+		var c VideoContainer
+		if err := rows.Scan(&c.ID, &c.ParentID, &c.Level, &c.Label, &c.Title, &c.Ordinal, &c.CoverID); err != nil {
+			return nil, err
+		}
+		out = append(out, c)
+	}
+	return out, nil
+}
+
+// videoItems returns items of a section under containerID (nil = loose/top).
+func (s *Store) videoItems(ctx context.Context, sectionID string, containerID *string) ([]VideoItem, error) {
+	where := "section_id=$1 AND container_id IS NULL"
+	args := []interface{}{sectionID}
+	if containerID != nil {
+		where = "container_id=$1"
+		args = []interface{}{*containerID}
+	}
+	rows, err := s.pool.Query(ctx,
+		`SELECT id, container_id, title, ordinal, year, duration_seconds, poster_path, description
+		 FROM video_item WHERE `+where+` AND deleted_at IS NULL ORDER BY ordinal, title`, args...)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := []VideoItem{}
+	for rows.Next() {
+		var v VideoItem
+		if err := rows.Scan(&v.ID, &v.ContainerID, &v.Title, &v.Ordinal, &v.Year, &v.DurationSeconds, &v.PosterPath, &v.Description); err != nil {
+			return nil, err
+		}
+		out = append(out, v)
+	}
+	return out, nil
+}
+
+// getContainer returns one container with its child containers and items.
+func (s *Store) getContainer(w http.ResponseWriter, r *http.Request) {
+	id := chi.URLParam(r, "id")
+	ctx := r.Context()
+	var c VideoContainer
+	var sectionID string
+	err := s.pool.QueryRow(ctx,
+		`SELECT id, section_id, parent_id, level, label, title, ordinal, cover_id FROM video_container WHERE id=$1`, id).
+		Scan(&c.ID, &sectionID, &c.ParentID, &c.Level, &c.Label, &c.Title, &c.Ordinal, &c.CoverID)
+	if err != nil {
+		writeErr(w, http.StatusNotFound, "not_found", "container not found")
+		return
+	}
+	children, _ := s.videoContainers(ctx, sectionID, &id)
+	items, _ := s.videoItems(ctx, sectionID, &id)
+	writeJSON(w, http.StatusOK, map[string]interface{}{
+		"container": c, "containers": children, "items": items,
+	})
+}
+
+// getItem returns one video item plus its embedded audio tracks (for the player).
+func (s *Store) getItem(w http.ResponseWriter, r *http.Request) {
+	id := chi.URLParam(r, "id")
+	ctx := r.Context()
+	var v VideoItem
+	err := s.pool.QueryRow(ctx,
+		`SELECT id, container_id, title, ordinal, year, duration_seconds, poster_path, description
+		 FROM video_item WHERE id=$1 AND deleted_at IS NULL`, id).
+		Scan(&v.ID, &v.ContainerID, &v.Title, &v.Ordinal, &v.Year, &v.DurationSeconds, &v.PosterPath, &v.Description)
+	if err != nil {
+		writeErr(w, http.StatusNotFound, "not_found", "item not found")
+		return
+	}
+	tracks, _ := s.itemAudioTracks(ctx, id)
+	// Adjacent items in the same container, for next/prev (auto-advance).
+	next := s.adjacentItem(ctx, id, true)
+	prev := s.adjacentItem(ctx, id, false)
+	writeJSON(w, http.StatusOK, map[string]interface{}{
+		"item": v, "audio_tracks": tracks, "next_id": next, "prev_id": prev,
+	})
+}
+
+func (s *Store) itemAudioTracks(ctx context.Context, itemID string) ([]VideoAudioTrack, error) {
+	rows, err := s.pool.Query(ctx,
+		`SELECT index, COALESCE(language,''), COALESCE(codec,''), is_default FROM video_streams
+		 WHERE item_id=$1 AND kind='audio' ORDER BY index`, itemID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := []VideoAudioTrack{}
+	for rows.Next() {
+		var t VideoAudioTrack
+		if err := rows.Scan(&t.Index, &t.Language, &t.Codec, &t.IsDefault); err != nil {
+			return nil, err
+		}
+		out = append(out, t)
+	}
+	return out, nil
+}
+
+// adjacentItem returns the next/previous item id within the same container
+// (ordered by ordinal,title); "" when there is none.
+func (s *Store) adjacentItem(ctx context.Context, id string, next bool) string {
+	cmp, order := "<", "DESC"
+	if next {
+		cmp, order = ">", "ASC"
+	}
+	var out string
+	_ = s.pool.QueryRow(ctx, `
+		WITH cur AS (SELECT container_id, ordinal, title FROM video_item WHERE id=$1)
+		SELECT vi.id FROM video_item vi, cur
+		WHERE vi.deleted_at IS NULL
+		  AND vi.container_id IS NOT DISTINCT FROM cur.container_id
+		  AND (vi.ordinal, vi.title) `+cmp+` (cur.ordinal, cur.title)
+		ORDER BY (vi.ordinal, vi.title) `+order+` LIMIT 1`, id).Scan(&out)
+	return out
+}

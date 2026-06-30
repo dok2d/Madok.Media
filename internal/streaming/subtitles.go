@@ -10,6 +10,7 @@ import (
 	"strings"
 
 	"github.com/go-chi/chi/v5"
+	"github.com/jackc/pgx/v5"
 )
 
 var subtitleExts = map[string]bool{".srt": true, ".vtt": true, ".ass": true}
@@ -34,9 +35,17 @@ func (s *Store) subtitleList(w http.ResponseWriter, r *http.Request) {
 	out := []subtitleEntry{}
 
 	// Embedded subtitle tracks recorded by the scanner.
-	rows, err := s.pool.Query(ctx,
-		`SELECT index, COALESCE(language,'und'), COALESCE(codec,'') FROM video_tracks
-		 WHERE media_type=$1 AND media_id=$2 AND kind='subtitle' ORDER BY index`, mtype, mid)
+	var rows pgx.Rows
+	var err error
+	if mtype == "item" {
+		rows, err = s.pool.Query(ctx,
+			`SELECT index, COALESCE(language,'und'), COALESCE(codec,'') FROM video_streams
+			 WHERE item_id=$1 AND kind='subtitle' ORDER BY index`, mid)
+	} else {
+		rows, err = s.pool.Query(ctx,
+			`SELECT index, COALESCE(language,'und'), COALESCE(codec,'') FROM video_tracks
+			 WHERE media_type=$1 AND media_id=$2 AND kind='subtitle' ORDER BY index`, mtype, mid)
+	}
 	if err == nil {
 		for rows.Next() {
 			var idx int

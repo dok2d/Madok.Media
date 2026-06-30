@@ -45,7 +45,52 @@ func (s *Store) search(w http.ResponseWriter, r *http.Request) {
 	if want("episode") {
 		out["episodes"], _ = s.searchEpisodes(ctx, q, limit)
 	}
+	if want("video") {
+		out["video_items"], _ = s.searchVideoItems(ctx, q, limit)
+		out["video_containers"], _ = s.searchVideoContainers(ctx, q, limit)
+	}
 	writeJSON(w, http.StatusOK, out)
+}
+
+// searchVideoItems / searchVideoContainers query the new unified video model.
+func (s *Store) searchVideoItems(ctx context.Context, q string, limit int) ([]VideoItem, error) {
+	rows, err := s.pool.Query(ctx, `
+		SELECT id, container_id, title, ordinal, year, duration_seconds, poster_path, description
+		FROM video_item, plainto_tsquery('russian', $1) AS query
+		WHERE deleted_at IS NULL AND search_tsv @@ query
+		ORDER BY ts_rank(search_tsv, query) DESC LIMIT $2`, q, limit)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := []VideoItem{}
+	for rows.Next() {
+		var v VideoItem
+		if err := rows.Scan(&v.ID, &v.ContainerID, &v.Title, &v.Ordinal, &v.Year, &v.DurationSeconds, &v.PosterPath, &v.Description); err != nil {
+			return nil, err
+		}
+		out = append(out, v)
+	}
+	return out, nil
+}
+
+func (s *Store) searchVideoContainers(ctx context.Context, q string, limit int) ([]VideoContainer, error) {
+	rows, err := s.pool.Query(ctx, `
+		SELECT id, parent_id, level, label, title, ordinal, cover_id FROM video_container
+		WHERE title ILIKE '%' || $1 || '%' ORDER BY title LIMIT $2`, q, limit)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := []VideoContainer{}
+	for rows.Next() {
+		var c VideoContainer
+		if err := rows.Scan(&c.ID, &c.ParentID, &c.Level, &c.Label, &c.Title, &c.Ordinal, &c.CoverID); err != nil {
+			return nil, err
+		}
+		out = append(out, c)
+	}
+	return out, nil
 }
 
 func (s *Store) searchArtists(ctx context.Context, q string, limit int) ([]Artist, error) {
