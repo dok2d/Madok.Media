@@ -9,6 +9,7 @@
   export let artistId: string | undefined = undefined;
   export let artistName: string | undefined = undefined;
   export let artists: ArtistRef[] | undefined = undefined;
+  export let year: number | undefined = undefined;
 
   $: names = artists && artists.length ? artists.map((a) => a.name).join(', ') : (artistName ?? '');
 </script>
@@ -19,8 +20,10 @@
       <span class="title">{title}</span>
     </div>
   </a>
-  {#if names}
-    <span class="below"><ArtistLinks {artists} {artistId} {artistName} muted /></span>
+  {#if names || year}
+    <span class="below">
+      {#if names}<ArtistLinks {artists} {artistId} {artistName} muted />{/if}{#if names && year} · {/if}{#if year}<span class="year">{year}</span>{/if}
+    </span>
   {/if}
 </div>
 

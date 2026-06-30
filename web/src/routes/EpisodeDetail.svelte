@@ -115,7 +115,7 @@
     title="Редактирование эпизода"
     fields={[
       { key: 'title', label: 'Название', value: title },
-      { key: 'description', label: 'Описание', value: description },
+      { key: 'description', label: 'Описание', value: description , type: 'textarea' },
     ]}
     on:save={save}
     on:close={() => (editing = false)}

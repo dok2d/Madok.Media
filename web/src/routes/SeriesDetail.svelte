@@ -15,12 +15,35 @@
   let error = '';
   $: isAdmin = $user?.role === 'admin';
   let editing = false;
+  let coverInput: HTMLInputElement;
+  let coverBust = 0; // cache-bust the cover <img> after upload
+  let hasCover = false;
+
+  async function uploadCover(e: Event) {
+    const file = (e.target as HTMLInputElement).files?.[0];
+    if (!file || !series) return;
+    const fd = new FormData();
+    fd.append('cover', file);
+    try {
+      const res = await fetch(`/api/v1/admin/series/${series.id}/cover`, {
+        method: 'POST',
+        credentials: 'include',
+        body: fd,
+      });
+      if (!res.ok) throw new Error('upload failed');
+      hasCover = true;
+      coverBust++;
+    } catch {
+      error = 'Не удалось загрузить обложку';
+    }
+  }
 
   onMount(async () => {
     try {
       const res = await api.get<{ series: Series; seasons: { number: number }[] }>('/series/' + params.id);
       series = res.series;
       seasons = res.seasons ?? [];
+      hasCover = !!res.series.poster_path;
     } catch (e) {
       error = (e as Error).message;
     }
@@ -62,15 +85,28 @@
 {#if error}<p class="err">{error}</p>{/if}
 {#if series}
   <div class="titlebar">
-    <h1>{series.title}</h1>
-    {#if isAdmin}
-      <div class="adminbtns">
-        <button on:click={() => (editing = true)}>Редактировать</button>
-        <button class="danger" on:click={remove}>Удалить</button>
-      </div>
+    {#if hasCover}
+      <img class="poster" src={`/api/v1/covers/${series.id}?size=512&v=${coverBust}`} alt="" />
     {/if}
+    <div class="meta">
+      <h1>{series.title}</h1>
+      {#if series.description}<p class="muted">{series.description}</p>{/if}
+      {#if isAdmin}
+        <div class="adminbtns">
+          <button on:click={() => (editing = true)}>Редактировать</button>
+          <button on:click={() => coverInput.click()}>Обложка…</button>
+          <button class="danger" on:click={remove}>Удалить</button>
+          <input
+            type="file"
+            accept="image/*"
+            bind:this={coverInput}
+            on:change={uploadCover}
+            style="display:none"
+          />
+        </div>
+      {/if}
+    </div>
   </div>
-  {#if series.description}<p class="muted">{series.description}</p>{/if}
   <h2>Сезоны</h2>
   {#each seasons as s (s.number)}
     <div class="season">
@@ -96,7 +132,7 @@
     title="Редактирование сериала"
     fields={[
       { key: 'title', label: 'Название', value: series.title ?? '' },
-      { key: 'description', label: 'Описание', value: series.description ?? '' },
+      { key: 'description', label: 'Описание', value: series.description ?? '' , type: 'textarea' },
     ]}
     on:save={save}
     on:close={() => (editing = false)}
@@ -109,16 +145,28 @@
   }
   .titlebar {
     display: flex;
-    align-items: center;
+    align-items: flex-start;
     gap: 1rem;
   }
   .titlebar h1 {
     margin: 0;
   }
+  .titlebar .meta {
+    flex: 1;
+    min-width: 0;
+  }
+  .poster {
+    width: 140px;
+    height: 200px;
+    border-radius: 8px;
+    object-fit: cover;
+    flex: 0 0 auto;
+  }
   .adminbtns {
-    margin-left: auto;
     display: flex;
     gap: 0.5rem;
+    flex-wrap: wrap;
+    margin-top: 0.5rem;
   }
   .danger {
     color: var(--danger);

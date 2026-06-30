@@ -11,15 +11,25 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 )
 
+// CoverSink stores uploaded cover art (admin series covers). *metadata.CoverStore
+// satisfies it; kept as an interface to avoid a catalog→metadata import cycle.
+type CoverSink interface {
+	Generate(id string, src []byte) error
+}
+
 // Store is the catalog data/HTTP layer.
 type Store struct {
-	pool *pgxpool.Pool
-	log  *slog.Logger
+	pool   *pgxpool.Pool
+	log    *slog.Logger
+	covers CoverSink // optional; set via SetCovers
 }
 
 func NewStore(pool *pgxpool.Pool, log *slog.Logger) *Store {
 	return &Store{pool: pool, log: log}
 }
+
+// SetCovers wires the cover store so admins can upload series cover art.
+func (s *Store) SetCovers(c CoverSink) { s.covers = c }
 
 const (
 	defaultLimit = 50

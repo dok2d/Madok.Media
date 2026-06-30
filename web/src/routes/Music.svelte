@@ -38,9 +38,9 @@
 
 <h1>Музыка</h1>
 
-{#if sections.length}
+{#if sections.filter((s) => !s.is_builtin).length}
   <div class="chips">
-    {#each sections as sec (sec.id)}
+    {#each sections.filter((s) => !s.is_builtin) as sec (sec.id)}
       <a class="chip" href={'#/music/sections/' + sec.id}>{sec.name} <span class="cnt">{sec.item_count}</span></a>
     {/each}
   </div>
@@ -72,6 +72,7 @@
           artistId={a.artist_id}
           artistName={a.artist_name}
           artists={a.artists}
+          year={a.year}
         />
       </div>
     {/each}

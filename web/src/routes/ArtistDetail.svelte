@@ -44,7 +44,7 @@
     <h2>Альбомы</h2>
     <div class="grid">
       {#each albums as a (a.id)}
-        <AlbumCard id={a.id} title={a.title} artistId={a.artist_id} artistName={a.artist_name} artists={a.artists} />
+        <AlbumCard id={a.id} title={a.title} artistId={a.artist_id} artistName={a.artist_name} artists={a.artists} year={a.year} />
       {/each}
     </div>
   {/if}

@@ -2,6 +2,7 @@ package catalog
 
 import (
 	"encoding/json"
+	"io"
 	"net/http"
 
 	"github.com/go-chi/chi/v5"
@@ -20,6 +21,7 @@ func (s *Store) AdminRoutes(r chi.Router) {
 	r.Delete("/api/v1/admin/episodes/{id}", s.adminDeleteEpisode)
 	r.Put("/api/v1/admin/series/{id}", s.adminEditSeries)
 	r.Delete("/api/v1/admin/series/{id}", s.adminDeleteSeries)
+	r.Post("/api/v1/admin/series/{id}/cover", s.adminSetSeriesCover)
 	r.Post("/api/v1/admin/cleanup", s.adminCleanup)
 	r.Get("/api/v1/admin/artist-no-split", s.adminListNoSplit)
 	r.Post("/api/v1/admin/artist-no-split", s.adminAddNoSplit)
@@ -430,6 +432,39 @@ func (s *Store) adminEditSeries(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]string{"status": "updated"})
+}
+
+// adminSetSeriesCover stores an uploaded cover image for a series. The image is
+// keyed by the series id in the cover store, so /api/v1/covers/{seriesID} serves
+// it (same id the UI already requests for series artwork).
+func (s *Store) adminSetSeriesCover(w http.ResponseWriter, r *http.Request) {
+	id := chi.URLParam(r, "id")
+	if s.covers == nil {
+		writeErr(w, http.StatusServiceUnavailable, "covers_disabled", "cover storage unavailable")
+		return
+	}
+	if err := r.ParseMultipartForm(16 << 20); err != nil {
+		writeErr(w, http.StatusBadRequest, "invalid_request", "expected multipart upload")
+		return
+	}
+	file, _, err := r.FormFile("cover")
+	if err != nil {
+		writeErr(w, http.StatusBadRequest, "invalid_request", "missing 'cover' file")
+		return
+	}
+	defer file.Close()
+	data, err := io.ReadAll(io.LimitReader(file, 16<<20))
+	if err != nil {
+		writeErr(w, http.StatusBadRequest, "io_error", err.Error())
+		return
+	}
+	if err := s.covers.Generate(id, data); err != nil {
+		writeErr(w, http.StatusBadRequest, "bad_image", err.Error())
+		return
+	}
+	// Mark the series as having a poster so listings know to show it.
+	_, _ = s.pool.Exec(r.Context(), `UPDATE series SET poster_path=$2, updated_at=now() WHERE id=$1`, id, id)
+	writeJSON(w, http.StatusOK, map[string]string{"status": "ok"})
 }
 
 // adminDeleteSeries removes a series and (via ON DELETE CASCADE) its seasons and

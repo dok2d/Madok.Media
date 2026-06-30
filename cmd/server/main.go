@@ -148,6 +148,7 @@ func main() {
 		log.Warn("cover store init failed; covers disabled", "error", err)
 	} else {
 		coverStore.Routes(router)
+		catalogStore.SetCovers(coverStore) // enable admin series cover uploads
 	}
 
 	// Playlists (stage 11) — require a session.

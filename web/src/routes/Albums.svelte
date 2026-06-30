@@ -31,7 +31,7 @@
 {#if error}<p class="err">{error}</p>{/if}
 <div class="grid">
   {#each albums as a (a.id)}
-    <AlbumCard id={a.id} title={a.title} artistId={a.artist_id} artistName={a.artist_name} artists={a.artists} />
+    <AlbumCard id={a.id} title={a.title} artistId={a.artist_id} artistName={a.artist_name} artists={a.artists} year={a.year} />
   {/each}
 </div>
 <Pager {page} limit={LIMIT} {total} on:page={onPage} />

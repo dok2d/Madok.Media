@@ -35,9 +35,9 @@
 <h1>Видео</h1>
 <p><a href="#/video/movies">Все фильмы</a> · <a href="#/video/series">Все сериалы</a> · <a href="#/video/web">Веб</a></p>
 
-{#if sections.length}
+{#if sections.filter((s) => !s.is_builtin).length}
   <div class="chips">
-    {#each sections as sec (sec.id)}
+    {#each sections.filter((s) => !s.is_builtin) as sec (sec.id)}
       <a class="chip" href={'#/video/sections/' + sec.id}>{sec.name} <span class="cnt">{sec.item_count}</span></a>
     {/each}
   </div>
