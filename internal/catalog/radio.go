@@ -1,8 +1,12 @@
 package catalog
 
 import (
+	"context"
 	"encoding/json"
+	"fmt"
+	"io"
 	"net/http"
+	"strconv"
 	"strings"
 	"time"
 
@@ -70,6 +74,86 @@ func (s *Store) addRadio(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, http.StatusOK, st)
+}
+
+// radioNowPlaying reads the live ICY "StreamTitle" (usually "Artist - Track")
+// from a station's stream and returns it. Looked up by station id (not an
+// arbitrary URL) to avoid turning the server into an SSRF proxy. Soft-fails to
+// an empty string — many streams carry no metadata, and it must never block the
+// UI.
+func (s *Store) radioNowPlaying(w http.ResponseWriter, r *http.Request) {
+	id := chi.URLParam(r, "id")
+	var streamURL string
+	if err := s.pool.QueryRow(r.Context(),
+		`SELECT stream_url FROM radio_stations WHERE id = $1`, id).Scan(&streamURL); err != nil {
+		writeErr(w, http.StatusNotFound, "not_found", "station not found")
+		return
+	}
+	title, _ := fetchICYTitle(r.Context(), streamURL)
+	writeJSON(w, http.StatusOK, map[string]string{"now_playing": title})
+}
+
+// fetchICYTitle connects to an Icecast/SHOUTcast stream, asks for inline
+// metadata (Icy-MetaData: 1), skips one audio chunk to the first metadata block
+// and parses StreamTitle out of it.
+func fetchICYTitle(ctx context.Context, streamURL string) (string, error) {
+	if !strings.HasPrefix(streamURL, "http://") && !strings.HasPrefix(streamURL, "https://") {
+		return "", fmt.Errorf("unsupported scheme")
+	}
+	ctx, cancel := context.WithTimeout(ctx, 8*time.Second)
+	defer cancel()
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, streamURL, nil)
+	if err != nil {
+		return "", err
+	}
+	req.Header.Set("Icy-MetaData", "1")
+	req.Header.Set("User-Agent", "Madok/1.0")
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		return "", err
+	}
+	defer resp.Body.Close()
+
+	metaint, err := strconv.Atoi(resp.Header.Get("icy-metaint"))
+	if err != nil || metaint <= 0 || metaint > 1<<20 {
+		return "", fmt.Errorf("no icy-metaint")
+	}
+	// Skip one audio chunk to reach the metadata block.
+	if _, err := io.CopyN(io.Discard, resp.Body, int64(metaint)); err != nil {
+		return "", err
+	}
+	lenByte := make([]byte, 1)
+	if _, err := io.ReadFull(resp.Body, lenByte); err != nil {
+		return "", err
+	}
+	mlen := int(lenByte[0]) * 16
+	if mlen == 0 {
+		return "", nil // no metadata this round
+	}
+	meta := make([]byte, mlen)
+	if _, err := io.ReadFull(resp.Body, meta); err != nil {
+		return "", err
+	}
+	return parseStreamTitle(string(meta)), nil
+}
+
+// parseStreamTitle extracts the value of StreamTitle='...' from an ICY metadata
+// block, e.g. "StreamTitle='Daft Punk - Around the World';StreamUrl='...';".
+func parseStreamTitle(meta string) string {
+	const key = "StreamTitle='"
+	i := strings.Index(meta, key)
+	if i < 0 {
+		return ""
+	}
+	rest := meta[i+len(key):]
+	end := strings.Index(rest, "';")
+	if end < 0 {
+		end = strings.IndexByte(rest, 0) // fall back to NUL padding
+		if end < 0 {
+			end = len(rest)
+		}
+	}
+	return strings.TrimRight(strings.TrimSpace(rest[:end]), "\x00")
 }
 
 // adminDeleteRadio removes a station (admin only).

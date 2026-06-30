@@ -70,7 +70,7 @@
     <div class="grid">
       {#each stations as st (st.id)}
         <div class="station" class:playing={nowUrl === st.stream_url}>
-          <button class="play" on:click={() => engine.playRadio(st.name, st.stream_url)}>
+          <button class="play" on:click={() => engine.playRadio(st.id, st.name, st.stream_url)}>
             <span class="ico">{nowUrl === st.stream_url ? '▶' : '📻'}</span>
             <span class="nm">{st.name}</span>
           </button>

@@ -21,7 +21,8 @@ export interface PlayerState {
   equalizer: number[]; // 10 band gains in dB
   replayGainMode: ReplayGainMode;
   liked: boolean; // whether the active track is favorited
-  radio: { name: string; url: string } | null; // live internet-radio stream, if any
+  // live internet-radio stream, if any; nowPlaying is the live ICY StreamTitle
+  radio: { id: string; name: string; url: string; nowPlaying?: string } | null;
 }
 
 export const EQ_BANDS = [31, 62, 125, 250, 500, 1000, 2000, 4000, 8000, 16000];

@@ -50,6 +50,7 @@ class AudioEngine {
   private primary: HTMLAudioElement | null = null;
   private secondary: HTMLAudioElement | null = null;
   private radioEl: HTMLAudioElement | null = null; // standalone, not in the graph
+  private radioMetaTimer: ReturnType<typeof setInterval> | null = null; // ICY metadata poll
   private eventID: string | null = null; // active listening_events id
   private lastReport = 0; // ms timestamp of last 5s report
   private pendingSeek = 0; // seek target applied once metadata loads (resume)
@@ -184,7 +185,7 @@ class AudioEngine {
   // <audio> element that is NOT wired into the Web Audio graph: cross-origin
   // streams without CORS would otherwise be "tainted" and output silence through
   // a MediaElementSource. No duration, history, prefetch or resume.
-  async playRadio(name: string, url: string): Promise<void> {
+  async playRadio(id: string, name: string, url: string): Promise<void> {
     if (this.eventID) {
       completeListening(this.eventID, get(player).position);
       this.eventID = null;
@@ -206,8 +207,9 @@ class AudioEngine {
       position: 0,
       duration: 0,
       liked: false,
-      radio: { name, url },
+      radio: { id, name, url },
     }));
+    this.startRadioMeta(id);
 
     if (!this.radioEl) {
       this.radioEl = new Audio();
@@ -234,8 +236,43 @@ class AudioEngine {
     this.radioEl.volume = s.muted ? 0 : Math.max(0, Math.min(1, s.volume / 100));
   }
 
+  // startRadioMeta polls the station's live ICY StreamTitle ("Artist - Track")
+  // and reflects it in player.radio.nowPlaying. Stations without metadata simply
+  // never populate it. Updates the Media Session so the OS shows the song too.
+  private startRadioMeta(id: string): void {
+    this.stopRadioMeta();
+    const poll = async () => {
+      try {
+        const { now_playing } = await api.get<{ now_playing: string }>(
+          `/radio/${id}/now-playing`,
+        );
+        const r = get(player).radio;
+        if (!r || r.id !== id) return; // station changed / stopped mid-flight
+        if ((r.nowPlaying ?? '') !== now_playing) {
+          player.update((s) => (s.radio ? { ...s, radio: { ...s.radio, nowPlaying: now_playing } } : s));
+          this.updateMediaSession({
+            id: 'radio:' + r.url,
+            title: now_playing || r.name,
+            artist_name: now_playing ? r.name : 'Радио',
+          } as Track);
+        }
+      } catch {
+        /* transient stream/network error — keep the last title */
+      }
+    };
+    void poll();
+    this.radioMetaTimer = setInterval(poll, 15000);
+  }
+  private stopRadioMeta(): void {
+    if (this.radioMetaTimer) {
+      clearInterval(this.radioMetaTimer);
+      this.radioMetaTimer = null;
+    }
+  }
+
   // stopRadio tears down radio playback when switching back to the queue.
   private stopRadio(): void {
+    this.stopRadioMeta();
     if (this.radioEl) {
       this.radioEl.pause();
       this.radioEl.removeAttribute('src');

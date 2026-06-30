@@ -17,6 +17,8 @@
   let showSleep = false; // sleep-timer popover
 
   $: track = $player.queue[$player.activeIndex] ?? null;
+  // Live ICY "Artist - Track" for the current radio station, if broadcast.
+  $: radioNow = $player.radio?.nowPlaying ?? '';
 
   // ── Sleep timer: pause audio + video after a chosen delay ──
   let sleepHandle: ReturnType<typeof setTimeout> | null = null;
@@ -134,7 +136,9 @@
       {/if}
       <div class="mnames">
         <div class="mtitle">{track?.title ?? 'Ничего не играет'}</div>
-        {#if track}
+        {#if $player.radio}
+          <div class="msub">{radioNow || 'Прямой эфир'}</div>
+        {:else if track}
           <div class="msub">
             <ArtistLinks artists={track.artists} artistId={track.artist_id} artistName={track.artist_name} muted />
           </div>
@@ -161,7 +165,11 @@
           <div class="title">{track.title}</div>
         {/if}
         <div class="sub">
-          <ArtistLinks artists={track.artists} artistId={track.artist_id} artistName={track.artist_name} />
+          {#if $player.radio}
+            {radioNow || 'Прямой эфир'}
+          {:else}
+            <ArtistLinks artists={track.artists} artistId={track.artist_id} artistName={track.artist_name} />
+          {/if}
         </div>
       </div>
       <button class="icon" class:on={$player.liked} title="Лайк (L)" on:click={() => engine.like()}>♥</button
