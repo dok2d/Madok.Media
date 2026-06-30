@@ -31,6 +31,7 @@ func (s *Store) Routes(r chi.Router) {
 	r.Get("/api/v1/users/me/resume/video/{type}/{id}", s.handleGetVideoResume)
 	r.Put("/api/v1/users/me/resume/video/{type}/{id}", s.handlePutVideoResume)
 	r.Post("/api/v1/episodes/{id}/watched", s.handleWatched)
+	r.Post("/api/v1/items/{id}/watched", s.handleWatchedItem)
 }
 
 func (s *Store) handleStart(w http.ResponseWriter, r *http.Request) {
@@ -127,6 +128,24 @@ func (s *Store) handleWatched(w http.ResponseWriter, r *http.Request) {
 	}
 	_ = json.NewDecoder(r.Body).Decode(&req)
 	if err := s.markWatched(r.Context(), uid(r), chi.URLParam(r, "id"), req.PositionSeconds); err != nil {
+		writeErr(w, http.StatusInternalServerError, "db_error", err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]string{"status": "watched"})
+}
+
+// handleWatchedItem marks a unified video item watched (new model).
+func (s *Store) handleWatchedItem(w http.ResponseWriter, r *http.Request) {
+	var req struct {
+		PositionSeconds float64 `json:"position_seconds"`
+	}
+	_ = json.NewDecoder(r.Body).Decode(&req)
+	_, err := s.pool.Exec(r.Context(), `
+		INSERT INTO watched_items (user_id, item_id, position_seconds, watched_at)
+		VALUES ($1, $2, $3, now())
+		ON CONFLICT (user_id, item_id) DO UPDATE SET position_seconds = EXCLUDED.position_seconds, watched_at = now()`,
+		uid(r), chi.URLParam(r, "id"), req.PositionSeconds)
+	if err != nil {
 		writeErr(w, http.StatusInternalServerError, "db_error", err.Error())
 		return
 	}

@@ -5,13 +5,13 @@
   import { hotkeyContext, register } from '../stores/hotkeys';
   import { selectAudioTrack, nextChapterTime, prevChapterTime, type Chapter } from './tracks';
   import { parseThumbnailVTT, thumbAt, type ThumbCue } from './thumbnails';
-  import { getVideoResume, putVideoResume, markWatched } from '../api/history';
+  import { getVideoResume, putVideoResume, markWatched, markWatchedItem } from '../api/history';
   import { player } from '../stores/player';
   import { engine } from '../audio/engine';
   import { push } from 'svelte-spa-router';
   import type HlsJs from 'hls.js';
 
-  export let mediaType: 'movie' | 'episode';
+  export let mediaType: 'movie' | 'episode' | 'item';
   export let mediaId: string;
   export let audioTracks: { index: number; language: string; is_default?: boolean }[] = [];
   export let langPriority: string[] = ['en'];
@@ -157,9 +157,14 @@
       lastReport = now;
       putVideoResume(mediaType, mediaId, absPos);
     }
-    if (!watchedSent && mediaType === 'episode' && absDur > 0 && absPos >= 0.9 * absDur) {
-      watchedSent = true;
-      markWatched(mediaId);
+    if (!watchedSent && absDur > 0 && absPos >= 0.9 * absDur) {
+      if (mediaType === 'episode') {
+        watchedSent = true;
+        markWatched(mediaId);
+      } else if (mediaType === 'item') {
+        watchedSent = true;
+        markWatchedItem(mediaId);
+      }
     }
   }
 

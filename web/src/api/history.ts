@@ -85,3 +85,8 @@ export function putVideoResume(type: string, id: string, positionSeconds: number
 export function markWatched(episodeId: string): void {
   void api.post(`/episodes/${episodeId}/watched`, {});
 }
+
+// markWatchedItem marks a unified video item watched (new model).
+export function markWatchedItem(itemId: string): void {
+  void api.post(`/items/${itemId}/watched`, {});
+}

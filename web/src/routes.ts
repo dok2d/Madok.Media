@@ -23,6 +23,8 @@ import WebChannel from './routes/WebChannel.svelte';
 import SeriesDetail from './routes/SeriesDetail.svelte';
 import EpisodeDetail from './routes/EpisodeDetail.svelte';
 import SectionView from './routes/SectionView.svelte';
+import ContainerView from './routes/ContainerView.svelte';
+import ItemDetail from './routes/ItemDetail.svelte';
 import Search from './routes/Search.svelte';
 import Favorites from './routes/Favorites.svelte';
 import Dislikes from './routes/Dislikes.svelte';
@@ -64,6 +66,8 @@ export const routes: Record<string, ComponentType> = {
   '/video/series/:id': SeriesDetail,
   '/video/episodes/:id': EpisodeDetail,
   '/video/sections/:id': SectionView,
+  '/video/containers/:id': ContainerView,
+  '/video/items/:id': ItemDetail,
   '/search': Search,
   '/favorites/tracks': Favorites,
   '/dislikes/tracks': Dislikes,

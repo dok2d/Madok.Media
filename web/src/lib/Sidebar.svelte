@@ -20,12 +20,7 @@
     { href: '#/music/genres', label: 'Жанры' },
     { href: '#/music/radio', label: 'Радио' },
   ];
-  const videoBase: Item[] = [
-    { href: '#/video', label: 'Главная' },
-    { href: '#/video/movies', label: 'Фильмы' },
-    { href: '#/video/series', label: 'Сериалы' },
-    { href: '#/video/web', label: 'Web' },
-  ];
+  const videoBase: Item[] = [{ href: '#/video', label: 'Главная' }];
 
   $: groups = [
     { title: 'Музыка', items: [...musicBase, ...musicSections] },

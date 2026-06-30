@@ -12,6 +12,7 @@
     id: '',
     name: '',
     domain: 'video',
+    parser: 'movie',
     display_type: 'grid',
     content_type: 'generic',
     auto_advance: false,
@@ -27,10 +28,15 @@
     table_preview: 'Таблица с превью',
     list: 'Список',
   };
+  const parserLabels: Record<string, string> = {
+    movie: 'Фильмы (папка = название (год))',
+    series: 'Сериалы (Сериал/Сезон/Серия)',
+    channel: 'Каналы (папка = канал)',
+    flat: 'Простой (каждый файл — элемент)',
+  };
   const contentLabels: Record<string, string> = {
-    generic: 'Обычный',
+    generic: 'Обычный (треки)',
     clips: 'Клипы (видео)',
-    series: 'Сериальный',
   };
 
   async function load() {
@@ -59,9 +65,6 @@
     form = blank();
   }
 
-  // Series sections are video-only.
-  $: if (form.content_type === 'series') form.domain = 'video';
-
   async function save() {
     if (!form.name?.trim()) {
       await alertModal('Укажите название раздела.');
@@ -70,6 +73,7 @@
     const body = {
       name: form.name,
       domain: form.domain,
+      parser: form.parser,
       display_type: form.display_type,
       content_type: form.content_type,
       auto_advance: form.auto_advance,
@@ -121,26 +125,32 @@
     <label>Название<input bind:value={form.name} /></label>
     <label>
       Область
-      <select bind:value={form.domain} disabled={!!form.id || form.content_type === 'series'}>
+      <select bind:value={form.domain} disabled={!!form.id}>
         <option value="video">Видео</option>
         <option value="music">Музыка</option>
       </select>
     </label>
+    {#if form.domain === 'video'}
+      <label>
+        Метод парсинга
+        <select bind:value={form.parser}>
+          {#each Object.entries(parserLabels) as [v, l]}<option value={v}>{l}</option>{/each}
+        </select>
+      </label>
+    {:else}
+      <label>
+        Тип контента
+        <select bind:value={form.content_type}>
+          {#each Object.entries(contentLabels) as [v, l]}<option value={v}>{l}</option>{/each}
+        </select>
+      </label>
+    {/if}
     <label>
       Тип отображения
       <select bind:value={form.display_type}>
         {#each Object.entries(displayLabels) as [v, l]}<option value={v}>{l}</option>{/each}
       </select>
     </label>
-    <label>
-      Тип контента
-      <select bind:value={form.content_type} disabled={form.is_builtin}>
-        {#each Object.entries(contentLabels) as [v, l]}<option value={v}>{l}</option>{/each}
-      </select>
-    </label>
-    {#if form.content_type === 'series'}
-      <p class="hint">Сериальный раздел: содержимое назначенных папок парсится как сериал/сезоны/эпизоды (только видео).</p>
-    {/if}
     <label class="check"><input type="checkbox" bind:checked={form.auto_advance} /> Автоматическое переключение</label>
     {#if form.auto_advance}
       <label class="check"><input type="checkbox" bind:checked={form.shuffle} /> В случайном порядке</label>
@@ -163,7 +173,7 @@
         <td>{s.name}{#if s.is_builtin} <span class="badge">встроенный</span>{/if}</td>
         <td>{s.domain === 'music' ? 'Музыка' : 'Видео'}</td>
         <td>{displayLabels[s.display_type] ?? s.display_type}</td>
-        <td>{s.content_type === 'series' ? 'Сериалы' : (contentLabels[s.content_type] ?? s.content_type)}</td>
+        <td>{s.domain === 'video' ? (parserLabels[s.parser ?? 'movie'] ?? s.parser) : (contentLabels[s.content_type] ?? s.content_type)}</td>
         <td>{s.auto_advance ? (s.shuffle ? 'да (случайно)' : 'да') : '—'}</td>
         <td>{s.item_count}</td>
         <td class="actions">

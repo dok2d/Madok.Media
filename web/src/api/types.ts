@@ -22,11 +22,33 @@ export interface Section {
   domain: 'music' | 'video';
   display_type: 'grid' | 'list' | 'tiles' | 'table_preview';
   content_type: 'generic' | 'series' | 'clips';
+  parser?: 'flat' | 'movie' | 'series' | 'channel';
   auto_advance: boolean;
   shuffle: boolean;
   is_builtin: boolean;
   position: number;
   item_count: number;
+}
+
+export interface VideoContainer {
+  id: string;
+  parent_id?: string;
+  level: number;
+  label?: string;
+  title: string;
+  ordinal: number;
+  cover_id?: string;
+}
+
+export interface VideoItem {
+  id: string;
+  container_id?: string;
+  title: string;
+  ordinal: number;
+  year?: number;
+  duration_seconds?: number;
+  poster_path?: string;
+  description?: string;
 }
 
 export interface ArtistRef {

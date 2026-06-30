@@ -14,6 +14,7 @@ type Section struct {
 	ID          string `json:"id"`
 	Name        string `json:"name"`
 	Domain      string `json:"domain"`
+	Parser      string `json:"parser"`
 	DisplayType string `json:"display_type"`
 	ContentType string `json:"content_type"`
 	AutoAdvance bool   `json:"auto_advance"`
@@ -33,7 +34,7 @@ func (s *Store) listSections(w http.ResponseWriter, r *http.Request) {
 		domain = "video"
 	}
 	rows, err := s.pool.Query(r.Context(), `
-		SELECT se.id, se.name, se.domain, se.display_type, se.content_type,
+		SELECT se.id, se.name, se.domain, se.parser, se.display_type, se.content_type,
 		       se.auto_advance, se.shuffle, se.is_builtin, se.position,
 		       CASE
 		            WHEN se.domain = 'music' AND se.content_type <> 'clips'
@@ -51,7 +52,7 @@ func (s *Store) listSections(w http.ResponseWriter, r *http.Request) {
 	out := []Section{}
 	for rows.Next() {
 		var se Section
-		if err := rows.Scan(&se.ID, &se.Name, &se.Domain, &se.DisplayType, &se.ContentType,
+		if err := rows.Scan(&se.ID, &se.Name, &se.Domain, &se.Parser, &se.DisplayType, &se.ContentType,
 			&se.AutoAdvance, &se.Shuffle, &se.IsBuiltin, &se.Position, &se.ItemCount); err != nil {
 			writeErr(w, http.StatusInternalServerError, "db_error", err.Error())
 			return
@@ -67,9 +68,9 @@ func (s *Store) getSection(w http.ResponseWriter, r *http.Request) {
 	id := chi.URLParam(r, "id")
 	ctx := r.Context()
 	var se Section
-	err := s.pool.QueryRow(ctx, `SELECT id, name, domain, display_type, content_type, auto_advance, shuffle, is_builtin, position
+	err := s.pool.QueryRow(ctx, `SELECT id, name, domain, parser, display_type, content_type, auto_advance, shuffle, is_builtin, position
 		FROM sections WHERE id = $1`, id).
-		Scan(&se.ID, &se.Name, &se.Domain, &se.DisplayType, &se.ContentType, &se.AutoAdvance, &se.Shuffle, &se.IsBuiltin, &se.Position)
+		Scan(&se.ID, &se.Name, &se.Domain, &se.Parser, &se.DisplayType, &se.ContentType, &se.AutoAdvance, &se.Shuffle, &se.IsBuiltin, &se.Position)
 	if err != nil {
 		writeErr(w, http.StatusNotFound, "not_found", "section not found")
 		return
@@ -116,6 +117,7 @@ func (s *Store) getSection(w http.ResponseWriter, r *http.Request) {
 type sectionInput struct {
 	Name        string `json:"name"`
 	Domain      string `json:"domain"`
+	Parser      string `json:"parser"`
 	DisplayType string `json:"display_type"`
 	ContentType string `json:"content_type"`
 	AutoAdvance bool   `json:"auto_advance"`
@@ -125,6 +127,7 @@ type sectionInput struct {
 
 var validDisplay = map[string]bool{"grid": true, "list": true, "tiles": true, "table_preview": true}
 var validContent = map[string]bool{"generic": true, "series": true, "clips": true}
+var validParser = map[string]bool{"flat": true, "movie": true, "series": true, "channel": true}
 
 func (in *sectionInput) normalize() {
 	in.Name = strings.TrimSpace(in.Name)
@@ -136,6 +139,9 @@ func (in *sectionInput) normalize() {
 	}
 	if !validContent[in.ContentType] {
 		in.ContentType = "generic"
+	}
+	if !validParser[in.Parser] {
+		in.Parser = "movie"
 	}
 }
 
@@ -156,9 +162,9 @@ func (s *Store) adminCreateSection(w http.ResponseWriter, r *http.Request) {
 	}
 	var id string
 	err := s.pool.QueryRow(r.Context(), `
-		INSERT INTO sections (name, domain, display_type, content_type, auto_advance, shuffle, position)
-		VALUES ($1,$2,$3,$4,$5,$6,$7) RETURNING id`,
-		in.Name, in.Domain, in.DisplayType, in.ContentType, in.AutoAdvance, in.Shuffle, in.Position).Scan(&id)
+		INSERT INTO sections (name, domain, parser, display_type, content_type, auto_advance, shuffle, position)
+		VALUES ($1,$2,$3,$4,$5,$6,$7,$8) RETURNING id`,
+		in.Name, in.Domain, in.Parser, in.DisplayType, in.ContentType, in.AutoAdvance, in.Shuffle, in.Position).Scan(&id)
 	if err != nil {
 		writeErr(w, http.StatusInternalServerError, "db_error", err.Error())
 		return
@@ -178,13 +184,11 @@ func (s *Store) adminUpdateSection(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusBadRequest, "invalid_request", "name required")
 		return
 	}
-	// Built-in sections may be renamed/restyled but keep their content type.
 	ct, err := s.pool.Exec(r.Context(), `
-		UPDATE sections SET name=$1, display_type=$2,
-			content_type = CASE WHEN is_builtin THEN content_type ELSE $3 END,
-			auto_advance=$4, shuffle=$5, position=$6
-		WHERE id=$7`,
-		in.Name, in.DisplayType, in.ContentType, in.AutoAdvance, in.Shuffle, in.Position, id)
+		UPDATE sections SET name=$1, parser=$2, display_type=$3, content_type=$4,
+			auto_advance=$5, shuffle=$6, position=$7
+		WHERE id=$8`,
+		in.Name, in.Parser, in.DisplayType, in.ContentType, in.AutoAdvance, in.Shuffle, in.Position, id)
 	if err != nil {
 		writeErr(w, http.StatusInternalServerError, "db_error", err.Error())
 		return
