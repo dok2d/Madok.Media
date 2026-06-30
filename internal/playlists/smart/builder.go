@@ -49,8 +49,10 @@ func Build(rs RuleSet, userID string) (string, []any, error) {
 		cond = "TRUE"
 	}
 
+	// Smart playlists only draw from the music catalog — tracks in custom
+	// sections (audiobooks/podcasts/clips) are excluded.
 	where := fmt.Sprintf(
-		"t.deleted_at IS NULL AND (%s) AND NOT EXISTS (SELECT 1 FROM dislikes d WHERE d.user_id=%s AND d.track_id=t.id)",
+		"t.deleted_at IS NULL AND t.section_id IS NULL AND (%s) AND NOT EXISTS (SELECT 1 FROM dislikes d WHERE d.user_id=%s AND d.track_id=t.id)",
 		cond, uid)
 
 	order := buildSort(rs.Sort, rs.SortOrder, uid)

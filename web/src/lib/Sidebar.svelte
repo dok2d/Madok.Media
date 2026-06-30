@@ -15,8 +15,7 @@
     { href: '#/music', label: 'Главная' },
     { href: '#/music/artists', label: 'Исполнители' },
     { href: '#/music/albums', label: 'Альбомы' },
-    { href: '#/music/tracks', label: 'Треки' },
-    { href: '#/music/videos', label: 'Клипы' },
+    { href: '#/music/tracks', label: 'Все треки' },
     { href: '#/music/genres', label: 'Жанры' },
     { href: '#/music/radio', label: 'Радио' },
   ];

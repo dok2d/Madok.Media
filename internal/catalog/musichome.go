@@ -47,13 +47,13 @@ func (s *Store) topGenres(ctx context.Context, uid string) ([]string, []genreHom
 		WITH plays AS (
 			SELECT t.genre_id gid, count(*) n
 			FROM listening_events le JOIN tracks t ON t.id = le.track_id
-			WHERE le.user_id = $1 AND t.genre_id IS NOT NULL
+			WHERE le.user_id = $1 AND t.genre_id IS NOT NULL AND t.section_id IS NULL
 			GROUP BY t.genre_id
 		),
 		likes AS (
 			SELECT t.genre_id gid, count(*) n
 			FROM favorites f JOIN tracks t ON t.id = f.track_id
-			WHERE f.user_id = $1 AND t.genre_id IS NOT NULL
+			WHERE f.user_id = $1 AND t.genre_id IS NOT NULL AND t.section_id IS NULL
 			GROUP BY t.genre_id
 		)
 		SELECT g.id, g.name
@@ -80,7 +80,7 @@ func (s *Store) topGenres(ctx context.Context, uid string) ([]string, []genreHom
 	if len(ranked) == 0 {
 		fb, err := s.pool.Query(ctx, `
 			SELECT g.id, g.name FROM genres g
-			JOIN albums al ON al.genre_id = g.id
+			JOIN albums al ON al.genre_id = g.id AND EXISTS (SELECT 1 FROM tracks t WHERE t.album_id = al.id AND t.section_id IS NULL AND t.deleted_at IS NULL)
 			GROUP BY g.id, g.name
 			ORDER BY count(al.id) DESC
 			LIMIT $1`, maxGenres)
@@ -103,7 +103,7 @@ func (s *Store) topGenres(ctx context.Context, uid string) ([]string, []genreHom
 			SELECT al.id, al.title, al.artist_id, ar.name, al.year, al.genre_id, al.cover_path, al.description, al.created_at,
 				`+albumArtistsAgg+`
 			FROM albums al LEFT JOIN artists ar ON ar.id = al.artist_id
-			WHERE al.genre_id = $1
+			WHERE al.genre_id = $1 AND EXISTS (SELECT 1 FROM tracks t WHERE t.album_id = al.id AND t.section_id IS NULL AND t.deleted_at IS NULL)
 			ORDER BY al.created_at DESC, al.title
 			LIMIT $2`, g.id, albumsPerGenre)
 		if err != nil {
@@ -166,7 +166,7 @@ func (s *Store) playlistOfDay(ctx context.Context, uid string, genreIDs []string
 func (s *Store) generatePlaylistOfDay(ctx context.Context, uid string, genreIDs []string, size int) ([]string, error) {
 	rows, err := s.pool.Query(ctx, `
 		SELECT t.id::text FROM tracks t
-		WHERE t.deleted_at IS NULL
+		WHERE t.deleted_at IS NULL AND t.section_id IS NULL
 		  AND NOT EXISTS (SELECT 1 FROM dislikes d WHERE d.track_id = t.id AND d.user_id = $1)
 		  AND (
 		      cardinality($2::uuid[]) = 0

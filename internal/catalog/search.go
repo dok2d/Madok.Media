@@ -96,7 +96,7 @@ func (s *Store) searchVideoContainers(ctx context.Context, q string, limit int) 
 func (s *Store) searchArtists(ctx context.Context, q string, limit int) ([]Artist, error) {
 	rows, err := s.pool.Query(ctx, `
 		SELECT id, name, sort_name, bio, created_at FROM artists, plainto_tsquery('russian', $1) AS query
-		WHERE search_tsv @@ query ORDER BY ts_rank(search_tsv, query) DESC LIMIT $2`, q, limit)
+		WHERE search_tsv @@ query AND EXISTS (SELECT 1 FROM tracks t WHERE t.section_id IS NULL AND t.deleted_at IS NULL AND (t.artist_id = artists.id OR EXISTS (SELECT 1 FROM track_artists ta WHERE ta.artist_id = artists.id AND ta.track_id = t.id))) ORDER BY ts_rank(search_tsv, query) DESC LIMIT $2`, q, limit)
 	if err != nil {
 		return nil, err
 	}
@@ -117,7 +117,7 @@ func (s *Store) searchAlbums(ctx context.Context, q string, limit int) ([]Album,
 		SELECT al.id, al.title, al.artist_id, ar.name, al.year, al.genre_id, al.cover_path, al.description, al.created_at,
 			(SELECT COALESCE(json_agg(json_build_object('id', ar3.id, 'name', ar3.name) ORDER BY aa.position), '[]') FROM album_artists aa JOIN artists ar3 ON ar3.id = aa.artist_id WHERE aa.album_id = al.id)
 		FROM albums al LEFT JOIN artists ar ON ar.id = al.artist_id, plainto_tsquery('russian', $1) AS query
-		WHERE al.search_tsv @@ query ORDER BY ts_rank(al.search_tsv, query) DESC LIMIT $2`, q, limit)
+		WHERE al.search_tsv @@ query AND EXISTS (SELECT 1 FROM tracks t WHERE t.album_id = al.id AND t.section_id IS NULL AND t.deleted_at IS NULL) ORDER BY ts_rank(al.search_tsv, query) DESC LIMIT $2`, q, limit)
 	if err != nil {
 		return nil, err
 	}
@@ -127,7 +127,7 @@ func (s *Store) searchAlbums(ctx context.Context, q string, limit int) ([]Album,
 
 func (s *Store) searchTracks(ctx context.Context, q, uid string, limit int) ([]Track, error) {
 	rows, err := s.pool.Query(ctx, trackSelect+`, plainto_tsquery('russian', $1) AS query
-		WHERE t.deleted_at IS NULL AND t.search_tsv @@ query
+		WHERE t.deleted_at IS NULL AND t.section_id IS NULL AND t.search_tsv @@ query
 		  AND NOT EXISTS (SELECT 1 FROM dislikes d WHERE d.track_id = t.id AND d.user_id = $2)
 		ORDER BY ts_rank(t.search_tsv, query) DESC LIMIT $3`, q, uid, limit)
 	if err != nil {
@@ -251,7 +251,7 @@ func (s *Store) sectionRecentAdded(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusOK, map[string]interface{}{"data": out})
 		return
 	}
-	rows, err := s.pool.Query(ctx, trackSelect+` WHERE t.deleted_at IS NULL ORDER BY t.created_at DESC LIMIT $1`, limit)
+	rows, err := s.pool.Query(ctx, trackSelect+` WHERE t.deleted_at IS NULL AND t.section_id IS NULL ORDER BY t.created_at DESC LIMIT $1`, limit)
 	if err != nil {
 		writeErr(w, http.StatusInternalServerError, "db_error", err.Error())
 		return
@@ -267,7 +267,7 @@ func (s *Store) sectionRecentPlayed(w http.ResponseWriter, r *http.Request) {
 	rows, err := s.pool.Query(r.Context(), trackSelect+`
 		JOIN (SELECT track_id, max(started_at) AS last FROM listening_events WHERE user_id=$1 GROUP BY track_id) le
 		  ON le.track_id = t.id
-		WHERE t.deleted_at IS NULL ORDER BY le.last DESC LIMIT $2`, uid, limit)
+		WHERE t.deleted_at IS NULL AND t.section_id IS NULL ORDER BY le.last DESC LIMIT $2`, uid, limit)
 	if err != nil {
 		writeErr(w, http.StatusInternalServerError, "db_error", err.Error())
 		return
@@ -283,7 +283,7 @@ func (s *Store) sectionMostPlayed(w http.ResponseWriter, r *http.Request) {
 	rows, err := s.pool.Query(r.Context(), trackSelect+`
 		JOIN (SELECT track_id, count(*) AS plays FROM listening_events WHERE user_id=$1 AND completed=true GROUP BY track_id) le
 		  ON le.track_id = t.id
-		WHERE t.deleted_at IS NULL ORDER BY le.plays DESC LIMIT $2`, uid, limit)
+		WHERE t.deleted_at IS NULL AND t.section_id IS NULL ORDER BY le.plays DESC LIMIT $2`, uid, limit)
 	if err != nil {
 		writeErr(w, http.StatusInternalServerError, "db_error", err.Error())
 		return
@@ -308,7 +308,7 @@ func (s *Store) sectionRandom(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusOK, map[string]interface{}{"data": out})
 		return
 	}
-	rows, err := s.pool.Query(ctx, trackSelect+` WHERE t.deleted_at IS NULL ORDER BY random() LIMIT $1`, limit)
+	rows, err := s.pool.Query(ctx, trackSelect+` WHERE t.deleted_at IS NULL AND t.section_id IS NULL ORDER BY random() LIMIT $1`, limit)
 	if err != nil {
 		writeErr(w, http.StatusInternalServerError, "db_error", err.Error())
 		return

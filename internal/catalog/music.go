@@ -10,6 +10,14 @@ import (
 	"github.com/go-chi/chi/v5"
 )
 
+// Catalog isolation: the music catalog (Artists/Albums/Genres/Tracks, the music
+// home, playlist-of-day, generated playlists, search) only includes tracks NOT
+// assigned to a custom music section (section_id IS NULL). Custom sections
+// (audiobooks/podcasts/clips) are excluded from the catalog and shown only in
+// their own section.
+const catalogAlbumFilter = ` AND EXISTS (SELECT 1 FROM tracks t WHERE t.album_id = al.id AND t.section_id IS NULL AND t.deleted_at IS NULL)`
+const catalogArtistFilter = ` AND EXISTS (SELECT 1 FROM tracks t WHERE t.section_id IS NULL AND t.deleted_at IS NULL AND (t.artist_id = artists.id OR EXISTS (SELECT 1 FROM track_artists ta WHERE ta.artist_id = artists.id AND ta.track_id = t.id)))`
+
 var artistSort = map[string]string{"name": "sort_name", "recently_added": "created_at", "": "sort_name"}
 var albumSort = map[string]string{"title": "title", "year": "year", "recently_added": "created_at", "": "title"}
 var trackSort = map[string]string{"title": "t.title", "recently_added": "t.created_at", "bpm": "t.bpm", "": "t.title"}
@@ -25,6 +33,7 @@ func (s *Store) listArtists(w http.ResponseWriter, r *http.Request) {
 		args = append(args, p.q)
 		where += fmt.Sprintf(" AND search_tsv @@ plainto_tsquery('russian', $%d)", len(args))
 	}
+	where += catalogArtistFilter
 
 	var total int64
 	if err := s.pool.QueryRow(ctx, "SELECT count(*) FROM artists "+where, args...).Scan(&total); err != nil {
@@ -72,7 +81,7 @@ func (s *Store) getArtist(w http.ResponseWriter, r *http.Request) {
 // tracksByArtist returns tracks where the artist is any of the credited artists.
 func (s *Store) tracksByArtist(ctx context.Context, artistID, uid string) ([]Track, error) {
 	rows, err := s.pool.Query(ctx, trackSelect+`
-		WHERE t.deleted_at IS NULL
+		WHERE t.deleted_at IS NULL AND t.section_id IS NULL
 		  AND t.id IN (SELECT track_id FROM track_artists WHERE artist_id = $1)
 		  AND NOT EXISTS (SELECT 1 FROM dislikes d WHERE d.track_id = t.id AND d.user_id = $2)
 		ORDER BY al.title NULLS LAST, t.disc_no NULLS FIRST, t.track_no NULLS FIRST, t.title`, artistID, uid)
@@ -88,7 +97,7 @@ func (s *Store) albumsByArtist(ctx context.Context, artistID string) ([]Album, e
 		SELECT al.id, al.title, al.artist_id, ar.name, al.year, al.genre_id, al.cover_path, al.description, al.created_at,
 			(SELECT COALESCE(json_agg(json_build_object('id', ar3.id, 'name', ar3.name) ORDER BY aa.position), '[]') FROM album_artists aa JOIN artists ar3 ON ar3.id = aa.artist_id WHERE aa.album_id = al.id)
 		FROM albums al LEFT JOIN artists ar ON ar.id = al.artist_id
-		WHERE al.id IN (SELECT album_id FROM album_artists WHERE artist_id = $1)
+		WHERE al.id IN (SELECT album_id FROM album_artists WHERE artist_id = $1)`+catalogAlbumFilter+`
 		ORDER BY al.year NULLS LAST, al.title`, artistID)
 	if err != nil {
 		return nil, err
@@ -125,6 +134,7 @@ func (s *Store) listAlbums(w http.ResponseWriter, r *http.Request) {
 		args = append(args, p.q)
 		where += fmt.Sprintf(" AND al.search_tsv @@ plainto_tsquery('russian', $%d)", len(args))
 	}
+	where += catalogAlbumFilter
 
 	var total int64
 	if err := s.pool.QueryRow(ctx, "SELECT count(*) FROM albums al "+where, args...).Scan(&total); err != nil {
@@ -208,7 +218,7 @@ func (s *Store) listTracks(w http.ResponseWriter, r *http.Request) {
 	ctx := r.Context()
 	q := r.URL.Query()
 
-	where := "WHERE t.deleted_at IS NULL"
+	where := "WHERE t.deleted_at IS NULL AND t.section_id IS NULL"
 	args := []interface{}{}
 	if v := q.Get("artist_id"); v != "" {
 		args = append(args, v)
@@ -282,7 +292,9 @@ func (s *Store) getTrack(w http.ResponseWriter, r *http.Request) {
 // ── Genres ─────────────────────────────────────────────────────────
 
 func (s *Store) listGenres(w http.ResponseWriter, r *http.Request) {
-	rows, err := s.pool.Query(r.Context(), `SELECT id, name FROM genres ORDER BY name`)
+	rows, err := s.pool.Query(r.Context(), `SELECT id, name FROM genres g
+		WHERE EXISTS (SELECT 1 FROM tracks t WHERE t.genre_id = g.id AND t.section_id IS NULL AND t.deleted_at IS NULL)
+		ORDER BY name`)
 	if err != nil {
 		writeErr(w, http.StatusInternalServerError, "db_error", err.Error())
 		return
@@ -313,7 +325,7 @@ func (s *Store) getGenre(w http.ResponseWriter, r *http.Request) {
 		SELECT al.id, al.title, al.artist_id, ar.name, al.year, al.genre_id, al.cover_path, al.description, al.created_at,
 			(SELECT COALESCE(json_agg(json_build_object('id', ar3.id, 'name', ar3.name) ORDER BY aa.position), '[]') FROM album_artists aa JOIN artists ar3 ON ar3.id = aa.artist_id WHERE aa.album_id = al.id)
 		FROM albums al LEFT JOIN artists ar ON ar.id = al.artist_id
-		WHERE al.genre_id = $1 ORDER BY ar.name NULLS LAST, al.year NULLS LAST, al.title`, id)
+		WHERE al.genre_id = $1`+catalogAlbumFilter+` ORDER BY ar.name NULLS LAST, al.year NULLS LAST, al.title`, id)
 	var albums []Album
 	if err == nil {
 		albums, _ = scanAlbums(albRows)
@@ -321,7 +333,7 @@ func (s *Store) getGenre(w http.ResponseWriter, r *http.Request) {
 	}
 
 	trkRows, err := s.pool.Query(ctx, trackSelect+`
-		WHERE t.deleted_at IS NULL AND t.genre_id = $1
+		WHERE t.deleted_at IS NULL AND t.section_id IS NULL AND t.genre_id = $1
 		  AND NOT EXISTS (SELECT 1 FROM dislikes d WHERE d.track_id = t.id AND d.user_id = $2)
 		ORDER BY ar.name NULLS LAST, al.title NULLS LAST, t.disc_no NULLS FIRST, t.track_no NULLS FIRST, t.title`,
 		id, userID(r))
