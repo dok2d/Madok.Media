@@ -1,0 +1,1 @@
+ALTER TABLE series DROP COLUMN IF EXISTS section_id;

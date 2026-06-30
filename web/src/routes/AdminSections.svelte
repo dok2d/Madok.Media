@@ -30,6 +30,7 @@
   const contentLabels: Record<string, string> = {
     generic: 'Обычный',
     clips: 'Клипы (видео)',
+    series: 'Сериальный',
   };
 
   async function load() {
@@ -57,6 +58,9 @@
     editingId = '';
     form = blank();
   }
+
+  // Series sections are video-only.
+  $: if (form.content_type === 'series') form.domain = 'video';
 
   async function save() {
     if (!form.name?.trim()) {
@@ -117,7 +121,7 @@
     <label>Название<input bind:value={form.name} /></label>
     <label>
       Область
-      <select bind:value={form.domain} disabled={!!form.id}>
+      <select bind:value={form.domain} disabled={!!form.id || form.content_type === 'series'}>
         <option value="video">Видео</option>
         <option value="music">Музыка</option>
       </select>
@@ -130,11 +134,13 @@
     </label>
     <label>
       Тип контента
-      <select bind:value={form.content_type} disabled={form.content_type === 'series'}>
-        {#if form.content_type === 'series'}<option value="series">Сериалы (встроенный)</option>{/if}
+      <select bind:value={form.content_type} disabled={form.is_builtin}>
         {#each Object.entries(contentLabels) as [v, l]}<option value={v}>{l}</option>{/each}
       </select>
     </label>
+    {#if form.content_type === 'series'}
+      <p class="hint">Сериальный раздел: содержимое назначенных папок парсится как сериал/сезоны/эпизоды (только видео).</p>
+    {/if}
     <label class="check"><input type="checkbox" bind:checked={form.auto_advance} /> Автоматическое переключение</label>
     {#if form.auto_advance}
       <label class="check"><input type="checkbox" bind:checked={form.shuffle} /> В случайном порядке</label>

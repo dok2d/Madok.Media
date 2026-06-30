@@ -671,6 +671,22 @@ func (e *Engine) runScan(parentCtx context.Context, opts ScanOpts) error {
 			e.log.Warn("section assignment recompute failed", "table", tbl, "error", err)
 		}
 	}
+	// Series have no path of their own — resolve their section from any episode's
+	// path, but only to series-type sections (a series folder assigned to a
+	// non-series section keeps the default Сериалы).
+	if _, err := e.pool.Exec(parentCtx, `
+		UPDATE series s SET section_id = (
+			SELECT sd.section_id
+			FROM episodes e
+			JOIN seasons se ON se.id = e.season_id
+			JOIN section_dirs sd ON e.path LIKE sd.path || '/%'
+			JOIN sections sec ON sec.id = sd.section_id AND sec.content_type = 'series'
+			WHERE se.series_id = s.id
+			ORDER BY length(sd.path) DESC
+			LIMIT 1
+		)`); err != nil {
+		e.log.Warn("series section recompute failed", "error", err)
+	}
 
 	// Record completion time once per run, keyed on the scan kind.
 	e.mu.Lock()

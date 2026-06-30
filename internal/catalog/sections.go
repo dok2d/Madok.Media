@@ -36,7 +36,10 @@ func (s *Store) listSections(w http.ResponseWriter, r *http.Request) {
 		SELECT se.id, se.name, se.domain, se.display_type, se.content_type,
 		       se.auto_advance, se.shuffle, se.is_builtin, se.position,
 		       CASE
-		            WHEN se.content_type = 'series' THEN (SELECT count(*) FROM series)
+		            WHEN se.content_type = 'series' AND se.is_builtin
+		                 THEN (SELECT count(*) FROM series sr WHERE sr.section_id = se.id OR sr.section_id IS NULL)
+		            WHEN se.content_type = 'series'
+		                 THEN (SELECT count(*) FROM series sr WHERE sr.section_id = se.id)
 		            WHEN se.domain = 'music' AND se.content_type <> 'clips'
 		                 THEN (SELECT count(*) FROM tracks t WHERE t.section_id = se.id AND t.deleted_at IS NULL)
 		            ELSE (SELECT count(*) FROM movies m WHERE m.section_id = se.id AND m.deleted_at IS NULL)
@@ -77,7 +80,14 @@ func (s *Store) getSection(w http.ResponseWriter, r *http.Request) {
 	}
 
 	if se.ContentType == "series" {
-		rows, err := s.pool.Query(ctx, `SELECT id, title, description, poster_path, created_at FROM series ORDER BY title`)
+		// The built-in Series section also shows untagged series (legacy / auto
+		// detected); custom series sections show only series tagged to them.
+		where := "WHERE section_id = $1"
+		if se.IsBuiltin {
+			where = "WHERE section_id = $1 OR section_id IS NULL"
+		}
+		rows, err := s.pool.Query(ctx,
+			`SELECT id, title, description, poster_path, created_at FROM series `+where+` ORDER BY title`, id)
 		if err != nil {
 			writeErr(w, http.StatusInternalServerError, "db_error", err.Error())
 			return
@@ -169,9 +179,9 @@ func (s *Store) adminCreateSection(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusBadRequest, "invalid_request", "name required")
 		return
 	}
-	// Only one built-in Series section exists; admins create generic/clips.
+	// Series-type sections are only meaningful for video.
 	if in.ContentType == "series" {
-		in.ContentType = "generic"
+		in.Domain = "video"
 	}
 	var id string
 	err := s.pool.QueryRow(r.Context(), `
@@ -291,6 +301,21 @@ func (s *Store) applySectionDirs(ctx context.Context) error {
 			)`); err != nil {
 			return err
 		}
+	}
+	// Series resolve their section from their episodes' paths (series-type
+	// sections only).
+	if _, err := s.pool.Exec(ctx, `
+		UPDATE series s SET section_id = (
+			SELECT sd.section_id
+			FROM episodes e
+			JOIN seasons se ON se.id = e.season_id
+			JOIN section_dirs sd ON e.path LIKE sd.path || '/%'
+			JOIN sections sec ON sec.id = sd.section_id AND sec.content_type = 'series'
+			WHERE se.series_id = s.id
+			ORDER BY length(sd.path) DESC
+			LIMIT 1
+		)`); err != nil {
+		return err
 	}
 	return nil
 }

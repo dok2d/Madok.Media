@@ -487,7 +487,12 @@ func (e *Engine) insertEpisode(ctx context.Context, fi *FileInfo) error {
 		epTitle = filenameWithoutExt(fi.Path)
 	}
 
-	seriesID, err := e.upsertSeries(ctx, si.Title)
+	// Tag the series with the folder's section when it's a series-type section.
+	sectionID := ""
+	if sec := e.sectionFor(fi.Path); sec != nil && sec.contentType == "series" {
+		sectionID = sec.sectionID
+	}
+	seriesID, err := e.upsertSeries(ctx, si.Title, sectionID)
 	if err != nil {
 		return fmt.Errorf("upsert series for %s: %w", fi.Path, err)
 	}
@@ -565,12 +570,16 @@ func (e *Engine) updateVideo(ctx context.Context, mediaType, mediaID string, fi 
 	return nil
 }
 
-func (e *Engine) upsertSeries(ctx context.Context, title string) (string, error) {
+// upsertSeries creates/updates a series. sectionID (may be "") tags it to a
+// custom series-type section so it shows under that section instead of the
+// default "Сериалы".
+func (e *Engine) upsertSeries(ctx context.Context, title, sectionID string) (string, error) {
 	var id string
 	err := e.pool.QueryRow(ctx, `
-		INSERT INTO series (title) VALUES ($1)
-		ON CONFLICT (title) DO UPDATE SET title = EXCLUDED.title
-		RETURNING id`, title).Scan(&id)
+		INSERT INTO series (title, section_id) VALUES ($1, NULLIF($2,'')::uuid)
+		ON CONFLICT (title) DO UPDATE SET title = EXCLUDED.title,
+			section_id = COALESCE(NULLIF($2,'')::uuid, series.section_id)
+		RETURNING id`, title, sectionID).Scan(&id)
 	if err != nil {
 		return "", fmt.Errorf("upsert series: %w", err)
 	}
