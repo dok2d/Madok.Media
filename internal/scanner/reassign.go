@@ -1,0 +1,116 @@
+package scanner
+
+import (
+	"context"
+	"fmt"
+)
+
+// ReassignPath re-parses the catalog rows under a directory IN PLACE after its
+// section assignment changed — no rescan, no ffprobe, no cross-table moves. For
+// each video_item it re-resolves the section and re-runs that section's parser
+// (recomputing container/ordinal); audio tracks just get their section_id
+// retagged. Items that fall out of every section are soft-deleted. Scoped to the
+// folder, so a video move never touches unrelated audio and vice-versa.
+func (e *Engine) ReassignPath(ctx context.Context, dir string) error {
+	e.sections = e.loadSectionDirs(ctx)
+	like := escapeLike(dir) + "/%"
+
+	// ── Video items ──
+	rows, err := e.pool.Query(ctx, `SELECT id, path FROM video_item WHERE path = $1 OR path LIKE $2 ESCAPE '\'`, dir, like)
+	if err != nil {
+		return fmt.Errorf("reassign: load video items: %w", err)
+	}
+	type vi struct{ id, path string }
+	var items []vi
+	for rows.Next() {
+		var v vi
+		if err := rows.Scan(&v.id, &v.path); err == nil {
+			items = append(items, v)
+		}
+	}
+	rows.Close()
+
+	for i, v := range items {
+		sec := e.sectionFor(v.path)
+		if sec == nil || sec.domain != "video" {
+			// No longer in a video section → hide it.
+			_, _ = e.pool.Exec(ctx, `UPDATE video_item SET deleted_at = now(), updated_at = now() WHERE id = $1`, v.id)
+			continue
+		}
+		pv := ParseVideo(sec.parser, v.path, sec.path)
+		containerID, cerr := e.upsertContainers(ctx, sec.sectionID, pv.Containers)
+		if cerr != nil {
+			e.log.Warn("reassign: container upsert failed", "path", v.path, "error", cerr)
+			continue
+		}
+		if _, err := e.pool.Exec(ctx, `
+			UPDATE video_item SET section_id = $2, container_id = $3, ordinal = $4,
+				deleted_at = NULL, updated_at = now() WHERE id = $1`,
+			v.id, sec.sectionID, containerID, pv.Ordinal); err != nil {
+			e.log.Warn("reassign: item update failed", "path", v.path, "error", err)
+		}
+		if len(items) > 0 {
+			e.mu.Lock()
+			e.progress = float32(i+1) / float32(len(items)) * 100.0
+			e.mu.Unlock()
+		}
+	}
+
+	// ── Audio tracks: retag section_id scoped to this folder ──
+	if _, err := e.pool.Exec(ctx, `
+		UPDATE tracks t SET section_id = (
+			SELECT sd.section_id FROM section_dirs sd
+			WHERE t.path LIKE sd.path || '/%'
+			ORDER BY length(sd.path) DESC LIMIT 1
+		) WHERE t.path = $1 OR t.path LIKE $2 ESCAPE '\'`, dir, like); err != nil {
+		e.log.Warn("reassign: track retag failed", "error", err)
+	}
+
+	e.cleanOrphanContainers(ctx)
+	return nil
+}
+
+// cleanOrphanContainers removes containers that hold neither items nor child
+// containers (left behind after a re-parse moved items elsewhere).
+func (e *Engine) cleanOrphanContainers(ctx context.Context) {
+	// Iterate bottom-up a few times so multi-level orphans collapse.
+	for i := 0; i < 4; i++ {
+		tag, err := e.pool.Exec(ctx, `
+			DELETE FROM video_container c
+			WHERE NOT EXISTS (SELECT 1 FROM video_item vi WHERE vi.container_id = c.id AND vi.deleted_at IS NULL)
+			  AND NOT EXISTS (SELECT 1 FROM video_container ch WHERE ch.parent_id = c.id)`)
+		if err != nil || tag.RowsAffected() == 0 {
+			return
+		}
+	}
+}
+
+// ReassignPathAsync runs ReassignPath as a background job, surfacing progress via
+// the scan status so the admin UI can show it. No-op if a scan/move is running.
+func (e *Engine) ReassignPathAsync(parent context.Context, dir string) bool {
+	e.mu.Lock()
+	if e.isRunning {
+		e.mu.Unlock()
+		return false
+	}
+	e.isRunning = true
+	e.currentRoot = "перенос"
+	e.progress = 0
+	e.mu.Unlock()
+
+	go func() {
+		ctx := context.WithoutCancel(parent)
+		defer func() {
+			e.mu.Lock()
+			e.isRunning = false
+			e.currentRoot = ""
+			e.progress = 100.0
+			e.mu.Unlock()
+			_ = e.persistScanState(ctx, "", false, 100.0)
+		}()
+		if err := e.ReassignPath(ctx, dir); err != nil {
+			e.log.Error("reassign failed", "dir", dir, "error", err)
+		}
+	}()
+	return true
+}

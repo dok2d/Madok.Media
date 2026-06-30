@@ -48,46 +48,24 @@
       sections = [];
     }
   }
-  // Apply the chosen section to the selected directory. For most sections this
-  // just re-tags the already-scanned movies/tracks in place (no rescan). Moving
-  // into the Series section is a cross-table change (movies → episodes), which a
-  // re-tag can't do — so we purge the folder's rows and rescan, letting the
-  // scanner reclassify the files as a series.
+  // Apply the chosen section to the selected directory. The backend re-parses
+  // the rows under this folder IN PLACE (no rescan, no ffprobe): a video move
+  // recomputes containers/ordinals, audio is retagged. Progress shows on the
+  // scan status below.
   let assignBusy = false;
   async function assignSection() {
     if (!selectedPath || assignBusy) return;
     const dest = sections.find((s) => s.id === dirSectionId);
-    const needsRescan = dest?.content_type === 'series';
-
-    if (needsRescan) {
-      const ok = await confirmModal(
-        `Папка будет отнесена к разделу «${dest?.name}». Записи по этой папке (${selectedCount}) будут пересозданы сканированием как сериал — это единственный способ превратить фильмы в эпизоды. Продолжить?`,
-        { ok: 'Переместить и сканировать' },
-      );
-      if (!ok) return;
-    }
-
     assignBusy = true;
     try {
       await api.put('/admin/section-dir', { path: selectedPath, section_id: dirSectionId });
-      if (needsRescan) {
-        await api.post(
-          '/admin/scan/purge?' + new URLSearchParams({ path: selectedPath, hard: 'true' }).toString(),
-        );
-        await api.post('/admin/scan/start?' + new URLSearchParams({ path: selectedPath }).toString());
-        await loadStatus();
-        await loadSections();
-        await alertModal(
-          `Запущено пересканирование папки как «${dest?.name}». Следите за прогрессом в статусе сканера ниже — эпизоды появятся в Сериалах по завершении.`,
-        );
-      } else {
-        await loadSections();
-        await alertModal(
-          dirSectionId
-            ? `Готово: папка отнесена к разделу «${dest?.name ?? ''}». Перетегировано записей в базе: ${selectedCount} (без пересканирования).`
-            : 'Готово: раздел снят с папки.',
-        );
-      }
+      await loadStatus();
+      await loadSections();
+      await alertModal(
+        dirSectionId
+          ? `Папка отнесена к разделу «${dest?.name ?? ''}». Идёт перенос на месте (без пересканирования) — прогресс в статусе сканера ниже.`
+          : 'Раздел снят с папки. Идёт пересчёт.',
+      );
     } catch (e) {
       error = (e as Error).message;
       await alertModal('Не удалось переместить: ' + (e as Error).message);

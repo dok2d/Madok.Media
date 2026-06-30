@@ -279,7 +279,13 @@ func (s *Store) adminSetSectionDir(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	if err := s.applySectionDirs(ctx); err != nil {
+	// Re-parse only the rows under this folder, in place (no rescan/ffprobe): a
+	// video move recomputes containers/ordinals, audio gets retagged. Runs in the
+	// background with progress on the scan status. Falls back to the table-wide
+	// recompute if no reindexer is wired.
+	if s.reindexer != nil {
+		s.reindexer.ReassignPathAsync(ctx, req.Path)
+	} else if err := s.applySectionDirs(ctx); err != nil {
 		writeErr(w, http.StatusInternalServerError, "db_error", err.Error())
 		return
 	}

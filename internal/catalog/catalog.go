@@ -3,6 +3,7 @@
 package catalog
 
 import (
+	"context"
 	"encoding/json"
 	"log/slog"
 	"net/http"
@@ -17,11 +18,19 @@ type CoverSink interface {
 	Generate(id string, src []byte) error
 }
 
+// Reindexer re-parses the catalog rows under a directory in place after its
+// section assignment changed. *scanner.Engine satisfies it; kept as an interface
+// to avoid a catalog→scanner import dependency.
+type Reindexer interface {
+	ReassignPathAsync(ctx context.Context, dir string) bool
+}
+
 // Store is the catalog data/HTTP layer.
 type Store struct {
-	pool   *pgxpool.Pool
-	log    *slog.Logger
-	covers CoverSink // optional; set via SetCovers
+	pool      *pgxpool.Pool
+	log       *slog.Logger
+	covers    CoverSink // optional; set via SetCovers
+	reindexer Reindexer // optional; set via SetReindexer
 }
 
 func NewStore(pool *pgxpool.Pool, log *slog.Logger) *Store {
@@ -30,6 +39,9 @@ func NewStore(pool *pgxpool.Pool, log *slog.Logger) *Store {
 
 // SetCovers wires the cover store so admins can upload series cover art.
 func (s *Store) SetCovers(c CoverSink) { s.covers = c }
+
+// SetReindexer wires the scanner so directory→section changes re-parse in place.
+func (s *Store) SetReindexer(r Reindexer) { s.reindexer = r }
 
 const (
 	defaultLimit = 50

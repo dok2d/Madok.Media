@@ -227,6 +227,7 @@ func main() {
 		if coverStore != nil {
 			engine.SetCoverSink(coverStore) // extract embedded album art on scan
 		}
+		catalogStore.SetReindexer(engine) // dir→section changes re-parse in place
 		scannerHandler := scanner.NewHandler(engine, log)
 		router.Group(func(r chi.Router) {
 			r.Use(authHandler.RequireAuth)
