@@ -180,7 +180,7 @@
             <td class="muted">
               <ArtistLinks artists={t.artists} artistId={t.artist_id} artistName={t.artist_name} />
             </td>
-            <td class="muted">
+            <td class="muted col-album">
               {#if t.album_id}<a href={'#/music/albums/' + t.album_id}>{t.album_title ?? ''}</a
                 >{:else}{t.album_title ?? ''}{/if}
             </td>
@@ -291,10 +291,28 @@
   }
   .actions {
     position: relative;
-    width: 2rem;
+    width: 2.5rem;
+    text-align: right;
+  }
+  .actions .link {
+    padding: 0.3rem 0.4rem;
+    font-size: 1.1rem;
+    line-height: 1;
   }
   .muted {
     color: var(--text-secondary);
+  }
+  /* Narrow screens / TV: drop the album column so the table never overflows. */
+  @media (max-width: 640px) {
+    .col-album {
+      display: none;
+    }
+    .tl td {
+      padding: 0.45rem 0.4rem;
+    }
+    .dur {
+      width: 3rem;
+    }
   }
   .link {
     border: none;

@@ -267,7 +267,7 @@
   /* Grid view */
   .pls.grid {
     display: grid;
-    grid-template-columns: repeat(auto-fill, minmax(180px, 1fr));
+    grid-template-columns: repeat(auto-fill, minmax(160px, 1fr));
     gap: 1rem;
   }
   .pls.grid .pl {
@@ -299,6 +299,13 @@
     position: absolute;
     top: 6px;
     right: 6px;
+  }
+  .pls.grid .actions .link {
+    background: rgba(0, 0, 0, 0.5);
+    color: #fff;
+    border-radius: 6px;
+    padding: 0.15rem 0.4rem;
+    line-height: 1;
   }
   .pl[draggable='true'] {
     cursor: grab;

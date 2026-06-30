@@ -1,7 +1,6 @@
 <script lang="ts">
   import { onMount } from 'svelte';
   import { push } from 'svelte-spa-router';
-  import { theme, setTheme, type Theme } from '../stores/theme';
   import { user } from '../stores/auth';
   import { api } from '../api/client';
   import { register } from '../stores/hotkeys';
@@ -41,11 +40,6 @@
     go(q);
   }
 
-  function cycleTheme() {
-    const order: Theme[] = ['light', 'dark', 'system'];
-    setTheme(order[(order.indexOf($theme) + 1) % order.length]);
-  }
-
   onMount(() => {
     const off = register('global', '/', () => input?.focus());
     return off;
@@ -75,9 +69,6 @@
     {/if}
   </form>
   <div class="right">
-    <button on:click={cycleTheme} title="Тема: {$theme}">
-      {#if $theme === 'light'}☀️{:else if $theme === 'dark'}🌙{:else}🖥️{/if}
-    </button>
     <a class="profile" href="#/profile" title={$user?.username ?? 'Профиль'}>
       {#if $user}
         <Avatar userId={$user.id} username={$user.username} hasAvatar={$user.has_avatar} size={32} />

@@ -179,12 +179,25 @@
     height: 160px;
     border-radius: 8px;
     object-fit: cover;
+    flex: 0 0 auto;
   }
   .actions {
     display: flex;
     gap: 0.5rem;
     margin-top: 0.5rem;
     align-items: center;
+    flex-wrap: wrap;
+  }
+  /* Phones / TV: stack the header so the cover, title and action row don't cram. */
+  @media (max-width: 600px) {
+    .head {
+      flex-direction: column;
+      align-items: flex-start;
+    }
+    .cover {
+      width: 120px;
+      height: 120px;
+    }
   }
   .menuwrap {
     position: relative;
