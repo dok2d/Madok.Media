@@ -106,8 +106,9 @@ func (s *Store) videoHome(w http.ResponseWriter, r *http.Request) {
 	}
 
 	// Optional per-section rows (only sections that opted into the home page).
+	// "recent" is a unified node row like any other (item leaves).
 	writeJSON(w, http.StatusOK, map[string]interface{}{
-		"recent":   recent,
+		"recent":   itemNodes(recent),
 		"sections": s.homeSections(ctx, "video"),
 	})
 }
@@ -168,8 +169,15 @@ func (s *Store) getContainer(w http.ResponseWriter, r *http.Request) {
 	// Ancestor chain (top→parent) so a season page can link up to its series,
 	// mirroring the episode page's breadcrumb.
 	crumbs := s.containerBreadcrumb(ctx, c.ParentID)
-	writeJSON(w, http.StatusOK, map[string]interface{}{
-		"container": c, "containers": children, "items": items, "breadcrumb": crumbs,
+	// Inherit the owning section's layout so drilling in keeps the same display.
+	var display string
+	_ = s.pool.QueryRow(ctx, `SELECT display_type FROM sections WHERE id=$1`, sectionID).Scan(&display)
+	if display == "" {
+		display = "grid"
+	}
+	writeJSON(w, http.StatusOK, SectionContent{
+		Container: &c, Title: c.Title, Display: display, Breadcrumb: crumbs,
+		Groups: containerNodes(children), Leaves: itemNodes(items),
 	})
 }
 

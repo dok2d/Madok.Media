@@ -64,8 +64,8 @@ func (s *Store) listSections(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]interface{}{"data": out})
 }
 
-// getSection returns one section plus its items. Built-in "Series" sections
-// return the series list; all others return their assigned movies/clips.
+// getSection returns one section as unified content (groups + leaves), so the
+// client renders any domain the same way (see nodes.go).
 func (s *Store) getSection(w http.ResponseWriter, r *http.Request) {
 	id := chi.URLParam(r, "id")
 	ctx := r.Context()
@@ -78,11 +78,12 @@ func (s *Store) getSection(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	content := SectionContent{Section: &se, Title: se.Name, Display: se.DisplayType, Groups: []MediaNode{}, Leaves: []MediaNode{}}
+
 	// Music sections (other than video clips) hold audio tracks.
 	if se.Domain == "music" && se.ContentType != "clips" {
-		// "channel" parser → group tracks by their folder (like video channels),
-		// so e.g. several podcasts show as separate groups instead of one list.
-		// Order by path keeps episodes within a folder in their natural order.
+		// "channel" parser → group tracks by folder (like video channels); order
+		// by path keeps episodes within a folder in their natural order.
 		order := `al.title NULLS LAST, t.disc_no NULLS FIRST, t.track_no NULLS FIRST, t.title`
 		if se.Parser == "channel" {
 			order = `t.path`
@@ -100,20 +101,22 @@ func (s *Store) getSection(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		if se.Parser == "channel" {
-			groups, err := s.groupTracksByDir(ctx, id, tracks)
+			groups, loose, err := s.groupTrackNodes(ctx, id, tracks)
 			if err != nil {
 				writeErr(w, http.StatusInternalServerError, "db_error", err.Error())
 				return
 			}
-			writeJSON(w, http.StatusOK, map[string]interface{}{"section": se, "kind": "track_groups", "groups": groups})
-			return
+			content.Groups = groups
+			content.Leaves = loose
+		} else {
+			content.Leaves = trackNodes(tracks)
 		}
-		writeJSON(w, http.StatusOK, map[string]interface{}{"section": se, "kind": "tracks", "items": tracks})
+		writeJSON(w, http.StatusOK, content)
 		return
 	}
 
-	// Video section: top level is its containers (parent NULL) plus loose items
-	// (no container). The client drills into containers via /containers/{id}.
+	// Video section: top level is its containers (parent NULL) as groups plus
+	// loose items (no container) as leaves.
 	conts, err := s.videoContainers(ctx, id, nil)
 	if err != nil {
 		writeErr(w, http.StatusInternalServerError, "db_error", err.Error())
@@ -124,48 +127,53 @@ func (s *Store) getSection(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusInternalServerError, "db_error", err.Error())
 		return
 	}
-	writeJSON(w, http.StatusOK, map[string]interface{}{
-		"section": se, "kind": "video", "containers": conts, "items": items,
-	})
+	content.Groups = containerNodes(conts)
+	content.Leaves = itemNodes(items)
+	writeJSON(w, http.StatusOK, content)
 }
 
-// TrackGroup is a folder-based grouping of a music section's tracks (a podcast,
-// a show, etc.) — the audio analogue of a video channel.
-type TrackGroup struct {
-	Name    string  `json:"name"`
-	CoverID *string `json:"cover_id,omitempty"`
-	Tracks  []Track `json:"tracks"`
-}
-
-// groupTracksByDir buckets a section's tracks by the first path segment under
-// the section's assigned directory (longest-ancestor match), preserving the
-// tracks' incoming order. Files sitting directly in an assigned dir fall into a
-// "" group, rendered as "Без папки" by the client.
-func (s *Store) groupTracksByDir(ctx context.Context, sectionID string, tracks []Track) ([]TrackGroup, error) {
+// groupTrackNodes buckets a music section's tracks by the first path segment
+// under the section's assigned directory (longest-ancestor match), preserving
+// order. Each folder becomes a group node whose children are the folder's track
+// leaves (the audio analogue of a video channel). Files sitting directly in an
+// assigned dir have no folder and are returned as loose root leaves — mirroring
+// loose video items.
+func (s *Store) groupTrackNodes(ctx context.Context, sectionID string, tracks []Track) (groups, loose []MediaNode, err error) {
 	bases, err := s.sectionDirBases(ctx, sectionID)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	paths, err := s.trackPaths(ctx, sectionID)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
-	idx := map[string]int{}
-	groups := []TrackGroup{}
+	groups = []MediaNode{}
+	loose = []MediaNode{}
+	idx := map[string]int{} // folder name → index in groups
 	for _, t := range tracks {
 		name := groupNameForPath(paths[t.ID], bases)
+		leaf := trackNode(t)
+		if name == "" {
+			loose = append(loose, leaf)
+			continue
+		}
 		i, ok := idx[name]
 		if !ok {
 			i = len(groups)
 			idx[name] = i
-			groups = append(groups, TrackGroup{Name: name})
+			cover := ""
+			if t.AlbumID != nil {
+				cover = *t.AlbumID
+			}
+			groups = append(groups, MediaNode{Kind: "group", Title: name, Cover: cover, Children: &NodeSet{Groups: []MediaNode{}, Leaves: []MediaNode{}}})
 		}
-		if groups[i].CoverID == nil && t.AlbumID != nil {
-			groups[i].CoverID = t.AlbumID
+		if groups[i].Cover == "" && t.AlbumID != nil {
+			groups[i].Cover = *t.AlbumID
 		}
-		groups[i].Tracks = append(groups[i].Tracks, t)
+		groups[i].Children.Leaves = append(groups[i].Children.Leaves, leaf)
+		groups[i].Count = len(groups[i].Children.Leaves)
 	}
-	return groups, nil
+	return groups, loose, nil
 }
 
 func (s *Store) sectionDirBases(ctx context.Context, sectionID string) ([]string, error) {

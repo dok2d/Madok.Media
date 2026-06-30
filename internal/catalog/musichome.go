@@ -36,18 +36,11 @@ func (s *Store) musicHome(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
-// homeSectionBlock is a custom section opted into the home page, with a preview
-// of its content (tracks for audio sections, video items for clip sections).
-type homeSectionBlock struct {
-	Section    Section          `json:"section"`
-	Tracks     []Track          `json:"tracks"`
-	Containers []VideoContainer `json:"containers"`
-	Items      []VideoItem      `json:"items"`
-}
-
 // homeSections returns the custom sections of a domain that opted into the home
-// page (show_on_home), each with a short content preview.
-func (s *Store) homeSections(ctx context.Context, domain string) []homeSectionBlock {
+// page (show_on_home), each as a unified HomeBlock: a capped, flat preview of
+// its nodes (track leaves for audio sections, container groups + item leaves for
+// video sections). The frontend renders any block with one component.
+func (s *Store) homeSections(ctx context.Context, domain string) []HomeBlock {
 	rows, err := s.pool.Query(ctx, `
 		SELECT id, name, parser, display_type, content_type, auto_advance, shuffle
 		FROM sections WHERE domain=$1 AND show_on_home = true ORDER BY position, name`, domain)
@@ -64,24 +57,26 @@ func (s *Store) homeSections(ctx context.Context, domain string) []homeSectionBl
 	}
 	rows.Close()
 
-	out := []homeSectionBlock{}
+	out := []HomeBlock{}
 	for _, se := range secs {
-		b := homeSectionBlock{Section: se, Tracks: []Track{}, Containers: []VideoContainer{}, Items: []VideoItem{}}
+		nodes := []MediaNode{}
 		if se.Domain == "music" && se.ContentType != "clips" {
 			if tr, err := s.pool.Query(ctx, trackSelect+`
 				WHERE t.section_id=$1 AND t.deleted_at IS NULL
 				ORDER BY al.title NULLS LAST, t.disc_no NULLS FIRST, t.track_no NULLS FIRST, t.title LIMIT 18`, se.ID); err == nil {
-				b.Tracks, _ = scanTracks(tr)
+				tracks, _ := scanTracks(tr)
 				tr.Close()
+				nodes = trackNodes(tracks)
 			}
 		} else {
-			b.Containers, _ = s.videoContainersLimit(ctx, se.ID, 18)
-			b.Items, _ = s.videoItemsLimit(ctx, se.ID, 18)
+			conts, _ := s.videoContainersLimit(ctx, se.ID, 18)
+			items, _ := s.videoItemsLimit(ctx, se.ID, 18)
+			nodes = append(containerNodes(conts), itemNodes(items)...)
 		}
-		if len(b.Tracks) == 0 && len(b.Containers) == 0 && len(b.Items) == 0 {
+		if len(nodes) == 0 {
 			continue
 		}
-		out = append(out, b)
+		out = append(out, HomeBlock{Section: se, Nodes: nodes})
 	}
 	return out
 }
