@@ -94,7 +94,6 @@
   }
 
   async function remove(s: Section) {
-    if (s.is_builtin) return;
     if (!(await confirmModal(`Удалить раздел «${s.name}»?`, { ok: 'Удалить', danger: true }))) return;
     try {
       await api.del('/admin/sections/' + s.id);
@@ -170,7 +169,7 @@
   <tbody>
     {#each sections as s (s.id)}
       <tr>
-        <td>{s.name}{#if s.is_builtin} <span class="badge">встроенный</span>{/if}</td>
+        <td>{s.name}</td>
         <td>{s.domain === 'music' ? 'Музыка' : 'Видео'}</td>
         <td>{displayLabels[s.display_type] ?? s.display_type}</td>
         <td>{s.domain === 'video' ? (parserLabels[s.parser ?? 'movie'] ?? s.parser) : (contentLabels[s.content_type] ?? s.content_type)}</td>
@@ -178,7 +177,7 @@
         <td>{s.item_count}</td>
         <td class="actions">
           <button on:click={() => startEdit(s)}>Изм.</button>
-          {#if !s.is_builtin}<button class="danger" on:click={() => remove(s)}>Удалить</button>{/if}
+          <button class="danger" on:click={() => remove(s)}>Удалить</button>
         </td>
       </tr>
     {/each}
@@ -235,12 +234,5 @@
   }
   .danger {
     color: var(--danger);
-  }
-  .badge {
-    font-size: 0.7rem;
-    color: var(--text-secondary);
-    border: 1px solid var(--border);
-    border-radius: 4px;
-    padding: 0 0.3rem;
   }
 </style>

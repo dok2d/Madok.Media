@@ -208,20 +208,12 @@ func (s *Store) adminUpdateSection(w http.ResponseWriter, r *http.Request) {
 
 func (s *Store) adminDeleteSection(w http.ResponseWriter, r *http.Request) {
 	id := chi.URLParam(r, "id")
-	var builtin bool
-	if err := s.pool.QueryRow(r.Context(), `SELECT is_builtin FROM sections WHERE id=$1`, id).Scan(&builtin); err != nil {
-		writeErr(w, http.StatusNotFound, "not_found", "section not found")
-		return
-	}
-	if builtin {
-		writeErr(w, http.StatusBadRequest, "builtin", "встроенный раздел нельзя удалить")
-		return
-	}
+	// No built-in/undeletable sections in the unified model — any section can be
+	// deleted; its containers/items/dir-assignments cascade away.
 	if _, err := s.pool.Exec(r.Context(), `DELETE FROM sections WHERE id=$1`, id); err != nil {
 		writeErr(w, http.StatusInternalServerError, "db_error", err.Error())
 		return
 	}
-	// Movies referencing it were cleared by ON DELETE SET NULL; nothing else to do.
 	writeJSON(w, http.StatusOK, map[string]string{"status": "deleted"})
 }
 
