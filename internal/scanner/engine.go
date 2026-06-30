@@ -96,6 +96,9 @@ type Engine struct {
 
 	watcherDebounce time.Duration // quiet period before an inotify event is acted on
 
+	// secMu guards noSplit/sections: they're reassigned at scan/reassign start and
+	// read concurrently by the inotify watcher's processing path.
+	secMu    sync.RWMutex
 	noSplit  map[string]bool // artist names never split into multiple (loaded per scan)
 	sections []sectionDir    // directory→section assignments (loaded per scan)
 
@@ -303,6 +306,11 @@ func escapeLike(s string) string {
 	s = strings.ReplaceAll(s, "_", `\_`)
 	return s
 }
+
+// escapedDirPrefix is the SQL-side equivalent of escapeLike for the column
+// sd.path: a LIKE pattern matching rows strictly under that directory, with %, _
+// and \ escaped so real folder names (e.g. "Urusei_Yatsura") match literally.
+const escapedDirPrefix = `replace(replace(replace(sd.path, '\', '\\'), '%', '\%'), '_', '\_') || '/%' ESCAPE '\'`
 
 // catalogTables holds the path-bearing media tables (all have deleted_at).
 var catalogTables = []string{"tracks", "movies", "episodes"}
@@ -533,8 +541,8 @@ func (e *Engine) runScan(parentCtx context.Context, opts ScanOpts) error {
 		_ = e.persistScanState(parentCtx, "", false, 100.0)
 	}()
 
-	e.noSplit = e.loadNoSplit(ctx)      // refresh the artist "do not split" exceptions
-	e.sections = e.loadSectionDirs(ctx) // refresh directory→section assignments
+	e.setNoSplit(e.loadNoSplit(ctx))      // refresh the artist "do not split" exceptions
+	e.setSections(e.loadSectionDirs(ctx)) // refresh directory→section assignments
 	e.log.Info("scan started", "incremental", incremental, "kinds", opts.Kinds, "path", opts.Path)
 
 	rootDirs := []mediaRoot{
@@ -645,15 +653,19 @@ func (e *Engine) runScan(parentCtx context.Context, opts ScanOpts) error {
 	// Resolve each movie/clip and track to its assigned custom section (nearest
 	// assigned ancestor directory) so freshly scanned files land in the right
 	// section.
-	for _, tbl := range []string{"movies", "tracks"} {
+	// Match only within the matching domain (movies→video, tracks→music) so audio
+	// under a video-section folder isn't mis-tagged into it (and vice versa), and
+	// escape LIKE so a folder name with "_"/"%" matches literally.
+	for _, m := range []struct{ tbl, domain string }{{"movies", "video"}, {"tracks", "music"}} {
 		if _, err := e.pool.Exec(parentCtx, `
-			UPDATE `+tbl+` x SET section_id = (
+			UPDATE `+m.tbl+` x SET section_id = (
 				SELECT sd.section_id FROM section_dirs sd
-				WHERE x.path LIKE sd.path || '/%'
+				JOIN sections sec ON sec.id = sd.section_id AND sec.domain = $1
+				WHERE x.path LIKE `+escapedDirPrefix+`
 				ORDER BY length(sd.path) DESC
 				LIMIT 1
-			)`); err != nil {
-			e.log.Warn("section assignment recompute failed", "table", tbl, "error", err)
+			)`, m.domain); err != nil {
+			e.log.Warn("section assignment recompute failed", "table", m.tbl, "error", err)
 		}
 	}
 	// Series have no path of their own — resolve their section from any episode's
@@ -664,7 +676,7 @@ func (e *Engine) runScan(parentCtx context.Context, opts ScanOpts) error {
 			SELECT sd.section_id
 			FROM episodes e
 			JOIN seasons se ON se.id = e.season_id
-			JOIN section_dirs sd ON e.path LIKE sd.path || '/%'
+			JOIN section_dirs sd ON e.path LIKE `+escapedDirPrefix+`
 			JOIN sections sec ON sec.id = sd.section_id AND sec.content_type = 'series'
 			WHERE se.series_id = s.id
 			ORDER BY length(sd.path) DESC

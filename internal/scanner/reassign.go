@@ -13,7 +13,7 @@ import (
 // retagged. Items that fall out of every section are soft-deleted. Scoped to the
 // folder, so a video move never touches unrelated audio and vice-versa.
 func (e *Engine) ReassignPath(ctx context.Context, dir string) error {
-	e.sections = e.loadSectionDirs(ctx)
+	e.setSections(e.loadSectionDirs(ctx))
 	like := escapeLike(dir) + "/%"
 
 	// ── Video items ──
@@ -57,11 +57,14 @@ func (e *Engine) ReassignPath(ctx context.Context, dir string) error {
 		}
 	}
 
-	// ── Audio tracks: retag section_id scoped to this folder ──
+	// ── Audio tracks: retag section_id scoped to this folder ── only to MUSIC
+	// sections (a video folder must not pull audio out of the catalog), with the
+	// nested dir LIKE escaped.
 	if _, err := e.pool.Exec(ctx, `
 		UPDATE tracks t SET section_id = (
 			SELECT sd.section_id FROM section_dirs sd
-			WHERE t.path LIKE sd.path || '/%'
+			JOIN sections sec ON sec.id = sd.section_id AND sec.domain = 'music'
+			WHERE t.path LIKE `+escapedDirPrefix+`
 			ORDER BY length(sd.path) DESC LIMIT 1
 		) WHERE t.path = $1 OR t.path LIKE $2 ESCAPE '\'`, dir, like); err != nil {
 		e.log.Warn("reassign: track retag failed", "error", err)
@@ -114,9 +117,10 @@ func (e *Engine) DirInfo(ctx context.Context, dir string) (DirInfo, error) {
 			di.VideoFiles++
 		}
 	}
-	// Indexed counts.
-	like := escapeLike(filepath.ToSlash(dir)) + "/%"
-	p := filepath.ToSlash(dir)
+	// Indexed counts. Clean to slash form (no trailing slash) so it matches the
+	// normalized section_dirs.path written by adminSetSectionDir.
+	p := filepath.ToSlash(filepath.Clean(dir))
+	like := escapeLike(p) + "/%"
 	_ = e.pool.QueryRow(ctx,
 		`SELECT count(*) FROM tracks WHERE deleted_at IS NULL AND (path=$1 OR path LIKE $2 ESCAPE '\')`,
 		p, like).Scan(&di.AudioIndexed)
@@ -140,20 +144,23 @@ func (e *Engine) ReindexSectionAsync(parent context.Context, sectionID string) b
 		e.mu.Unlock()
 		return false
 	}
+	ctx, cancel := context.WithCancel(context.WithoutCancel(parent))
 	e.isRunning = true
 	e.currentRoot = "перенос"
 	e.progress = 0
+	e.scanCancel = cancel
 	e.mu.Unlock()
 
 	go func() {
-		ctx := context.WithoutCancel(parent)
+		defer cancel()
 		defer func() {
 			e.mu.Lock()
 			e.isRunning = false
 			e.currentRoot = ""
 			e.progress = 100.0
+			e.scanCancel = nil
 			e.mu.Unlock()
-			_ = e.persistScanState(ctx, "", false, 100.0)
+			_ = e.persistScanState(context.WithoutCancel(ctx), "", false, 100.0)
 		}()
 		rows, err := e.pool.Query(ctx, `SELECT path FROM section_dirs WHERE section_id=$1`, sectionID)
 		if err != nil {
@@ -185,20 +192,23 @@ func (e *Engine) ReassignPathAsync(parent context.Context, dir string) bool {
 		e.mu.Unlock()
 		return false
 	}
+	ctx, cancel := context.WithCancel(context.WithoutCancel(parent))
 	e.isRunning = true
 	e.currentRoot = "перенос"
 	e.progress = 0
+	e.scanCancel = cancel
 	e.mu.Unlock()
 
 	go func() {
-		ctx := context.WithoutCancel(parent)
+		defer cancel()
 		defer func() {
 			e.mu.Lock()
 			e.isRunning = false
 			e.currentRoot = ""
 			e.progress = 100.0
+			e.scanCancel = nil
 			e.mu.Unlock()
-			_ = e.persistScanState(ctx, "", false, 100.0)
+			_ = e.persistScanState(context.WithoutCancel(ctx), "", false, 100.0)
 		}()
 		if err := e.ReassignPath(ctx, dir); err != nil {
 			e.log.Error("reassign failed", "dir", dir, "error", err)

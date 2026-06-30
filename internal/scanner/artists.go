@@ -90,10 +90,7 @@ func (e *Engine) loadNoSplit(ctx context.Context) map[string]bool {
 // resolveArtists splits a raw artist tag, upserts each, and returns the ordered
 // ids plus the primary (first) artist for back-compatible single-artist columns.
 func (e *Engine) resolveArtists(ctx context.Context, raw string) ([]string, *string, error) {
-	if e.noSplit == nil {
-		e.noSplit = e.loadNoSplit(ctx)
-	}
-	ids, err := e.upsertArtists(ctx, splitArtists(raw, e.noSplit))
+	ids, err := e.upsertArtists(ctx, splitArtists(raw, e.noSplitMap(ctx)))
 	if err != nil {
 		return nil, nil, err
 	}

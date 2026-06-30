@@ -40,10 +40,46 @@ func (e *Engine) loadSectionDirs(ctx context.Context) []sectionDir {
 	return out
 }
 
+// setSections / setNoSplit atomically swap the per-scan caches (held under
+// secMu); sectionFor and noSplitMap read them under an RLock so the inotify
+// watcher can process files concurrently with a scan/reassign refresh.
+func (e *Engine) setSections(s []sectionDir) {
+	e.secMu.Lock()
+	e.sections = s
+	e.secMu.Unlock()
+}
+
+func (e *Engine) setNoSplit(m map[string]bool) {
+	e.secMu.Lock()
+	e.noSplit = m
+	e.secMu.Unlock()
+}
+
+// noSplitMap returns the "do not split" set, lazily loading it (under the write
+// lock) the first time the watcher needs it before any scan has populated it.
+func (e *Engine) noSplitMap(ctx context.Context) map[string]bool {
+	e.secMu.RLock()
+	m := e.noSplit
+	e.secMu.RUnlock()
+	if m != nil {
+		return m
+	}
+	e.secMu.Lock()
+	defer e.secMu.Unlock()
+	if e.noSplit == nil {
+		e.noSplit = e.loadNoSplit(ctx)
+	}
+	return e.noSplit
+}
+
 // sectionFor returns the nearest assigned section directory for a file path
-// (longest matching ancestor), or nil if none.
+// (longest matching ancestor), or nil if none. The returned pointer is into a
+// snapshot backing array that setSections never mutates in place, so it stays
+// valid after the lock is released.
 func (e *Engine) sectionFor(path string) *sectionDir {
 	p := filepath.ToSlash(path)
+	e.secMu.RLock()
+	defer e.secMu.RUnlock()
 	for i := range e.sections {
 		base := strings.TrimRight(e.sections[i].path, "/")
 		if p == base || strings.HasPrefix(p, base+"/") {

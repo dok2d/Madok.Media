@@ -241,7 +241,9 @@ func (s *Store) tracksByIDs(ctx context.Context, ids []string) ([]Track, error) 
 	if len(ids) == 0 {
 		return []Track{}, nil
 	}
-	rows, err := s.pool.Query(ctx, trackSelect+` WHERE t.id = ANY($1::uuid[]) AND t.deleted_at IS NULL`, ids)
+	// section_id IS NULL keeps a track that was moved into a custom section after
+	// the day's set was cached from leaking back into the catalog playlist-of-day.
+	rows, err := s.pool.Query(ctx, trackSelect+` WHERE t.id = ANY($1::uuid[]) AND t.deleted_at IS NULL AND t.section_id IS NULL`, ids)
 	if err != nil {
 		return nil, err
 	}

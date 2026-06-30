@@ -58,15 +58,22 @@
     const dest = sections.find((s) => s.id === dirSectionId);
     assignBusy = true;
     try {
-      await api.put('/admin/section-dir', { path: selectedPath, section_id: dirSectionId });
+      const res = await api.put<{ status: string; message?: string }>('/admin/section-dir', {
+        path: selectedPath,
+        section_id: dirSectionId,
+      });
       await loadStatus();
       await loadSections();
       await loadDirInfo();
-      await alertModal(
-        dirSectionId
-          ? `Папка отнесена к разделу «${dest?.name ?? ''}». Идёт перенос на месте (без пересканирования) — прогресс в статусе сканера ниже.`
-          : 'Раздел снят с папки. Идёт пересчёт.',
-      );
+      if (res?.status === 'deferred') {
+        await alertModal(res.message ?? 'Назначение сохранено, применится позже.');
+      } else {
+        await alertModal(
+          dirSectionId
+            ? `Папка отнесена к разделу «${dest?.name ?? ''}». Идёт перенос на месте (без пересканирования) — прогресс в статусе сканера ниже.`
+            : 'Раздел снят с папки. Идёт пересчёт.',
+        );
+      }
     } catch (e) {
       error = (e as Error).message;
       await alertModal('Не удалось переместить: ' + (e as Error).message);

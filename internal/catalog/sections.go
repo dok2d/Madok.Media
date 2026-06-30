@@ -338,10 +338,10 @@ func (s *Store) adminDeleteSection(w http.ResponseWriter, r *http.Request) {
 
 // adminGetSectionDir returns the section a directory is assigned to (if any).
 func (s *Store) adminGetSectionDir(w http.ResponseWriter, r *http.Request) {
-	path := r.URL.Query().Get("path")
+	dir := path.Clean(strings.ReplaceAll(r.URL.Query().Get("path"), "\\", "/"))
 	var sectionID *string
-	_ = s.pool.QueryRow(r.Context(), `SELECT section_id FROM section_dirs WHERE path=$1`, path).Scan(&sectionID)
-	writeJSON(w, http.StatusOK, map[string]interface{}{"path": path, "section_id": sectionID})
+	_ = s.pool.QueryRow(r.Context(), `SELECT section_id FROM section_dirs WHERE path=$1`, dir).Scan(&sectionID)
+	writeJSON(w, http.StatusOK, map[string]interface{}{"path": dir, "section_id": sectionID})
 }
 
 // adminSetSectionDir assigns (or clears, when section_id is empty) the section
@@ -355,6 +355,9 @@ func (s *Store) adminSetSectionDir(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusBadRequest, "invalid_request", "path required")
 		return
 	}
+	// Normalize like scanned rows (slash form, no trailing slash / . segments) so
+	// the LIKE-prefix retag actually matches.
+	req.Path = path.Clean(strings.ReplaceAll(strings.TrimSpace(req.Path), "\\", "/"))
 	ctx := r.Context()
 	if req.SectionID == "" {
 		if _, err := s.pool.Exec(ctx, `DELETE FROM section_dirs WHERE path=$1`, req.Path); err != nil {
@@ -374,7 +377,15 @@ func (s *Store) adminSetSectionDir(w http.ResponseWriter, r *http.Request) {
 	// background with progress on the scan status. Falls back to the table-wide
 	// recompute if no reindexer is wired.
 	if s.reindexer != nil {
-		s.reindexer.ReassignPathAsync(ctx, req.Path)
+		// If a scan/move is already running the re-parse is rejected; the mapping
+		// is saved but won't take effect until it's re-run, so tell the client.
+		if !s.reindexer.ReassignPathAsync(ctx, req.Path) {
+			writeJSON(w, http.StatusOK, map[string]string{
+				"status":  "deferred",
+				"message": "Назначение сохранено. Применится после завершения текущего сканирования/переноса — повторите «Сканировать в раздел» позже.",
+			})
+			return
+		}
 	} else if err := s.applySectionDirs(ctx); err != nil {
 		writeErr(w, http.StatusInternalServerError, "db_error", err.Error())
 		return
@@ -382,19 +393,30 @@ func (s *Store) adminSetSectionDir(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]string{"status": "ok"})
 }
 
+// escapedDirPrefix is a SQL LIKE pattern matching paths strictly under sd.path,
+// with %, _ and \ in the (column) directory escaped so real folder names
+// containing those characters match literally (ESCAPE '\').
+const escapedDirPrefix = `replace(replace(replace(sd.path, '\', '\\'), '%', '\%'), '_', '\_') || '/%' ESCAPE '\'`
+
 // applySectionDirs recomputes section_id for movies and tracks from the
 // directory assignments, matching each row to its nearest assigned ancestor
 // directory (longest path). This re-tags already-scanned files in place, so a
 // directory can be moved into a section without a rescan.
 func (s *Store) applySectionDirs(ctx context.Context) error {
-	for _, tbl := range []string{"movies", "tracks"} {
+	// Match a row to its nearest assigned ancestor dir, but ONLY to a section of
+	// the matching domain (movies→video, tracks→music) — otherwise audio under a
+	// video-section folder would be mis-tagged (and dropped from the catalog),
+	// and vice versa. sd.path is LIKE-escaped SQL-side so wildcard chars in a real
+	// folder name (e.g. the "_" in "Urusei_Yatsura") match literally.
+	for _, m := range []struct{ tbl, domain string }{{"movies", "video"}, {"tracks", "music"}} {
 		if _, err := s.pool.Exec(ctx, `
-			UPDATE `+tbl+` x SET section_id = (
+			UPDATE `+m.tbl+` x SET section_id = (
 				SELECT sd.section_id FROM section_dirs sd
-				WHERE x.path LIKE sd.path || '/%'
+				JOIN sections sec ON sec.id = sd.section_id AND sec.domain = $1
+				WHERE x.path LIKE `+escapedDirPrefix+`
 				ORDER BY length(sd.path) DESC
 				LIMIT 1
-			)`); err != nil {
+			)`, m.domain); err != nil {
 			return err
 		}
 	}
