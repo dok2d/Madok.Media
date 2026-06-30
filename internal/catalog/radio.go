@@ -1,11 +1,14 @@
 package catalog
 
 import (
+	"bufio"
 	"context"
 	"encoding/json"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
+	"net/url"
 	"strconv"
 	"strings"
 	"time"
@@ -94,47 +97,99 @@ func (s *Store) radioNowPlaying(w http.ResponseWriter, r *http.Request) {
 }
 
 // fetchICYTitle connects to an Icecast/SHOUTcast stream, asks for inline
-// metadata (Icy-MetaData: 1), skips one audio chunk to the first metadata block
-// and parses StreamTitle out of it.
+// metadata (Icy-MetaData: 1) and parses StreamTitle. It dials a pinned, public
+// IP itself (SSRF-safe, see safeDial), tolerates SHOUTcast's non-HTTP "ICY 200
+// OK" status line which net/http cannot parse, follows a few redirects, and
+// reads several metadata blocks (the first is often empty — the title arrives a
+// block or two later).
 func fetchICYTitle(ctx context.Context, streamURL string) (string, error) {
-	if !strings.HasPrefix(streamURL, "http://") && !strings.HasPrefix(streamURL, "https://") {
-		return "", fmt.Errorf("unsupported scheme")
-	}
 	ctx, cancel := context.WithTimeout(ctx, 8*time.Second)
 	defer cancel()
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, streamURL, nil)
-	if err != nil {
-		return "", err
+	for redirects := 0; redirects < 3; redirects++ {
+		u, err := url.Parse(streamURL)
+		if err != nil {
+			return "", err
+		}
+		if u.Scheme != "http" && u.Scheme != "https" {
+			return "", fmt.Errorf("unsupported scheme")
+		}
+		conn, err := safeDial(ctx, u)
+		if err != nil {
+			return "", err
+		}
+		title, location, err := readICYStream(ctx, conn, u)
+		conn.Close()
+		if err != nil {
+			return "", err
+		}
+		if location != "" { // redirect → re-validate the new target on next loop
+			ref, perr := url.Parse(location)
+			if perr != nil {
+				return "", perr
+			}
+			streamURL = u.ResolveReference(ref).String()
+			continue
+		}
+		return title, nil
 	}
-	req.Header.Set("Icy-MetaData", "1")
-	req.Header.Set("User-Agent", "Madok/1.0")
-	resp, err := http.DefaultClient.Do(req)
+	return "", fmt.Errorf("too many redirects")
+}
+
+// readICYStream issues the HTTP/1.0 request on an already-dialed conn, rewrites a
+// leading "ICY" status line to "HTTP/1.0" so net/http can parse it, and returns
+// the StreamTitle (or a redirect Location).
+func readICYStream(ctx context.Context, conn net.Conn, u *url.URL) (title, location string, err error) {
+	if dl, ok := ctx.Deadline(); ok {
+		_ = conn.SetDeadline(dl)
+	}
+	if _, err = fmt.Fprintf(conn,
+		"GET %s HTTP/1.0\r\nHost: %s\r\nUser-Agent: Madok/1.0\r\nAccept: */*\r\nIcy-MetaData: 1\r\nConnection: close\r\n\r\n",
+		u.RequestURI(), u.Host); err != nil {
+		return "", "", err
+	}
+	br := bufio.NewReader(conn)
+	statusLine, err := br.ReadString('\n')
 	if err != nil {
-		return "", err
+		return "", "", err
+	}
+	if strings.HasPrefix(statusLine, "ICY ") {
+		statusLine = "HTTP/1.0 " + statusLine[len("ICY "):]
+	}
+	resp, err := http.ReadResponse(bufio.NewReader(io.MultiReader(strings.NewReader(statusLine), br)), nil)
+	if err != nil {
+		return "", "", err
 	}
 	defer resp.Body.Close()
 
+	if resp.StatusCode >= 300 && resp.StatusCode < 400 {
+		return "", resp.Header.Get("Location"), nil
+	}
 	metaint, err := strconv.Atoi(resp.Header.Get("icy-metaint"))
 	if err != nil || metaint <= 0 || metaint > 1<<20 {
-		return "", fmt.Errorf("no icy-metaint")
+		return "", "", fmt.Errorf("no icy-metaint")
 	}
-	// Skip one audio chunk to reach the metadata block.
-	if _, err := io.CopyN(io.Discard, resp.Body, int64(metaint)); err != nil {
-		return "", err
+	// Read a few intervals until a non-empty StreamTitle shows up.
+	for block := 0; block < 4; block++ {
+		if _, err := io.CopyN(io.Discard, resp.Body, int64(metaint)); err != nil {
+			return "", "", err
+		}
+		lenByte := make([]byte, 1)
+		if _, err := io.ReadFull(resp.Body, lenByte); err != nil {
+			return "", "", err
+		}
+		mlen := int(lenByte[0]) * 16
+		if mlen == 0 {
+			continue // no metadata this interval
+		}
+		meta := make([]byte, mlen)
+		if _, err := io.ReadFull(resp.Body, meta); err != nil {
+			return "", "", err
+		}
+		if t := parseStreamTitle(string(meta)); t != "" {
+			return t, "", nil
+		}
 	}
-	lenByte := make([]byte, 1)
-	if _, err := io.ReadFull(resp.Body, lenByte); err != nil {
-		return "", err
-	}
-	mlen := int(lenByte[0]) * 16
-	if mlen == 0 {
-		return "", nil // no metadata this round
-	}
-	meta := make([]byte, mlen)
-	if _, err := io.ReadFull(resp.Body, meta); err != nil {
-		return "", err
-	}
-	return parseStreamTitle(string(meta)), nil
+	return "", "", nil
 }
 
 // parseStreamTitle extracts the value of StreamTitle='...' from an ICY metadata

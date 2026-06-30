@@ -54,10 +54,12 @@
 <section class="section">
   <div class="head">
     <h2>Радио</h2>
-    <button class="link" on:click={() => (adding = !adding)}>{adding ? 'Отмена' : '+ Добавить станцию'}</button>
+    {#if isAdmin}
+      <button class="link" on:click={() => (adding = !adding)}>{adding ? 'Отмена' : '+ Добавить станцию'}</button>
+    {/if}
   </div>
 
-  {#if adding}
+  {#if adding && isAdmin}
     <div class="addform">
       <input placeholder="Название" bind:value={name} />
       <input placeholder="URL потока (http/https)" bind:value={url} />
