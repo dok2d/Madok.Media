@@ -1,16 +1,13 @@
 <script lang="ts">
   import { api } from '../api/client';
-  import type { VideoContainer, VideoItem } from '../api/types';
-  import VideoGrid from '../lib/VideoGrid.svelte';
+  import type { SectionContent } from '../api/types';
+  import MediaGrid from '../lib/MediaGrid.svelte';
   import { confirmModal, promptModal } from '../lib/modal';
   import { user } from '../stores/auth';
 
   export let params: { id?: string } = {};
 
-  let container: VideoContainer | null = null;
-  let containers: VideoContainer[] = [];
-  let items: VideoItem[] = [];
-  let crumbs: VideoContainer[] = [];
+  let content: SectionContent | null = null;
   let error = '';
   $: isAdmin = $user?.role === 'admin';
   let coverInput: HTMLInputElement;
@@ -25,27 +22,21 @@
   async function load(id: string) {
     error = '';
     try {
-      const res = await api.get<{
-        container: VideoContainer;
-        containers: VideoContainer[];
-        items: VideoItem[];
-        breadcrumb?: VideoContainer[];
-      }>('/containers/' + id);
-      container = res.container;
-      containers = res.containers ?? [];
-      items = res.items ?? [];
-      crumbs = res.breadcrumb ?? [];
+      content = await api.get<SectionContent>('/containers/' + id);
     } catch (e) {
       error = (e as Error).message;
     }
   }
+
+  $: container = content?.container ?? null;
+  $: crumbs = content?.breadcrumb ?? [];
 
   async function rename() {
     if (!container) return;
     const name = await promptModal('Название', container.title);
     if (name == null || !name.trim()) return;
     await api.put(`/admin/containers/${container.id}`, { title: name.trim() });
-    container = { ...container, title: name.trim() };
+    if (content?.container) content = { ...content, container: { ...content.container, title: name.trim() }, title: name.trim() };
   }
   async function uploadCover(e: Event) {
     const file = (e.target as HTMLInputElement).files?.[0];
@@ -69,7 +60,7 @@
 </script>
 
 {#if error}<p class="err">{error}</p>{/if}
-{#if container}
+{#if container && content}
   {#if crumbs.length}
     <div class="crumbs">
       {#each crumbs as c (c.id)}
@@ -90,7 +81,7 @@
     {/if}
   </div>
   {#key coverBust}
-    <VideoGrid {containers} {items} display="grid" />
+    <MediaGrid groups={content.groups} leaves={content.leaves} display={content.display} />
   {/key}
 {/if}
 

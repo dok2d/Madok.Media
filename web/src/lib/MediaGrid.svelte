@@ -1,0 +1,202 @@
+<script lang="ts">
+  import type { MediaNode } from '../api/types';
+  import { nodeCover, nodeHref, isDrillGroup, playAudioLeaf } from './medianode';
+
+  // Unified renderer for any section/container level, regardless of domain.
+  // groups (drill-in) render before leaves (play/open). The chosen display mode
+  // applies to both, so a music section honours display_type exactly like video.
+  export let groups: MediaNode[] = [];
+  export let leaves: MediaNode[] = [];
+  export let display: string = 'grid'; // grid | tiles | table_preview | list
+  // Called when an audio folder group is activated (caller owns drill state).
+  export let onDrill: (n: MediaNode) => void = () => {};
+
+  $: entries = [...groups, ...leaves];
+
+  function href(n: MediaNode): string | undefined {
+    return nodeHref(n);
+  }
+  function activate(n: MediaNode): void {
+    if (n.kind === 'group' && isDrillGroup(n)) onDrill(n);
+    else if (n.kind === 'leaf' && n.media === 'audio') playAudioLeaf(leaves, n);
+  }
+  function caption(n: MediaNode): string {
+    let c = n.title;
+    if (n.year) c += ` (${n.year})`;
+    return c;
+  }
+  function hideBroken(e: Event) {
+    (e.currentTarget as HTMLImageElement).style.visibility = 'hidden';
+  }
+</script>
+
+{#if entries.length === 0}
+  <p class="muted">Здесь пока пусто.</p>
+{:else if display === 'table_preview'}
+  <table class="tbl">
+    <tbody>
+      {#each entries as n (n.kind + ':' + (n.id ?? n.title))}
+        <tr>
+          <td class="thumb">
+            <svelte:element
+              this={href(n) ? 'a' : 'button'}
+              role={href(n) ? undefined : 'button'}
+              href={href(n)}
+              on:click={() => !href(n) && activate(n)}
+            >
+              {#if nodeCover(n)}<img src={nodeCover(n)} alt="" loading="lazy" on:error={hideBroken} />{/if}
+            </svelte:element>
+          </td>
+          <td>
+            <svelte:element this={href(n) ? 'a' : 'button'} role={href(n) ? undefined : 'button'} class="lbl" href={href(n)} on:click={() => !href(n) && activate(n)}>
+              {n.kind === 'group' ? '🗀 ' : ''}{caption(n)}
+            </svelte:element>
+            {#if n.subtitle || n.count}<span class="sub"> · {n.subtitle || `${n.count}`}</span>{/if}
+          </td>
+        </tr>
+      {/each}
+    </tbody>
+  </table>
+{:else if display === 'list'}
+  <ul class="list">
+    {#each entries as n (n.kind + ':' + (n.id ?? n.title))}
+      <li>
+        <svelte:element this={href(n) ? 'a' : 'button'} role={href(n) ? undefined : 'button'} class="lbl" href={href(n)} on:click={() => !href(n) && activate(n)}>
+          {n.kind === 'group' ? '🗀 ' : ''}{caption(n)}
+        </svelte:element>
+        {#if n.subtitle || n.count}<span class="sub"> · {n.subtitle || `${n.count}`}</span>{/if}
+      </li>
+    {/each}
+  </ul>
+{:else}
+  <!-- grid (posters) / tiles (16:9) -->
+  <div class="grid" class:posters={display !== 'tiles'} class:tiles={display === 'tiles'}>
+    {#each entries as n (n.kind + ':' + (n.id ?? n.title))}
+      <svelte:element
+        this={href(n) ? 'a' : 'button'}
+        role={href(n) ? undefined : 'button'}
+        class="poster"
+        href={href(n)}
+        on:click={() => !href(n) && activate(n)}
+      >
+        <div class="art" class:wide={display === 'tiles'} style={nodeCover(n) ? `background-image:url('${nodeCover(n)}')` : ''}>
+          {#if n.kind === 'group'}<span class="badge">🗀</span>{/if}
+        </div>
+        <span class="cap">{caption(n)}</span>
+        {#if n.subtitle || n.count}<span class="capsub">{n.subtitle || `${n.count}`}</span>{/if}
+      </svelte:element>
+    {/each}
+  </div>
+{/if}
+
+<style>
+  .muted {
+    color: var(--text-secondary);
+  }
+  .grid {
+    display: grid;
+    gap: 1rem;
+    margin-bottom: 1rem;
+  }
+  .posters {
+    grid-template-columns: repeat(auto-fill, minmax(160px, 1fr));
+  }
+  .tiles {
+    grid-template-columns: repeat(auto-fill, minmax(220px, 1fr));
+  }
+  .poster {
+    display: block;
+    color: inherit;
+    text-decoration: none;
+    border: none;
+    background: none;
+    padding: 0;
+    text-align: left;
+    cursor: pointer;
+    font: inherit;
+  }
+  .poster .art {
+    aspect-ratio: 2 / 3;
+    border-radius: 8px;
+    background-size: cover;
+    background-position: center;
+    background-color: var(--bg-secondary);
+    display: grid;
+    place-items: center;
+    position: relative;
+  }
+  .poster .art.wide {
+    aspect-ratio: 16 / 9;
+  }
+  .poster .badge {
+    position: absolute;
+    top: 0.4rem;
+    left: 0.4rem;
+    font-size: 1.1rem;
+  }
+  .poster .cap {
+    display: block;
+    margin-top: 0.35rem;
+    font-size: 0.9rem;
+    line-height: 1.2;
+  }
+  .poster .capsub {
+    display: block;
+    font-size: 0.8rem;
+    color: var(--text-secondary);
+  }
+  .poster:hover .cap {
+    color: var(--accent);
+  }
+  .list {
+    list-style: none;
+    padding: 0;
+  }
+  .list li {
+    padding: 0.4rem 0;
+    border-bottom: 1px solid var(--border);
+  }
+  .lbl {
+    color: inherit;
+    text-decoration: none;
+    border: none;
+    background: none;
+    padding: 0;
+    cursor: pointer;
+    font: inherit;
+  }
+  .lbl:hover {
+    color: var(--accent);
+  }
+  .sub {
+    color: var(--text-secondary);
+    font-size: 0.85rem;
+  }
+  .tbl {
+    width: 100%;
+    border-collapse: collapse;
+  }
+  .tbl td {
+    padding: 0.4rem 0.5rem;
+    border-bottom: 1px solid var(--border);
+    vertical-align: middle;
+  }
+  .tbl .thumb {
+    width: 140px;
+  }
+  .tbl .thumb a,
+  .tbl .thumb button {
+    border: none;
+    background: none;
+    padding: 0;
+    cursor: pointer;
+    display: block;
+  }
+  .tbl .thumb img {
+    width: 140px;
+    aspect-ratio: 16 / 9;
+    object-fit: cover;
+    border-radius: 6px;
+    display: block;
+  }
+</style>

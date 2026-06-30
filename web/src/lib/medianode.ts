@@ -1,0 +1,36 @@
+// Shared dispatch for the unified node model. This is the single place that
+// knows what a node click means: an audio leaf plays into the queue, a video
+// leaf or a video-container group navigates, an audio folder group drills in
+// (handled by the caller, which owns the local view state).
+
+import type { MediaNode, Track } from '../api/types';
+import { engine } from '../audio/engine';
+
+export function nodeCover(n: MediaNode, size = 512): string | undefined {
+  return n.cover ? `/api/v1/covers/${n.cover}?size=${size}` : undefined;
+}
+
+// Navigation target for nodes that open a page. Audio leaves and audio folder
+// groups return undefined — they act via play / drill instead.
+export function nodeHref(n: MediaNode): string | undefined {
+  if (n.kind === 'group' && n.target === 'container') return '#/video/containers/' + n.id;
+  if (n.kind === 'leaf' && n.media === 'video') return '#/video/items/' + n.id;
+  return undefined;
+}
+
+// True when a node drills into inlined children (an audio folder group).
+export function isDrillGroup(n: MediaNode): boolean {
+  return n.kind === 'group' && !!n.children;
+}
+
+// Play an audio leaf within the audio leaves of its level, preserving order.
+export function playAudioLeaf(levelLeaves: MediaNode[], node: MediaNode): void {
+  const audio = levelLeaves.filter((n) => n.kind === 'leaf' && n.media === 'audio' && n.track);
+  const tracks = audio.map((n) => n.track as Track);
+  const idx = Math.max(0, audio.indexOf(node));
+  engine.playQueue(tracks, idx);
+}
+
+export function audioTracksOf(leaves: MediaNode[]): Track[] {
+  return leaves.filter((n) => n.kind === 'leaf' && n.media === 'audio' && n.track).map((n) => n.track as Track);
+}

@@ -1,26 +1,20 @@
 <script lang="ts">
   import { onMount } from 'svelte';
   import { api } from '../api/client';
-  import type { Track, Album, Section, VideoItem } from '../api/types';
+  import type { Track, Album, Section, HomeBlock } from '../api/types';
   import Section_ from '../lib/Section.svelte';
   import AlbumCard from '../lib/AlbumCard.svelte';
-  import Card from '../lib/Card.svelte';
-  import { engine } from '../audio/engine';
+  import MediaRow from '../lib/MediaRow.svelte';
 
   interface GenreBlock {
     id: string;
     name: string;
     albums: Album[];
   }
-  interface HomeSection {
-    section: Section;
-    tracks: Track[];
-    items: VideoItem[];
-  }
 
   let playlistOfDay: Track[] = [];
   let genres: GenreBlock[] = [];
-  let homeSections: HomeSection[] = [];
+  let homeSections: HomeBlock[] = [];
   let sections: Section[] = [];
   let recentAlbums: Album[] = [];
 
@@ -29,7 +23,7 @@
       const home = await api.get<{
         playlist_of_day: Track[];
         genres: GenreBlock[];
-        home_sections: HomeSection[];
+        home_sections: HomeBlock[];
       }>('/music/home');
       playlistOfDay = home.playlist_of_day ?? [];
       genres = home.genres ?? [];
@@ -118,22 +112,7 @@
 {/each}
 
 {#each homeSections as hs (hs.section.id)}
-  <Section_ title={hs.section.name}>
-    {#if hs.tracks.length}
-      {#each hs.tracks as t, i (t.id)}
-        <Card
-          title={t.title}
-          subtitle={t.artist_name}
-          cover={t.album_id ? `/api/v1/covers/${t.album_id}?size=512` : undefined}
-          onClick={() => engine.playQueue(hs.tracks, i)}
-        />
-      {/each}
-    {:else}
-      {#each hs.items as it (it.id)}
-        <Card title={it.title} href={'#/video/items/' + it.id} cover={`/api/v1/covers/${it.id}?size=512`} />
-      {/each}
-    {/if}
-  </Section_>
+  <MediaRow title={hs.section.name} nodes={hs.nodes} href={'#/music/sections/' + hs.section.id} />
 {/each}
 
 {#if !genres.length && !recentAlbums.length && !playlistOfDay.length && !homeSections.length}

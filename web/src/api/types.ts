@@ -52,6 +52,44 @@ export interface VideoItem {
   description?: string;
 }
 
+// Unified presentation model (mirrors internal/catalog/nodes.go). A MediaNode is
+// a "group" (drill-in: video container or audio folder) or a "leaf" (play/open:
+// audio track or video item). One component renders any section regardless of
+// domain; the leaf click is the only domain-specific seam.
+export interface MediaNode {
+  kind: 'group' | 'leaf';
+  id?: string;
+  title: string;
+  subtitle?: string;
+  cover?: string; // cover-store id
+  year?: number;
+  count?: number; // group child count
+  target?: 'container' | 'item';
+  media?: 'audio' | 'video';
+  track?: Track; // audio leaf payload (for the queue)
+  children?: NodeSet; // audio group: inlined folder contents
+}
+
+export interface NodeSet {
+  groups: MediaNode[];
+  leaves: MediaNode[];
+}
+
+export interface SectionContent {
+  section?: Section;
+  container?: VideoContainer;
+  title: string;
+  display: 'grid' | 'list' | 'tiles' | 'table_preview';
+  breadcrumb?: VideoContainer[];
+  groups: MediaNode[];
+  leaves: MediaNode[];
+}
+
+export interface HomeBlock {
+  section: Section;
+  nodes: MediaNode[];
+}
+
 export interface ArtistRef {
   id: string;
   name: string;

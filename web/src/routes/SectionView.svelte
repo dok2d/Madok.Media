@@ -1,26 +1,15 @@
 <script lang="ts">
   import { api } from '../api/client';
-  import type { Section, Track, VideoContainer, VideoItem } from '../api/types';
+  import type { SectionContent, MediaNode } from '../api/types';
+  import MediaGrid from '../lib/MediaGrid.svelte';
   import TrackList from '../lib/TrackList.svelte';
-  import VideoGrid from '../lib/VideoGrid.svelte';
-  import Card from '../lib/Card.svelte';
+  import { audioTracksOf } from '../lib/medianode';
   import { engine } from '../audio/engine';
 
   export let params: { id?: string } = {};
 
-  interface TrackGroup {
-    name: string;
-    cover_id?: string;
-    tracks: Track[];
-  }
-
-  let section: Section | null = null;
-  let kind: 'video' | 'tracks' | 'track_groups' = 'video';
-  let containers: VideoContainer[] = [];
-  let items: VideoItem[] = [];
-  let tracks: Track[] = [];
-  let groups: TrackGroup[] = [];
-  let activeGroup: TrackGroup | null = null;
+  let content: SectionContent | null = null;
+  let activeGroup: MediaNode | null = null; // drilled-into audio folder, if any
   let error = '';
 
   let loadedId = '';
@@ -31,76 +20,55 @@
 
   async function load(id: string) {
     error = '';
-    containers = [];
-    items = [];
-    tracks = [];
-    groups = [];
+    content = null;
     activeGroup = null;
     try {
-      const res = await api.get<{
-        section: Section;
-        kind: 'video' | 'tracks' | 'track_groups';
-        containers?: VideoContainer[];
-        items?: VideoItem[] | Track[];
-        groups?: TrackGroup[];
-      }>('/sections/' + id);
-      section = res.section;
-      kind = res.kind;
-      if (kind === 'tracks') {
-        tracks = (res.items as Track[]) ?? [];
-      } else if (kind === 'track_groups') {
-        groups = res.groups ?? [];
-      } else {
-        containers = res.containers ?? [];
-        items = (res.items as VideoItem[]) ?? [];
-      }
+      content = await api.get<SectionContent>('/sections/' + id);
     } catch (e) {
       error = (e as Error).message;
     }
   }
+
+  // Current level: the section root, or a drilled audio folder's children.
+  $: level = activeGroup?.children ?? {
+    groups: content?.groups ?? [],
+    leaves: content?.leaves ?? [],
+  };
+  $: display = content?.display ?? 'grid';
+  $: levelAudio = audioTracksOf(level.leaves);
+  // A pure audio level in list/table layout gets the rich TrackList.
+  $: asTrackList =
+    level.groups.length === 0 &&
+    levelAudio.length === level.leaves.length &&
+    levelAudio.length > 0 &&
+    (display === 'list' || display === 'table_preview');
 </script>
 
 {#if error}<p class="err">{error}</p>{/if}
-{#if section}
-  <h1>{section.name}</h1>
+{#if content}
+  <h1>{content.title}</h1>
 
-  {#if kind === 'tracks'}
-    {#if tracks.length === 0}
-      <p class="muted">В этом разделе пока нет треков.</p>
-    {:else}
-      <div class="actions">
-        <button class="primary" on:click={() => engine.playQueue(tracks, 0)}>▶ Воспроизвести</button>
-        <button on:click={() => engine.appendToQueue(tracks)}>В очередь</button>
-      </div>
-      <TrackList {tracks} />
-    {/if}
-  {:else if kind === 'track_groups'}
-    {#if activeGroup}
-      <button class="link" on:click={() => (activeGroup = null)}>← Все папки</button>
-      <h2>{activeGroup.name || 'Без папки'}</h2>
-      <div class="actions">
-        <button class="primary" on:click={() => activeGroup && engine.playQueue(activeGroup.tracks, 0)}
-          >▶ Воспроизвести</button
-        >
-        <button on:click={() => activeGroup && engine.appendToQueue(activeGroup.tracks)}>В очередь</button>
-      </div>
-      <TrackList tracks={activeGroup.tracks} />
-    {:else if groups.length === 0}
-      <p class="muted">В этом разделе пока нет треков.</p>
-    {:else}
-      <div class="grid">
-        {#each groups as g (g.name)}
-          <Card
-            title={g.name || 'Без папки'}
-            subtitle={`${g.tracks.length} ${g.tracks.length === 1 ? 'трек' : 'треков'}`}
-            cover={g.cover_id ? `/api/v1/covers/${g.cover_id}?size=512` : undefined}
-            onClick={() => (activeGroup = g)}
-          />
-        {/each}
-      </div>
-    {/if}
+  {#if activeGroup}
+    <button class="link" on:click={() => (activeGroup = null)}>← Все папки</button>
+    <h2>{activeGroup.title}</h2>
+  {/if}
+
+  {#if level.groups.length === 0 && level.leaves.length === 0}
+    <p class="muted">В этом разделе пока пусто.</p>
+  {:else if asTrackList}
+    <div class="actions">
+      <button class="primary" on:click={() => engine.playQueue(levelAudio, 0)}>▶ Воспроизвести</button>
+      <button on:click={() => engine.appendToQueue(levelAudio)}>В очередь</button>
+    </div>
+    <TrackList tracks={levelAudio} />
   {:else}
-    <VideoGrid {containers} {items} display={section.display_type} />
+    {#if levelAudio.length}
+      <div class="actions">
+        <button class="primary" on:click={() => engine.playQueue(levelAudio, 0)}>▶ Воспроизвести</button>
+        <button on:click={() => engine.appendToQueue(levelAudio)}>В очередь</button>
+      </div>
+    {/if}
+    <MediaGrid groups={level.groups} leaves={level.leaves} {display} onDrill={(n) => (activeGroup = n)} />
   {/if}
 {/if}
 
@@ -115,11 +83,6 @@
     display: flex;
     gap: 0.5rem;
     margin: 0.5rem 0 1rem;
-  }
-  .grid {
-    display: flex;
-    flex-wrap: wrap;
-    gap: 1rem;
   }
   .link {
     background: none;
