@@ -98,7 +98,9 @@ func main() {
 	// ── Router & global middleware ─────────────────────────────────
 	router := chi.NewRouter()
 	router.Use(chixmw.RequestID)
-	router.Use(chixmw.RealIP)
+	// Trust X-Forwarded-For only from configured proxies (not chi's RealIP, which
+	// trusts it unconditionally and lets clients spoof their IP past rate limits).
+	router.Use(ratemw.TrustedRealIP(cfg.TLSTrustedProxies))
 	router.Use(logging.Middleware(log))
 	router.Use(chixmw.Recoverer)
 	router.Use(chixmw.Timeout(60 * time.Second))

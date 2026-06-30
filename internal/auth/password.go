@@ -22,3 +22,15 @@ func Verify(hash, password string) bool {
 	err := bcrypt.CompareHashAndPassword([]byte(hash), []byte(password))
 	return err == nil
 }
+
+// dummyHash is a valid bcrypt hash (cost 12) of a value no user can have. It is
+// used to spend an equivalent bcrypt comparison when a username is unknown, so
+// login timing doesn't reveal whether an account exists.
+var dummyHash, _ = bcrypt.GenerateFromPassword([]byte("madok-timing-equalizer-\x00-not-a-password"), bcryptCost)
+
+// VerifyDummy runs a throwaway bcrypt comparison to equalize timing on the
+// user-not-found path. Always returns false.
+func VerifyDummy(password string) bool {
+	_ = bcrypt.CompareHashAndPassword(dummyHash, []byte(password))
+	return false
+}

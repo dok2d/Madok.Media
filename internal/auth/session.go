@@ -88,7 +88,7 @@ func (s *SessionStore) Delete(ctx context.Context, token string) error {
 	if result.RowsAffected() == 0 {
 		return fmt.Errorf("session not found")
 	}
-	s.log.Info("session deleted", "token", token[:8]+"...")
+	s.log.Info("session deleted")
 	return nil
 }
 

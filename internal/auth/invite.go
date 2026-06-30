@@ -104,7 +104,7 @@ func (i *InviteStore) Use(ctx context.Context, code, userID string) error {
 	if result.RowsAffected() == 0 {
 		return fmt.Errorf("invite not found or already used")
 	}
-	i.log.Info("invite used", "code", code[:8]+"...", "user_id", userID)
+	i.log.Info("invite used", "user_id", userID)
 	return nil
 }
 

@@ -126,10 +126,10 @@ func (h *Handler) clearSessionCookie(w http.ResponseWriter) {
 	})
 }
 
-// getClientIP returns the client IP. The chi RealIP middleware is responsible
-// for populating RemoteAddr from trusted proxy headers (X-Forwarded-For /
-// X-Real-IP); reading RemoteAddr here avoids trusting spoofable headers
-// directly, which would otherwise allow bypassing per-IP rate limits.
+// getClientIP returns the client IP from RemoteAddr. The TrustedRealIP
+// middleware populates RemoteAddr from X-Forwarded-For / X-Real-IP only when the
+// peer is a configured trusted proxy, so reading RemoteAddr here never trusts
+// spoofable headers from arbitrary clients (which would bypass per-IP limits).
 func getClientIP(r *http.Request) string {
 	addr := r.RemoteAddr
 	if idx := strings.LastIndex(addr, ":"); idx != -1 {
@@ -291,7 +291,9 @@ func (h *Handler) Login(w http.ResponseWriter, r *http.Request) {
 
 	ctx := r.Context()
 	user, err := h.userStore.GetByUsername(ctx, req.Username)
-	if err != nil || !Verify(user.PasswordHash, req.Password) {
+	// Spend a bcrypt comparison even when the user doesn't exist, so response
+	// timing doesn't reveal whether a username is registered (enumeration).
+	if (err != nil && !VerifyDummy(req.Password)) || (err == nil && !Verify(user.PasswordHash, req.Password)) {
 		h.rateLimiter.RecordFailedLogin(req.Username)
 		h.log.Warn("failed login", "username", req.Username, "ip", ipAddr)
 		writeError(w, http.StatusUnauthorized, "unauthorized", "invalid credentials")
@@ -310,9 +312,10 @@ func (h *Handler) Login(w http.ResponseWriter, r *http.Request) {
 
 	h.setSessionCookie(w, token)
 
+	// The session token is delivered only as an HttpOnly cookie — never in the
+	// body — so JavaScript (and any XSS) can't read it.
 	writeJSON(w, http.StatusOK, map[string]interface{}{
 		"user":       userInfoFromUser(user),
-		"token":      token,
 		"cookie_set": true,
 	})
 }
@@ -421,7 +424,6 @@ func (h *Handler) Register(w http.ResponseWriter, r *http.Request) {
 
 	writeJSON(w, http.StatusCreated, map[string]interface{}{
 		"user":       userInfoFromUser(&User{ID: userID, Username: req.Username, Role: "user", IsActive: true, CreatedAt: time.Now()}),
-		"token":      token,
 		"cookie_set": true,
 	})
 }
