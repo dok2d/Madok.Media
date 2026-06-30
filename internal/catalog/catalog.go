@@ -23,6 +23,7 @@ type CoverSink interface {
 // to avoid a catalog→scanner import dependency.
 type Reindexer interface {
 	ReassignPathAsync(ctx context.Context, dir string) bool
+	ReindexSectionAsync(ctx context.Context, sectionID string) bool
 }
 
 // Store is the catalog data/HTTP layer.

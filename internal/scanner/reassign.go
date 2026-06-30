@@ -131,6 +131,52 @@ func (e *Engine) DirInfo(ctx context.Context, dir string) (DirInfo, error) {
 	return di, nil
 }
 
+// ReindexSectionAsync re-parses every directory assigned to a section in the
+// background — used when a section's parser changes so already-indexed items get
+// regrouped under the new structure. No-op if a scan/move is running.
+func (e *Engine) ReindexSectionAsync(parent context.Context, sectionID string) bool {
+	e.mu.Lock()
+	if e.isRunning {
+		e.mu.Unlock()
+		return false
+	}
+	e.isRunning = true
+	e.currentRoot = "перенос"
+	e.progress = 0
+	e.mu.Unlock()
+
+	go func() {
+		ctx := context.WithoutCancel(parent)
+		defer func() {
+			e.mu.Lock()
+			e.isRunning = false
+			e.currentRoot = ""
+			e.progress = 100.0
+			e.mu.Unlock()
+			_ = e.persistScanState(ctx, "", false, 100.0)
+		}()
+		rows, err := e.pool.Query(ctx, `SELECT path FROM section_dirs WHERE section_id=$1`, sectionID)
+		if err != nil {
+			e.log.Error("reindex section: load dirs", "error", err)
+			return
+		}
+		var dirs []string
+		for rows.Next() {
+			var p string
+			if rows.Scan(&p) == nil {
+				dirs = append(dirs, p)
+			}
+		}
+		rows.Close()
+		for _, d := range dirs {
+			if err := e.ReassignPath(ctx, d); err != nil {
+				e.log.Error("reindex section: reassign", "dir", d, "error", err)
+			}
+		}
+	}()
+	return true
+}
+
 // ReassignPathAsync runs ReassignPath as a background job, surfacing progress via
 // the scan status so the admin UI can show it. No-op if a scan/move is running.
 func (e *Engine) ReassignPathAsync(parent context.Context, dir string) bool {

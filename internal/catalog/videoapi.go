@@ -2,6 +2,8 @@ package catalog
 
 import (
 	"context"
+	"encoding/json"
+	"io"
 	"net/http"
 
 	"github.com/go-chi/chi/v5"
@@ -119,9 +121,110 @@ func (s *Store) getItem(w http.ResponseWriter, r *http.Request) {
 	// Adjacent items in the same container, for next/prev (auto-advance).
 	next := s.adjacentItem(ctx, id, true)
 	prev := s.adjacentItem(ctx, id, false)
+	crumbs := s.containerBreadcrumb(ctx, v.ContainerID)
 	writeJSON(w, http.StatusOK, map[string]interface{}{
-		"item": v, "audio_tracks": tracks, "next_id": next, "prev_id": prev,
+		"item": v, "audio_tracks": tracks, "next_id": next, "prev_id": prev, "breadcrumb": crumbs,
 	})
+}
+
+// containerBreadcrumb returns the container chain top→leaf for a leaf container.
+func (s *Store) containerBreadcrumb(ctx context.Context, leaf *string) []VideoContainer {
+	out := []VideoContainer{}
+	cur := leaf
+	for cur != nil && len(out) < 8 {
+		var c VideoContainer
+		if err := s.pool.QueryRow(ctx,
+			`SELECT id, parent_id, level, label, title, ordinal, cover_id FROM video_container WHERE id=$1`, *cur).
+			Scan(&c.ID, &c.ParentID, &c.Level, &c.Label, &c.Title, &c.Ordinal, &c.CoverID); err != nil {
+			break
+		}
+		out = append([]VideoContainer{c}, out...) // prepend (build top→leaf)
+		cur = c.ParentID
+	}
+	return out
+}
+
+// ── Admin: video item / container editing ──────────────────────────
+
+func (s *Store) adminEditItem(w http.ResponseWriter, r *http.Request) {
+	id := chi.URLParam(r, "id")
+	var req struct {
+		Title       string `json:"title"`
+		Year        int    `json:"year"`
+		Description string `json:"description"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		writeErr(w, http.StatusBadRequest, "invalid_request", "malformed body")
+		return
+	}
+	_, err := s.pool.Exec(r.Context(), `
+		UPDATE video_item SET title=COALESCE(NULLIF($2,''), title), year=NULLIF($3,0),
+			description=NULLIF($4,''), updated_at=now() WHERE id=$1`,
+		id, req.Title, req.Year, req.Description)
+	if err != nil {
+		writeErr(w, http.StatusInternalServerError, "db_error", err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]string{"status": "updated"})
+}
+
+func (s *Store) adminDeleteItem(w http.ResponseWriter, r *http.Request) {
+	id := chi.URLParam(r, "id")
+	if _, err := s.pool.Exec(r.Context(),
+		`UPDATE video_item SET deleted_at=now(), updated_at=now() WHERE id=$1`, id); err != nil {
+		writeErr(w, http.StatusInternalServerError, "db_error", err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]string{"status": "deleted"})
+}
+
+func (s *Store) adminEditContainer(w http.ResponseWriter, r *http.Request) {
+	id := chi.URLParam(r, "id")
+	var req struct {
+		Title string `json:"title"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		writeErr(w, http.StatusBadRequest, "invalid_request", "malformed body")
+		return
+	}
+	_, err := s.pool.Exec(r.Context(), `
+		UPDATE video_container SET title=COALESCE(NULLIF($2,''), title), updated_at=now() WHERE id=$1`,
+		id, req.Title)
+	if err != nil {
+		writeErr(w, http.StatusInternalServerError, "db_error", err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]string{"status": "updated"})
+}
+
+// adminSetContainerCover stores an uploaded cover for a container (keyed by id).
+func (s *Store) adminSetContainerCover(w http.ResponseWriter, r *http.Request) {
+	id := chi.URLParam(r, "id")
+	if s.covers == nil {
+		writeErr(w, http.StatusServiceUnavailable, "covers_disabled", "cover storage unavailable")
+		return
+	}
+	if err := r.ParseMultipartForm(16 << 20); err != nil {
+		writeErr(w, http.StatusBadRequest, "invalid_request", "expected multipart upload")
+		return
+	}
+	file, _, err := r.FormFile("cover")
+	if err != nil {
+		writeErr(w, http.StatusBadRequest, "invalid_request", "missing 'cover' file")
+		return
+	}
+	defer file.Close()
+	data, err := io.ReadAll(io.LimitReader(file, 16<<20))
+	if err != nil {
+		writeErr(w, http.StatusBadRequest, "io_error", err.Error())
+		return
+	}
+	if err := s.covers.Generate(id, data); err != nil {
+		writeErr(w, http.StatusBadRequest, "bad_image", err.Error())
+		return
+	}
+	_, _ = s.pool.Exec(r.Context(), `UPDATE video_container SET cover_id=$1, updated_at=now() WHERE id=$1`, id)
+	writeJSON(w, http.StatusOK, map[string]string{"status": "ok"})
 }
 
 func (s *Store) itemAudioTracks(ctx context.Context, itemID string) ([]VideoAudioTrack, error) {

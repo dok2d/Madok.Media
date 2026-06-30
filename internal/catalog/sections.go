@@ -184,6 +184,8 @@ func (s *Store) adminUpdateSection(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusBadRequest, "invalid_request", "name required")
 		return
 	}
+	var oldParser string
+	_ = s.pool.QueryRow(r.Context(), `SELECT parser FROM sections WHERE id=$1`, id).Scan(&oldParser)
 	ct, err := s.pool.Exec(r.Context(), `
 		UPDATE sections SET name=$1, parser=$2, display_type=$3, content_type=$4,
 			auto_advance=$5, shuffle=$6, position=$7
@@ -192,6 +194,10 @@ func (s *Store) adminUpdateSection(w http.ResponseWriter, r *http.Request) {
 	if err != nil {
 		writeErr(w, http.StatusInternalServerError, "db_error", err.Error())
 		return
+	}
+	// Changing the parser re-groups already-indexed items in place.
+	if oldParser != in.Parser && s.reindexer != nil {
+		s.reindexer.ReindexSectionAsync(r.Context(), id)
 	}
 	if ct.RowsAffected() == 0 {
 		writeErr(w, http.StatusNotFound, "not_found", "section not found")

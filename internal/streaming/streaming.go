@@ -286,10 +286,18 @@ func (s *Store) videoPath(ctx context.Context, id string) (string, string, error
 		return "", "", err
 	}
 	err = s.pool.QueryRow(ctx, `SELECT path FROM episodes WHERE id=$1 AND deleted_at IS NULL`, id).Scan(&path)
+	if err == nil {
+		return filepath.FromSlash(path), "episode", nil
+	}
+	if err != pgx.ErrNoRows {
+		return "", "", err
+	}
+	// Unified model.
+	err = s.pool.QueryRow(ctx, `SELECT path FROM video_item WHERE id=$1 AND deleted_at IS NULL`, id).Scan(&path)
 	if err != nil {
 		return "", "", err
 	}
-	return filepath.FromSlash(path), "episode", nil
+	return filepath.FromSlash(path), "item", nil
 }
 
 func (s *Store) videoPathByType(ctx context.Context, mtype, id string) (string, error) {

@@ -2,6 +2,8 @@
   import { api } from '../api/client';
   import type { VideoContainer, VideoItem } from '../api/types';
   import VideoGrid from '../lib/VideoGrid.svelte';
+  import { confirmModal, promptModal } from '../lib/modal';
+  import { user } from '../stores/auth';
 
   export let params: { id?: string } = {};
 
@@ -9,6 +11,9 @@
   let containers: VideoContainer[] = [];
   let items: VideoItem[] = [];
   let error = '';
+  $: isAdmin = $user?.role === 'admin';
+  let coverInput: HTMLInputElement;
+  let coverBust = 0;
 
   let loadedId = '';
   $: if (params.id && params.id !== loadedId) {
@@ -31,16 +36,61 @@
       error = (e as Error).message;
     }
   }
+
+  async function rename() {
+    if (!container) return;
+    const name = await promptModal('Название', container.title);
+    if (name == null || !name.trim()) return;
+    await api.put(`/admin/containers/${container.id}`, { title: name.trim() });
+    container = { ...container, title: name.trim() };
+  }
+  async function uploadCover(e: Event) {
+    const file = (e.target as HTMLInputElement).files?.[0];
+    if (!file || !container) return;
+    const fd = new FormData();
+    fd.append('cover', file);
+    const res = await fetch(`/api/v1/admin/containers/${container.id}/cover`, {
+      method: 'POST',
+      credentials: 'include',
+      body: fd,
+    });
+    if (res.ok) coverBust++;
+    else await confirmModal('Не удалось загрузить обложку', { ok: 'OK' });
+  }
 </script>
 
 {#if error}<p class="err">{error}</p>{/if}
 {#if container}
-  <h1>{container.title}</h1>
-  <VideoGrid {containers} {items} display="grid" />
+  <div class="head">
+    <h1>{container.title}</h1>
+    {#if isAdmin}
+      <div class="adminbtns">
+        <button on:click={rename}>Переименовать</button>
+        <button on:click={() => coverInput.click()}>Обложка…</button>
+        <input type="file" accept="image/*" bind:this={coverInput} on:change={uploadCover} style="display:none" />
+      </div>
+    {/if}
+  </div>
+  {#key coverBust}
+    <VideoGrid {containers} {items} display="grid" />
+  {/key}
 {/if}
 
 <style>
   .err {
     color: var(--danger);
+  }
+  .head {
+    display: flex;
+    align-items: center;
+    gap: 1rem;
+  }
+  .head h1 {
+    margin: 0;
+  }
+  .adminbtns {
+    margin-left: auto;
+    display: flex;
+    gap: 0.5rem;
   }
 </style>

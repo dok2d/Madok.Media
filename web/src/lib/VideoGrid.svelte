@@ -8,6 +8,9 @@
   function cover(c: VideoContainer): string {
     return `/api/v1/covers/${c.cover_id ?? c.id}?size=512`;
   }
+  function hideBroken(e: Event) {
+    (e.currentTarget as HTMLImageElement).style.visibility = 'hidden';
+  }
 </script>
 
 {#if containers.length === 0 && items.length === 0}
@@ -35,8 +38,7 @@
           <tr>
             <td class="thumb">
               <a href={'#/video/items/' + it.id}>
-                {#if it.poster_path}<img src={`/api/v1/covers/${it.id}?size=512`} alt="" loading="lazy" />
-                {:else}<span class="ph">▶</span>{/if}
+                <img src={`/api/v1/covers/${it.id}?size=512`} alt="" loading="lazy" on:error={hideBroken} />
               </a>
             </td>
             <td><a href={'#/video/items/' + it.id}>{it.title}{#if it.year} ({it.year}){/if}</a></td>
@@ -55,9 +57,11 @@
     <div class="grid" class:posters={display !== 'tiles'} class:tiles={display === 'tiles'}>
       {#each items as it (it.id)}
         <a class="poster" href={'#/video/items/' + it.id}>
-          <div class="art" class:wide={display === 'tiles'} style={it.poster_path ? `background-image:url('/api/v1/covers/${it.id}?size=512')` : ''}>
-            {#if !it.poster_path}<span class="ph">▶</span>{/if}
-          </div>
+          <div
+            class="art"
+            class:wide={display === 'tiles'}
+            style={`background-image:url('/api/v1/covers/${it.id}?size=512')`}
+          ></div>
           <span class="cap">{it.title}{#if it.year} ({it.year}){/if}</span>
         </a>
       {/each}
@@ -104,10 +108,6 @@
     left: 0.4rem;
     font-size: 1.1rem;
   }
-  .poster .ph {
-    font-size: 2rem;
-    color: var(--text-secondary);
-  }
   .poster .cap {
     display: block;
     margin-top: 0.35rem;
@@ -152,8 +152,5 @@
     object-fit: cover;
     border-radius: 6px;
     display: block;
-  }
-  .tbl .ph {
-    color: var(--text-secondary);
   }
 </style>

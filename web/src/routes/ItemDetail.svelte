@@ -1,18 +1,24 @@
 <script lang="ts">
   import { api } from '../api/client';
-  import type { UserSettings, VideoItem } from '../api/types';
+  import { push } from 'svelte-spa-router';
+  import type { UserSettings, VideoContainer, VideoItem } from '../api/types';
   import VideoPlayer from '../video/VideoPlayer.svelte';
+  import EditModal from '../lib/EditModal.svelte';
+  import { confirmModal } from '../lib/modal';
+  import { user } from '../stores/auth';
 
   export let params: { id?: string } = {};
 
   let item: VideoItem | null = null;
+  let crumbs: VideoContainer[] = [];
   let audioTracks: { index: number; language: string; is_default?: boolean }[] = [];
   let langPriority: string[] = ['en'];
   let nextHref = '';
   let prevHref = '';
   let error = '';
+  $: isAdmin = $user?.role === 'admin';
+  let editing = false;
 
-  // Reload metadata when the id changes; the player switches source in place.
   let loadedId = '';
   $: if (params.id && params.id !== loadedId) {
     loadedId = params.id;
@@ -27,8 +33,10 @@
         audio_tracks: typeof audioTracks;
         next_id?: string;
         prev_id?: string;
+        breadcrumb?: VideoContainer[];
       }>('/items/' + id);
       item = res.item;
+      crumbs = res.breadcrumb ?? [];
       audioTracks = res.audio_tracks ?? [];
       nextHref = res.next_id ? '/video/items/' + res.next_id : '';
       prevHref = res.prev_id ? '/video/items/' + res.prev_id : '';
@@ -42,11 +50,42 @@
       error = (e as Error).message;
     }
   }
+
+  async function save(e: CustomEvent<Record<string, string | number>>) {
+    if (!item) return;
+    const v = e.detail;
+    await api.put(`/admin/items/${item.id}`, {
+      title: String(v.title ?? ''),
+      year: Number(v.year) || 0,
+      description: String(v.description ?? ''),
+    });
+    item = { ...item, title: String(v.title ?? item.title), description: String(v.description ?? '') };
+    editing = false;
+  }
+  async function remove() {
+    if (!item) return;
+    if (!(await confirmModal(`Удалить «${item.title}» из базы?`, { ok: 'Удалить', danger: true }))) return;
+    await api.del(`/admin/items/${item.id}`);
+    if (crumbs.length) push('/video/containers/' + crumbs[crumbs.length - 1].id);
+    else history.back();
+  }
 </script>
 
 {#if error}<p class="err">{error}</p>{/if}
 {#if item && params.id}
-  <h1>{item.title}{#if item.year} ({item.year}){/if}</h1>
+  <div class="crumbs">
+    {#each crumbs as c (c.id)}
+      <a href={'#/video/containers/' + c.id}>{c.title}</a><span class="sep">/</span>
+    {/each}
+    <span class="cur">{item.title}{#if item.year} ({item.year}){/if}</span>
+    {#if isAdmin}
+      <span class="adminbtns">
+        <button on:click={() => (editing = true)}>Редактировать</button>
+        <button class="danger" on:click={remove}>Удалить</button>
+      </span>
+    {/if}
+  </div>
+
   <VideoPlayer
     mediaType="item"
     mediaId={params.id}
@@ -59,8 +98,48 @@
   {#if item.description}<p class="muted">{item.description}</p>{/if}
 {/if}
 
+{#if editing && item}
+  <EditModal
+    title="Редактирование"
+    fields={[
+      { key: 'title', label: 'Название', value: item.title ?? '' },
+      { key: 'year', label: 'Год', value: item.year ?? 0, type: 'number' },
+      { key: 'description', label: 'Описание', value: item.description ?? '', type: 'textarea' },
+    ]}
+    on:save={save}
+    on:close={() => (editing = false)}
+  />
+{/if}
+
 <style>
   .err {
+    color: var(--danger);
+  }
+  .crumbs {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 0.4rem;
+    margin-bottom: 0.5rem;
+  }
+  .crumbs a {
+    color: var(--text-secondary);
+  }
+  .crumbs a:hover {
+    color: var(--accent);
+  }
+  .crumbs .sep {
+    color: var(--text-secondary);
+  }
+  .crumbs .cur {
+    font-weight: 600;
+  }
+  .adminbtns {
+    margin-left: auto;
+    display: flex;
+    gap: 0.5rem;
+  }
+  .danger {
     color: var(--danger);
   }
   .muted {
