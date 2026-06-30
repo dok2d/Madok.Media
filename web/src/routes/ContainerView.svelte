@@ -10,6 +10,7 @@
   let container: VideoContainer | null = null;
   let containers: VideoContainer[] = [];
   let items: VideoItem[] = [];
+  let crumbs: VideoContainer[] = [];
   let error = '';
   $: isAdmin = $user?.role === 'admin';
   let coverInput: HTMLInputElement;
@@ -28,10 +29,12 @@
         container: VideoContainer;
         containers: VideoContainer[];
         items: VideoItem[];
+        breadcrumb?: VideoContainer[];
       }>('/containers/' + id);
       container = res.container;
       containers = res.containers ?? [];
       items = res.items ?? [];
+      crumbs = res.breadcrumb ?? [];
     } catch (e) {
       error = (e as Error).message;
     }
@@ -67,6 +70,14 @@
 
 {#if error}<p class="err">{error}</p>{/if}
 {#if container}
+  {#if crumbs.length}
+    <div class="crumbs">
+      {#each crumbs as c (c.id)}
+        <a href={'#/video/containers/' + c.id}>{c.title}</a><span class="sep">/</span>
+      {/each}
+      <span class="cur">{container.title}</span>
+    </div>
+  {/if}
   <div class="head">
     <h1>{container.title}</h1>
     {#if isAdmin}
@@ -102,5 +113,23 @@
   }
   .danger {
     color: var(--danger);
+  }
+  .crumbs {
+    font-size: 0.9rem;
+    color: var(--text-secondary);
+    margin-bottom: 0.25rem;
+  }
+  .crumbs a {
+    color: var(--text-secondary);
+    text-decoration: none;
+  }
+  .crumbs a:hover {
+    color: var(--accent);
+  }
+  .crumbs .sep {
+    margin: 0 0.4rem;
+  }
+  .crumbs .cur {
+    color: var(--text-primary);
   }
 </style>

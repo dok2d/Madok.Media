@@ -165,8 +165,11 @@ func (s *Store) getContainer(w http.ResponseWriter, r *http.Request) {
 	}
 	children, _ := s.videoContainers(ctx, sectionID, &id)
 	items, _ := s.videoItems(ctx, sectionID, &id)
+	// Ancestor chain (top→parent) so a season page can link up to its series,
+	// mirroring the episode page's breadcrumb.
+	crumbs := s.containerBreadcrumb(ctx, c.ParentID)
 	writeJSON(w, http.StatusOK, map[string]interface{}{
-		"container": c, "containers": children, "items": items,
+		"container": c, "containers": children, "items": items, "breadcrumb": crumbs,
 	})
 }
 
