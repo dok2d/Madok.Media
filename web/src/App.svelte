@@ -12,6 +12,12 @@
   import MobileShell from './lib/mobile/MobileShell.svelte';
   import { device } from './stores/device';
   import { api } from './api/client';
+  import { engine } from './audio/engine';
+
+  // The single <audio> element lives here, at app scope, so it survives the
+  // desktop↔mobile shell swap. Owning it in Player caused playback to stop/reset
+  // when crossing the 768px breakpoint remounted the Player.
+  let audioEl: HTMLAudioElement;
 
   // TV mode bumps the global font scale / control sizing via the data-tv flag.
   $: if (typeof document !== 'undefined') {
@@ -27,7 +33,9 @@
   onMount(async () => {
     applyTheme($theme);
     installHotkeys();
+    engine.attach(audioEl);
     await bootstrap();
+    void engine.restoreSession();
     // Last.fm web-auth callback returns to "/" with ?token=...
     const token = new URLSearchParams(window.location.search).get('token');
     if (token) {
@@ -70,6 +78,8 @@
     <Player />
   </div>
 {/if}
+
+<audio bind:this={audioEl} data-testid="audio-element"></audio>
 
 <ModalHost />
 

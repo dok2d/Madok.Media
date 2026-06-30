@@ -59,10 +59,21 @@ export async function request<T>(path: string, opts: Options = {}): Promise<T> {
   }
 
   const text = await resp.text();
-  const data = text ? JSON.parse(text) : null;
+  let data: unknown = null;
+  try {
+    data = text ? JSON.parse(text) : null;
+  } catch {
+    // Non-JSON body (e.g. a proxy/gateway HTML 502/504). Don't let JSON.parse
+    // throw a SyntaxError that masks the real HTTP status.
+    if (!resp.ok) {
+      throw new ApiError(resp.status, 'error', resp.statusText || 'request failed');
+    }
+    throw new ApiError(resp.status, 'error', 'invalid response');
+  }
 
   if (!resp.ok) {
-    const err: APIError = (data && data.error) || { code: 'error', message: resp.statusText };
+    const e = data as { error?: APIError } | null;
+    const err: APIError = e?.error || { code: 'error', message: resp.statusText };
     throw new ApiError(resp.status, err.code, err.message);
   }
   return data as T;

@@ -145,7 +145,12 @@
     const q: Record<string, string> = {};
     if (type !== 'all') q.type = type;
     if (selectedPath) q.path = selectedPath;
-    await api.post('/admin/scan/start?' + new URLSearchParams(q).toString());
+    try {
+      await api.post('/admin/scan/start?' + new URLSearchParams(q).toString());
+    } catch (e) {
+      error = (e as Error).message; // e.g. 409 when a scan is already running
+      await alertModal('Не удалось запустить сканирование: ' + (e as Error).message);
+    }
     await loadStatus();
   }
 
@@ -158,9 +163,15 @@
       await alertModal('Сначала выберите раздел для этой папки в списке «Раздел этой папки».');
       return;
     }
-    if (dirInfo?.section_id !== dirSectionId) {
-      await api.put('/admin/section-dir', { path: selectedPath, section_id: dirSectionId });
-      await loadDirInfo();
+    try {
+      if (dirInfo?.section_id !== dirSectionId) {
+        await api.put('/admin/section-dir', { path: selectedPath, section_id: dirSectionId });
+        await loadDirInfo();
+      }
+    } catch (e) {
+      error = (e as Error).message;
+      await alertModal('Не удалось назначить раздел: ' + (e as Error).message);
+      return;
     }
     await start('all');
   }

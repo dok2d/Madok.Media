@@ -18,14 +18,18 @@
     void load(params.id);
   }
 
+  let reqSeq = 0;
   async function load(id: string) {
+    const my = ++reqSeq;
     error = '';
     content = null;
     activeGroup = null;
     try {
-      content = await api.get<SectionContent>('/sections/' + id);
+      const res = await api.get<SectionContent>('/sections/' + id);
+      if (my !== reqSeq) return; // a newer navigation superseded this load
+      content = res;
     } catch (e) {
-      error = (e as Error).message;
+      if (my === reqSeq) error = (e as Error).message;
     }
   }
 

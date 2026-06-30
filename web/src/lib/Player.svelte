@@ -10,8 +10,6 @@
   // mini: compact one-line bar for mobile; clicking it dispatches 'expand'.
   export let mini = false;
   const dispatch = createEventDispatcher<{ expand: void }>();
-
-  let audioEl: HTMLAudioElement;
   let showEq = false;
   let showOrder = false; // play-order popover
   let showSleep = false; // sleep-timer popover
@@ -94,8 +92,9 @@
     )?.[0] ?? '';
 
   onMount(() => {
-    engine.attach(audioEl);
-    void engine.restoreSession();
+    // The <audio> element and engine.attach()/restoreSession() now live in
+    // App.svelte (app scope) so they survive this component's remount on a
+    // desktop↔mobile breakpoint switch.
     hotkeyContext.set('audio');
 
     const offs = [
@@ -114,13 +113,14 @@
       register('audio', 's', () => engine.toggleShuffle()),
       register('audio', 'r', () => engine.cycleRepeat()),
     ];
-    return () => offs.forEach((off) => off());
+    return () => {
+      offs.forEach((off) => off());
+      if (sleepHandle) clearTimeout(sleepHandle); // don't let a pending sleep fire after unmount
+    };
   });
 </script>
 
 <footer class="player" class:mini data-testid="player">
-  <audio bind:this={audioEl} data-testid="audio-element"></audio>
-
   {#if mini}
     <div
       class="minibar"
