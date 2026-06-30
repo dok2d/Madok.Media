@@ -48,22 +48,51 @@
       sections = [];
     }
   }
-  // Apply the chosen section to the selected directory and re-tag the files
-  // already in the database (movies + tracks) in place — no rescan, nothing is
-  // re-created. Reclassification across kinds (movie↔series) still needs a scan.
+  // Apply the chosen section to the selected directory. For most sections this
+  // just re-tags the already-scanned movies/tracks in place (no rescan). Moving
+  // into the Series section is a cross-table change (movies → episodes), which a
+  // re-tag can't do — so we purge the folder's rows and rescan, letting the
+  // scanner reclassify the files as a series.
+  let assignBusy = false;
   async function assignSection() {
-    if (!selectedPath) return;
+    if (!selectedPath || assignBusy) return;
+    const dest = sections.find((s) => s.id === dirSectionId);
+    const needsRescan = dest?.content_type === 'series';
+
+    if (needsRescan) {
+      const ok = await confirmModal(
+        `Папка будет отнесена к разделу «${dest?.name}». Записи по этой папке (${selectedCount}) будут пересозданы сканированием как сериал — это единственный способ превратить фильмы в эпизоды. Продолжить?`,
+        { ok: 'Переместить и сканировать' },
+      );
+      if (!ok) return;
+    }
+
+    assignBusy = true;
     try {
       await api.put('/admin/section-dir', { path: selectedPath, section_id: dirSectionId });
-      await loadSections(); // refresh item counts
-      const dest = sections.find((s) => s.id === dirSectionId);
-      await alertModal(
-        dirSectionId
-          ? `Папка перемещена в раздел «${dest?.name ?? ''}». Перетегировано записей в базе: ${selectedCount} (без пересканирования).`
-          : 'Раздел снят с папки.',
-      );
+      if (needsRescan) {
+        await api.post(
+          '/admin/scan/purge?' + new URLSearchParams({ path: selectedPath, hard: 'true' }).toString(),
+        );
+        await api.post('/admin/scan/start?' + new URLSearchParams({ path: selectedPath }).toString());
+        await loadStatus();
+        await loadSections();
+        await alertModal(
+          `Запущено пересканирование папки как «${dest?.name}». Следите за прогрессом в статусе сканера ниже — эпизоды появятся в Сериалах по завершении.`,
+        );
+      } else {
+        await loadSections();
+        await alertModal(
+          dirSectionId
+            ? `Готово: папка отнесена к разделу «${dest?.name ?? ''}». Перетегировано записей в базе: ${selectedCount} (без пересканирования).`
+            : 'Готово: раздел снят с папки.',
+        );
+      }
     } catch (e) {
       error = (e as Error).message;
+      await alertModal('Не удалось переместить: ' + (e as Error).message);
+    } finally {
+      assignBusy = false;
     }
   }
 
@@ -205,7 +234,9 @@
               <option value={sec.id}>{sec.domain === 'music' ? '♪' : '🎬'} {sec.name}</option>
             {/each}
           </select>
-          <button class="link" on:click={assignSection}>Переместить</button>
+          <button class="link" on:click={assignSection} disabled={assignBusy}
+            >{assignBusy ? 'Перемещение…' : 'Переместить'}</button
+          >
         </p>
       {/if}
       <div class="tree">
