@@ -157,6 +157,22 @@
     }
     await start('all');
   }
+
+  // "Scan into catalog": index the folder's audio into the main music catalog
+  // (artists/albums/genres/all tracks). Tracks keep section_id NULL unless the
+  // folder is assigned to a music section, so this is the path for ordinary
+  // music that shouldn't live in a custom section.
+  async function scanIntoCatalog() {
+    if (!selectedPath) return;
+    if (dirInfo?.section_id) {
+      const ok = await confirmModal(
+        'Эта папка привязана к разделу — аудио попадёт в него, а не в каталог. Чтобы класть в каталог, сначала снимите раздел («— не назначен —» → Переместить). Продолжить скан?',
+        { ok: 'Сканировать' },
+      );
+      if (!ok) return;
+    }
+    await start('audio');
+  }
   async function stop() {
     await api.post('/admin/scan/stop');
     await loadStatus();
@@ -265,6 +281,12 @@
               disabled={status.is_running || !dirSectionId}
               title={dirSectionId ? '' : 'Выберите раздел для папки выше'}
               >Сканировать в раздел</button
+            >
+            <button
+              on:click={scanIntoCatalog}
+              disabled={status.is_running}
+              title="Аудио из папки попадёт в основной каталог (если папка не привязана к музыкальному разделу)"
+              >Сканировать в каталог</button
             >
             <button on:click={() => (editingPath = selectedPath)} disabled={selectedCount === 0}
               >Редактировать мету</button
