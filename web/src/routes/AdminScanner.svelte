@@ -141,6 +141,22 @@
     await api.post('/admin/scan/start?' + new URLSearchParams(q).toString());
     await loadStatus();
   }
+
+  // "Scan into section": a folder is indexed only when it belongs to a section,
+  // so ensure the assignment exists (assign the picked one if needed) before the
+  // scan — otherwise every file is skipped and nothing appears.
+  async function scanIntoSection() {
+    if (!selectedPath) return;
+    if (!dirSectionId) {
+      await alertModal('Сначала выберите раздел для этой папки в списке «Раздел этой папки».');
+      return;
+    }
+    if (dirInfo?.section_id !== dirSectionId) {
+      await api.put('/admin/section-dir', { path: selectedPath, section_id: dirSectionId });
+      await loadDirInfo();
+    }
+    await start('all');
+  }
   async function stop() {
     await api.post('/admin/scan/stop');
     await loadStatus();
@@ -243,7 +259,11 @@
           </label>
 
           <div class="dpactions">
-            <button class="primary" on:click={() => start('all')} disabled={status.is_running}
+            <button
+              class="primary"
+              on:click={scanIntoSection}
+              disabled={status.is_running || !dirSectionId}
+              title={dirSectionId ? '' : 'Выберите раздел для папки выше'}
               >Сканировать в раздел</button
             >
             <button on:click={() => (editingPath = selectedPath)} disabled={selectedCount === 0}
