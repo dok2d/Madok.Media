@@ -145,6 +145,16 @@
           {#each Object.entries(contentLabels) as [v, l]}<option value={v}>{l}</option>{/each}
         </select>
       </label>
+      {#if form.content_type !== 'clips'}
+        <label class="check">
+          <input
+            type="checkbox"
+            checked={form.parser === 'channel'}
+            on:change={(e) => (form.parser = e.currentTarget.checked ? 'channel' : 'flat')}
+          />
+          Группировать по папкам (как «Каналы» у видео — например, отдельные подкасты)
+        </label>
+      {/if}
     {/if}
     <label>
       Тип отображения

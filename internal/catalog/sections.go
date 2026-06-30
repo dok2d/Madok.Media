@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"net/http"
+	"path"
 	"strings"
 
 	"github.com/go-chi/chi/v5"
@@ -79,9 +80,15 @@ func (s *Store) getSection(w http.ResponseWriter, r *http.Request) {
 
 	// Music sections (other than video clips) hold audio tracks.
 	if se.Domain == "music" && se.ContentType != "clips" {
+		// "channel" parser → group tracks by their folder (like video channels),
+		// so e.g. several podcasts show as separate groups instead of one list.
+		// Order by path keeps episodes within a folder in their natural order.
+		order := `al.title NULLS LAST, t.disc_no NULLS FIRST, t.track_no NULLS FIRST, t.title`
+		if se.Parser == "channel" {
+			order = `t.path`
+		}
 		rows, err := s.pool.Query(ctx, trackSelect+`
-			WHERE t.section_id = $1 AND t.deleted_at IS NULL
-			ORDER BY al.title NULLS LAST, t.disc_no NULLS FIRST, t.track_no NULLS FIRST, t.title`, id)
+			WHERE t.section_id = $1 AND t.deleted_at IS NULL ORDER BY `+order, id)
 		if err != nil {
 			writeErr(w, http.StatusInternalServerError, "db_error", err.Error())
 			return
@@ -90,6 +97,15 @@ func (s *Store) getSection(w http.ResponseWriter, r *http.Request) {
 		tracks, err := scanTracks(rows)
 		if err != nil {
 			writeErr(w, http.StatusInternalServerError, "db_error", err.Error())
+			return
+		}
+		if se.Parser == "channel" {
+			groups, err := s.groupTracksByDir(ctx, id, tracks)
+			if err != nil {
+				writeErr(w, http.StatusInternalServerError, "db_error", err.Error())
+				return
+			}
+			writeJSON(w, http.StatusOK, map[string]interface{}{"section": se, "kind": "track_groups", "groups": groups})
 			return
 		}
 		writeJSON(w, http.StatusOK, map[string]interface{}{"section": se, "kind": "tracks", "items": tracks})
@@ -111,6 +127,97 @@ func (s *Store) getSection(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]interface{}{
 		"section": se, "kind": "video", "containers": conts, "items": items,
 	})
+}
+
+// TrackGroup is a folder-based grouping of a music section's tracks (a podcast,
+// a show, etc.) — the audio analogue of a video channel.
+type TrackGroup struct {
+	Name    string  `json:"name"`
+	CoverID *string `json:"cover_id,omitempty"`
+	Tracks  []Track `json:"tracks"`
+}
+
+// groupTracksByDir buckets a section's tracks by the first path segment under
+// the section's assigned directory (longest-ancestor match), preserving the
+// tracks' incoming order. Files sitting directly in an assigned dir fall into a
+// "" group, rendered as "Без папки" by the client.
+func (s *Store) groupTracksByDir(ctx context.Context, sectionID string, tracks []Track) ([]TrackGroup, error) {
+	bases, err := s.sectionDirBases(ctx, sectionID)
+	if err != nil {
+		return nil, err
+	}
+	paths, err := s.trackPaths(ctx, sectionID)
+	if err != nil {
+		return nil, err
+	}
+	idx := map[string]int{}
+	groups := []TrackGroup{}
+	for _, t := range tracks {
+		name := groupNameForPath(paths[t.ID], bases)
+		i, ok := idx[name]
+		if !ok {
+			i = len(groups)
+			idx[name] = i
+			groups = append(groups, TrackGroup{Name: name})
+		}
+		if groups[i].CoverID == nil && t.AlbumID != nil {
+			groups[i].CoverID = t.AlbumID
+		}
+		groups[i].Tracks = append(groups[i].Tracks, t)
+	}
+	return groups, nil
+}
+
+func (s *Store) sectionDirBases(ctx context.Context, sectionID string) ([]string, error) {
+	rows, err := s.pool.Query(ctx,
+		`SELECT path FROM section_dirs WHERE section_id = $1 ORDER BY length(path) DESC`, sectionID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []string
+	for rows.Next() {
+		var p string
+		if err := rows.Scan(&p); err != nil {
+			return nil, err
+		}
+		out = append(out, strings.TrimRight(p, "/"))
+	}
+	return out, nil
+}
+
+func (s *Store) trackPaths(ctx context.Context, sectionID string) (map[string]string, error) {
+	rows, err := s.pool.Query(ctx,
+		`SELECT id, path FROM tracks WHERE section_id = $1 AND deleted_at IS NULL`, sectionID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := map[string]string{}
+	for rows.Next() {
+		var id, p string
+		if err := rows.Scan(&id, &p); err != nil {
+			return nil, err
+		}
+		out[id] = p
+	}
+	return out, nil
+}
+
+// groupNameForPath returns the first directory segment of path below its nearest
+// matching base, or "" if the file sits directly in a base / matches none.
+func groupNameForPath(p string, bases []string) string {
+	p = path.Clean(strings.ReplaceAll(p, "\\", "/"))
+	for _, b := range bases {
+		if strings.HasPrefix(p, b+"/") {
+			rest := p[len(b)+1:]
+			if i := strings.IndexByte(rest, '/'); i >= 0 {
+				return rest[:i]
+			}
+			return "" // directly under the base dir
+		}
+	}
+	return ""
 }
 
 // ── Admin: section CRUD ────────────────────────────────────────────
