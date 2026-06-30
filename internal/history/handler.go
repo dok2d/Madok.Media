@@ -52,12 +52,26 @@ func (s *Store) handleStart(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]string{"event_id": id})
 }
 
+// sanitizeSeconds clamps a client-supplied position/played value to a sane range
+// so negative/NaN/absurd numbers can't corrupt history/stats or force a track
+// "completed" by sending a huge value.
+func sanitizeSeconds(v float64) float64 {
+	const maxSeconds = 24 * 60 * 60
+	if v != v || v < 0 { // NaN or negative
+		return 0
+	}
+	if v > maxSeconds {
+		return maxSeconds
+	}
+	return v
+}
+
 func (s *Store) handleProgress(w http.ResponseWriter, r *http.Request) {
 	var req struct {
 		PlayedSeconds float64 `json:"played_seconds"`
 	}
 	_ = json.NewDecoder(r.Body).Decode(&req)
-	if err := s.progressEvent(r.Context(), uid(r), chi.URLParam(r, "id"), req.PlayedSeconds); err != nil {
+	if err := s.progressEvent(r.Context(), uid(r), chi.URLParam(r, "id"), sanitizeSeconds(req.PlayedSeconds)); err != nil {
 		writeErr(w, http.StatusInternalServerError, "db_error", err.Error())
 		return
 	}
@@ -69,7 +83,7 @@ func (s *Store) handleComplete(w http.ResponseWriter, r *http.Request) {
 		PlayedSeconds float64 `json:"played_seconds"`
 	}
 	_ = json.NewDecoder(r.Body).Decode(&req)
-	if err := s.completeEvent(r.Context(), uid(r), chi.URLParam(r, "id"), req.PlayedSeconds); err != nil {
+	if err := s.completeEvent(r.Context(), uid(r), chi.URLParam(r, "id"), sanitizeSeconds(req.PlayedSeconds)); err != nil {
 		writeErr(w, http.StatusInternalServerError, "db_error", err.Error())
 		return
 	}
@@ -98,7 +112,14 @@ func (s *Store) handlePutAudioResume(w http.ResponseWriter, r *http.Request) {
 	w.WriteHeader(http.StatusNoContent)
 }
 
+// validVideoMediaType matches the video_resume_positions CHECK constraint.
+var validVideoMediaType = map[string]bool{"movie": true, "episode": true, "item": true}
+
 func (s *Store) handleGetVideoResume(w http.ResponseWriter, r *http.Request) {
+	if !validVideoMediaType[chi.URLParam(r, "type")] {
+		writeErr(w, http.StatusBadRequest, "invalid_request", "unknown media type")
+		return
+	}
 	pos, err := s.getResumeVideo(r.Context(), uid(r), chi.URLParam(r, "type"), chi.URLParam(r, "id"))
 	if err != nil {
 		writeErr(w, http.StatusInternalServerError, "db_error", err.Error())
@@ -115,7 +136,11 @@ func (s *Store) handlePutVideoResume(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusBadRequest, "invalid_request", "malformed body")
 		return
 	}
-	if err := s.putResumeVideo(r.Context(), uid(r), chi.URLParam(r, "type"), chi.URLParam(r, "id"), req.PositionSeconds); err != nil {
+	if !validVideoMediaType[chi.URLParam(r, "type")] {
+		writeErr(w, http.StatusBadRequest, "invalid_request", "unknown media type")
+		return
+	}
+	if err := s.putResumeVideo(r.Context(), uid(r), chi.URLParam(r, "type"), chi.URLParam(r, "id"), sanitizeSeconds(req.PositionSeconds)); err != nil {
 		writeErr(w, http.StatusInternalServerError, "db_error", err.Error())
 		return
 	}
@@ -127,7 +152,7 @@ func (s *Store) handleWatched(w http.ResponseWriter, r *http.Request) {
 		PositionSeconds float64 `json:"position_seconds"`
 	}
 	_ = json.NewDecoder(r.Body).Decode(&req)
-	if err := s.markWatched(r.Context(), uid(r), chi.URLParam(r, "id"), req.PositionSeconds); err != nil {
+	if err := s.markWatched(r.Context(), uid(r), chi.URLParam(r, "id"), sanitizeSeconds(req.PositionSeconds)); err != nil {
 		writeErr(w, http.StatusInternalServerError, "db_error", err.Error())
 		return
 	}
@@ -144,7 +169,7 @@ func (s *Store) handleWatchedItem(w http.ResponseWriter, r *http.Request) {
 		INSERT INTO watched_items (user_id, item_id, position_seconds, watched_at)
 		VALUES ($1, $2, $3, now())
 		ON CONFLICT (user_id, item_id) DO UPDATE SET position_seconds = EXCLUDED.position_seconds, watched_at = now()`,
-		uid(r), chi.URLParam(r, "id"), req.PositionSeconds)
+		uid(r), chi.URLParam(r, "id"), sanitizeSeconds(req.PositionSeconds))
 	if err != nil {
 		writeErr(w, http.StatusInternalServerError, "db_error", err.Error())
 		return

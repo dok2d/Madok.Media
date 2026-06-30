@@ -59,11 +59,12 @@ func ServeZip(w http.ResponseWriter, r *http.Request, zipName string, files []Fi
 		if name == "" {
 			name = filepath.Base(fl.Path)
 		}
-		if n := used[name]; n > 0 {
+		base := name
+		if n := used[base]; n > 0 {
 			ext := filepath.Ext(name)
 			name = fmt.Sprintf("%s (%d)%s", name[:len(name)-len(ext)], n, ext)
 		}
-		used[fl.Name]++
+		used[base]++
 		entry, err := zw.Create(name)
 		if err != nil {
 			f.Close()

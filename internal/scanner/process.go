@@ -682,7 +682,8 @@ func (e *Engine) markDeletedInTable(ctx context.Context, table, root string) {
 		return
 	}
 	rows, err := e.pool.Query(ctx,
-		fmt.Sprintf(`SELECT path FROM %s WHERE deleted_at IS NULL AND path LIKE $1`, table), filepath.ToSlash(root)+"%")
+		fmt.Sprintf(`SELECT path FROM %s WHERE deleted_at IS NULL AND path LIKE $1 ESCAPE '\'`, table),
+		escapeLike(filepath.ToSlash(root))+"/%")
 	if err != nil {
 		e.log.Error("query for stale files", "table", table, "error", err)
 		return

@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
+	"time"
 
 	"github.com/go-chi/chi/v5"
 )
@@ -19,6 +20,12 @@ const (
 	thumbCount  = thumbCols * thumbRows
 	thumbWidth  = 160
 	thumbHeight = 90
+	// spriteTimeout bounds a single ffmpeg sprite run so a malformed/huge file
+	// can't hang a detached generation forever.
+	spriteTimeout = 90 * time.Second
+	// spriteConcurrency caps simultaneous sprite ffmpeg processes (DoS guard:
+	// a client requesting play-url for many ids must not spawn unbounded ffmpeg).
+	spriteConcurrency = 2
 )
 
 // ThumbStore generates and caches sprite-sheet thumbnails for scrubbing preview.
@@ -27,6 +34,7 @@ type ThumbStore struct {
 
 	mu       sync.Mutex
 	inflight map[string]*sync.Mutex // per-id locks so a sprite is generated once
+	sem      chan struct{}          // bounds concurrent ffmpeg processes
 }
 
 func NewThumbStore(dir string) *ThumbStore {
@@ -34,7 +42,7 @@ func NewThumbStore(dir string) *ThumbStore {
 		dir = "/var/cache/thumbnails"
 	}
 	_ = os.MkdirAll(dir, 0o755)
-	return &ThumbStore{dir: dir, inflight: make(map[string]*sync.Mutex)}
+	return &ThumbStore{dir: dir, inflight: make(map[string]*sync.Mutex), sem: make(chan struct{}, spriteConcurrency)}
 }
 
 // lockFor returns the per-id mutex (creating it on first use).
@@ -78,7 +86,18 @@ func (t *ThumbStore) ensureSprite(ctx context.Context, mtype, id, srcPath string
 	}
 	vf := fmt.Sprintf("fps=%.6f,scale=%d:%d,tile=%dx%d", fps, thumbWidth, thumbHeight, thumbCols, thumbRows)
 	tmp := out + ".tmp.jpg"
-	cmd := exec.CommandContext(ctx, "ffmpeg", "-y", "-i", srcPath,
+
+	// Bound concurrency and runtime so detached pre-generation can't exhaust
+	// CPU/processes or hang forever on a bad file.
+	select {
+	case t.sem <- struct{}{}:
+		defer func() { <-t.sem }()
+	case <-ctx.Done():
+		return "", ctx.Err()
+	}
+	runCtx, cancel := context.WithTimeout(ctx, spriteTimeout)
+	defer cancel()
+	cmd := exec.CommandContext(runCtx, "ffmpeg", "-y", "-i", srcPath,
 		"-vf", vf, "-frames:v", "1", "-an", tmp)
 	if combined, err := cmd.CombinedOutput(); err != nil {
 		_ = os.Remove(tmp)

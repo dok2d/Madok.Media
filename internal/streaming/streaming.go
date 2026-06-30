@@ -41,7 +41,7 @@ func NewStore(pool *pgxpool.Pool, log *slog.Logger, auth Authenticator, secret, 
 		log:      log,
 		auth:     auth,
 		secret:   secret,
-		tokenTTL: 10 * time.Minute,
+		tokenTTL: 4 * time.Hour, // cover long media; session fallback renews access
 		hls:      NewHLSManager(hlsDir, log, hlsIdle),
 		thumbs:   NewThumbStore(thumbDir),
 	}
@@ -88,6 +88,11 @@ func (s *Store) resolveID(r *http.Request, kind, param string) (string, bool) {
 		return id, true
 	}
 	if _, ok := s.auth.Authenticate(r); ok {
+		// Token may be expired but the live session authorizes the request, so
+		// recover the real id from it; otherwise treat the param as a bare id.
+		if id, ok := tokenID(s.secret, kind, tok); ok {
+			return id, true
+		}
 		return tok, true
 	}
 	return "", false

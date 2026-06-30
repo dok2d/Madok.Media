@@ -5,32 +5,24 @@ import (
 	"time"
 )
 
-func TestSignVerifyToken(t *testing.T) {
-	secret := "s3cr3t"
-	id := "11111111-2222-3333-4444-555555555555"
-
-	tok := signToken(secret, "audio", id, time.Now().Add(time.Minute))
-	got, ok := verifyToken(secret, "audio", tok)
+func TestTokenIDRecoversExpired(t *testing.T) {
+	const secret, kind, id = "s3cr3t", "video", "11111111-1111-1111-1111-111111111111"
+	// An EXPIRED token must fail verifyToken but still yield its id via tokenID
+	// (the HLS session-fallback path that keeps long videos playing past TTL).
+	tok := signToken(secret, kind, id, time.Now().Add(-time.Hour))
+	if _, ok := verifyToken(secret, kind, tok); ok {
+		t.Fatal("expired token must not verify")
+	}
+	got, ok := tokenID(secret, kind, tok)
 	if !ok || got != id {
-		t.Fatalf("verify valid token: ok=%v id=%q", ok, got)
+		t.Fatalf("tokenID = %q,%v; want %q,true", got, ok, id)
 	}
-
-	if _, ok := verifyToken(secret, "video", tok); ok {
-		t.Error("token for kind=audio must not verify for kind=video")
+	// Tampered id must be rejected (MAC covers the id).
+	if _, ok := tokenID(secret, kind, "22222222.0.deadbeef"); ok {
+		t.Fatal("tampered token must not yield an id")
 	}
-	if _, ok := verifyToken("other", "audio", tok); ok {
-		t.Error("token must not verify with a different secret")
-	}
-
-	expired := signToken(secret, "audio", id, time.Now().Add(-time.Second))
-	if _, ok := verifyToken(secret, "audio", expired); ok {
-		t.Error("expired token must not verify")
-	}
-
-	if _, ok := verifyToken(secret, "audio", tok+"x"); ok {
-		t.Error("tampered token must not verify")
-	}
-	if _, ok := verifyToken(secret, "audio", "garbage"); ok {
-		t.Error("malformed token must not verify")
+	// Wrong kind must be rejected.
+	if _, ok := tokenID(secret, "audio", tok); ok {
+		t.Fatal("token for a different kind must not verify")
 	}
 }

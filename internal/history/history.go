@@ -5,9 +5,11 @@ package history
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"log/slog"
 	"time"
 
+	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 )
 
@@ -65,10 +67,14 @@ func (s *Store) completeEvent(ctx context.Context, uid, eventID string, played f
 	var dur *float64
 	var trackID string
 	var startedAt time.Time
-	_ = s.pool.QueryRow(ctx, `
+	// Scope the read to the caller's own event — otherwise a guessed event id
+	// would scrobble another user's track to the caller's account.
+	if err := s.pool.QueryRow(ctx, `
 		SELECT t.duration_seconds, le.track_id, le.started_at
 		FROM listening_events le JOIN tracks t ON t.id = le.track_id
-		WHERE le.id=$1`, eventID).Scan(&dur, &trackID, &startedAt)
+		WHERE le.id=$1 AND le.user_id=$2`, eventID, uid).Scan(&dur, &trackID, &startedAt); err != nil {
+		return err
+	}
 	completed := false
 	if dur != nil {
 		completed = Completed(played, *dur)
@@ -128,8 +134,11 @@ func (s *Store) getResumeVideo(ctx context.Context, uid, mtype, mid string) (flo
 	err := s.pool.QueryRow(ctx,
 		`SELECT position_seconds FROM video_resume_positions WHERE user_id=$1 AND media_type=$2 AND media_id=$3`,
 		uid, mtype, mid).Scan(&pos)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return 0, nil // no saved position is not an error
+	}
 	if err != nil {
-		return 0, nil
+		return 0, err
 	}
 	return pos, nil
 }
