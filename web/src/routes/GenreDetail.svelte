@@ -1,10 +1,13 @@
 <script lang="ts">
   import { onMount } from 'svelte';
+  import { push } from 'svelte-spa-router';
   import { api } from '../api/client';
   import type { Album, Track } from '../api/types';
   import { engine } from '../audio/engine';
   import TrackList from '../lib/TrackList.svelte';
   import AlbumCard from '../lib/AlbumCard.svelte';
+  import { confirmModal, promptModal } from '../lib/modal';
+  import { user } from '../stores/auth';
 
   export let params: { id?: string } = {};
 
@@ -12,6 +15,21 @@
   let albums: Album[] = [];
   let tracks: Track[] = [];
   let error = '';
+  $: isAdmin = $user?.role === 'admin';
+
+  async function rename() {
+    if (!genre) return;
+    const name = await promptModal('Название жанра', genre.name);
+    if (name == null || !name.trim()) return;
+    await api.put(`/admin/genres/${genre.id}`, { name: name.trim() });
+    genre = { ...genre, name: name.trim() };
+  }
+  async function remove() {
+    if (!genre) return;
+    if (!(await confirmModal(`Удалить жанр «${genre.name}»? Треки/альбомы останутся без жанра.`, { ok: 'Удалить', danger: true }))) return;
+    await api.del(`/admin/genres/${genre.id}`);
+    push('/music/genres');
+  }
 
   onMount(async () => {
     try {
@@ -34,6 +52,10 @@
     <button class="primary" on:click={() => engine.playQueue(tracks, 0)} disabled={!tracks.length}
       >▶ Воспроизвести всё</button
     >
+    {#if isAdmin}
+      <button on:click={rename}>Переименовать</button>
+      <button class="danger" on:click={remove}>Удалить</button>
+    {/if}
     <button on:click={() => engine.appendToQueue(tracks)} disabled={!tracks.length}>В очередь</button>
   </div>
 
@@ -53,6 +75,9 @@
 {/if}
 
 <style>
+  .danger {
+    color: var(--danger);
+  }
   .err {
     color: var(--danger);
   }

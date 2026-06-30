@@ -89,7 +89,6 @@ func (s *Store) videoItems(ctx context.Context, sectionID string, containerID *s
 // videos, not just a list of sections that duplicates the sidebar).
 func (s *Store) videoHome(w http.ResponseWriter, r *http.Request) {
 	ctx := r.Context()
-	const perSection = 12
 
 	// Recently added across all sections.
 	recent := []VideoItem{}
@@ -106,36 +105,11 @@ func (s *Store) videoHome(w http.ResponseWriter, r *http.Request) {
 		rows.Close()
 	}
 
-	// One preview block per video section.
-	type block struct {
-		Section    Section          `json:"section"`
-		Containers []VideoContainer `json:"containers"`
-		Items      []VideoItem      `json:"items"`
-	}
-	blocks := []block{}
-	srows, err := s.pool.Query(ctx,
-		`SELECT id, name, parser, display_type FROM sections WHERE domain='video' ORDER BY position, name`)
-	if err == nil {
-		var secs []Section
-		for srows.Next() {
-			var se Section
-			se.Domain = "video"
-			if srows.Scan(&se.ID, &se.Name, &se.Parser, &se.DisplayType) == nil {
-				secs = append(secs, se)
-			}
-		}
-		srows.Close()
-		for _, se := range secs {
-			conts, _ := s.videoContainersLimit(ctx, se.ID, perSection)
-			items, _ := s.videoItemsLimit(ctx, se.ID, perSection)
-			if len(conts) == 0 && len(items) == 0 {
-				continue
-			}
-			blocks = append(blocks, block{Section: se, Containers: conts, Items: items})
-		}
-	}
-
-	writeJSON(w, http.StatusOK, map[string]interface{}{"recent": recent, "sections": blocks})
+	// Optional per-section rows (only sections that opted into the home page).
+	writeJSON(w, http.StatusOK, map[string]interface{}{
+		"recent":   recent,
+		"sections": s.homeSections(ctx, "video"),
+	})
 }
 
 func (s *Store) videoContainersLimit(ctx context.Context, sectionID string, limit int) ([]VideoContainer, error) {
@@ -287,6 +261,17 @@ func (s *Store) adminEditContainer(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]string{"status": "updated"})
+}
+
+// adminDeleteContainer removes a container; its child containers cascade away
+// and its items become loose (container_id SET NULL) in the same section.
+func (s *Store) adminDeleteContainer(w http.ResponseWriter, r *http.Request) {
+	id := chi.URLParam(r, "id")
+	if _, err := s.pool.Exec(r.Context(), `DELETE FROM video_container WHERE id=$1`, id); err != nil {
+		writeErr(w, http.StatusInternalServerError, "db_error", err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]string{"status": "deleted"})
 }
 
 // adminSetContainerCover stores an uploaded cover for a container (keyed by id).

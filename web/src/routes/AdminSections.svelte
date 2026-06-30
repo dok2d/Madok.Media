@@ -17,6 +17,7 @@
     content_type: 'generic',
     auto_advance: false,
     shuffle: false,
+    show_on_home: false,
     position: 0,
   });
   let form: Partial<Section> = blank();
@@ -78,6 +79,7 @@
       content_type: form.content_type,
       auto_advance: form.auto_advance,
       shuffle: form.shuffle,
+      show_on_home: form.show_on_home,
       position: form.position ?? 0,
     };
     try {
@@ -154,6 +156,12 @@
     {#if form.auto_advance}
       <label class="check"><input type="checkbox" bind:checked={form.shuffle} /> В случайном порядке</label>
     {/if}
+    <label class="check">
+      <input type="checkbox" bind:checked={form.show_on_home} /> Показывать рядом на главной ({form.domain ===
+      'music'
+        ? 'Музыка'
+        : 'Видео'})
+    </label>
     <label>Позиция<input type="number" bind:value={form.position} /></label>
     <div class="row">
       <button class="primary" on:click={save}>Сохранить</button>

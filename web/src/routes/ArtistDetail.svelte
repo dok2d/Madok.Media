@@ -1,9 +1,13 @@
 <script lang="ts">
   import { onMount } from 'svelte';
+  import { push } from 'svelte-spa-router';
   import { api } from '../api/client';
   import type { Album, Artist, Track } from '../api/types';
   import AlbumCard from '../lib/AlbumCard.svelte';
   import TrackList from '../lib/TrackList.svelte';
+  import EditModal from '../lib/EditModal.svelte';
+  import { confirmModal } from '../lib/modal';
+  import { user } from '../stores/auth';
 
   export let params: { id?: string } = {};
 
@@ -11,6 +15,26 @@
   let albums: Album[] = [];
   let tracks: Track[] = [];
   let error = '';
+  $: isAdmin = $user?.role === 'admin';
+  let editing = false;
+
+  async function save(e: CustomEvent<Record<string, string | number>>) {
+    if (!artist) return;
+    const v = e.detail;
+    await api.put(`/admin/artists/${artist.id}`, {
+      name: String(v.name ?? ''),
+      sort_name: String(v.sort_name ?? ''),
+      bio: String(v.bio ?? ''),
+    });
+    artist = { ...artist, name: String(v.name ?? artist.name), bio: String(v.bio ?? '') };
+    editing = false;
+  }
+  async function remove() {
+    if (!artist) return;
+    if (!(await confirmModal(`Удалить исполнителя «${artist.name}»? Треки/альбомы останутся без него.`, { ok: 'Удалить', danger: true }))) return;
+    await api.del(`/admin/artists/${artist.id}`);
+    push('/music/artists');
+  }
 
   // Artist artwork: the cover of the most recent album stands in as ".art".
   $: artId = albums.length ? [...albums].sort((a, b) => (b.year ?? 0) - (a.year ?? 0))[0].id : '';
@@ -35,11 +59,30 @@
     <div class="meta">
       <h1>{artist.name}</h1>
       {#if artist.bio}<p class="muted">{artist.bio}</p>{/if}
+      {#if isAdmin}
+        <div class="adminbtns">
+          <button on:click={() => (editing = true)}>Редактировать</button>
+          <button class="danger" on:click={remove}>Удалить</button>
+        </div>
+      {/if}
     </div>
     {#if artId}
       <img class="art" src={`/api/v1/covers/${artId}?size=512`} alt="" />
     {/if}
   </div>
+
+  {#if editing && artist}
+    <EditModal
+      title="Редактирование исполнителя"
+      fields={[
+        { key: 'name', label: 'Имя', value: artist.name ?? '' },
+        { key: 'sort_name', label: 'Имя для сортировки', value: artist.sort_name ?? '' },
+        { key: 'bio', label: 'Био', value: artist.bio ?? '', type: 'textarea' },
+      ]}
+      on:save={save}
+      on:close={() => (editing = false)}
+    />
+  {/if}
   {#if albums.length}
     <h2>Альбомы</h2>
     <div class="grid">
@@ -55,6 +98,14 @@
 {/if}
 
 <style>
+  .adminbtns {
+    display: flex;
+    gap: 0.5rem;
+    margin-top: 0.5rem;
+  }
+  .danger {
+    color: var(--danger);
+  }
   .err {
     color: var(--danger);
   }

@@ -20,6 +20,7 @@ type Section struct {
 	AutoAdvance bool   `json:"auto_advance"`
 	Shuffle     bool   `json:"shuffle"`
 	IsBuiltin   bool   `json:"is_builtin"`
+	ShowOnHome  bool   `json:"show_on_home"`
 	Position    int    `json:"position"`
 	ItemCount   int    `json:"item_count"`
 }
@@ -35,7 +36,7 @@ func (s *Store) listSections(w http.ResponseWriter, r *http.Request) {
 	}
 	rows, err := s.pool.Query(r.Context(), `
 		SELECT se.id, se.name, se.domain, se.parser, se.display_type, se.content_type,
-		       se.auto_advance, se.shuffle, se.is_builtin, se.position,
+		       se.auto_advance, se.shuffle, se.is_builtin, se.show_on_home, se.position,
 		       CASE
 		            WHEN se.domain = 'music' AND se.content_type <> 'clips'
 		                 THEN (SELECT count(*) FROM tracks t WHERE t.section_id = se.id AND t.deleted_at IS NULL)
@@ -53,7 +54,7 @@ func (s *Store) listSections(w http.ResponseWriter, r *http.Request) {
 	for rows.Next() {
 		var se Section
 		if err := rows.Scan(&se.ID, &se.Name, &se.Domain, &se.Parser, &se.DisplayType, &se.ContentType,
-			&se.AutoAdvance, &se.Shuffle, &se.IsBuiltin, &se.Position, &se.ItemCount); err != nil {
+			&se.AutoAdvance, &se.Shuffle, &se.IsBuiltin, &se.ShowOnHome, &se.Position, &se.ItemCount); err != nil {
 			writeErr(w, http.StatusInternalServerError, "db_error", err.Error())
 			return
 		}
@@ -68,9 +69,9 @@ func (s *Store) getSection(w http.ResponseWriter, r *http.Request) {
 	id := chi.URLParam(r, "id")
 	ctx := r.Context()
 	var se Section
-	err := s.pool.QueryRow(ctx, `SELECT id, name, domain, parser, display_type, content_type, auto_advance, shuffle, is_builtin, position
+	err := s.pool.QueryRow(ctx, `SELECT id, name, domain, parser, display_type, content_type, auto_advance, shuffle, is_builtin, show_on_home, position
 		FROM sections WHERE id = $1`, id).
-		Scan(&se.ID, &se.Name, &se.Domain, &se.Parser, &se.DisplayType, &se.ContentType, &se.AutoAdvance, &se.Shuffle, &se.IsBuiltin, &se.Position)
+		Scan(&se.ID, &se.Name, &se.Domain, &se.Parser, &se.DisplayType, &se.ContentType, &se.AutoAdvance, &se.Shuffle, &se.IsBuiltin, &se.ShowOnHome, &se.Position)
 	if err != nil {
 		writeErr(w, http.StatusNotFound, "not_found", "section not found")
 		return
@@ -122,6 +123,7 @@ type sectionInput struct {
 	ContentType string `json:"content_type"`
 	AutoAdvance bool   `json:"auto_advance"`
 	Shuffle     bool   `json:"shuffle"`
+	ShowOnHome  bool   `json:"show_on_home"`
 	Position    int    `json:"position"`
 }
 
@@ -162,9 +164,9 @@ func (s *Store) adminCreateSection(w http.ResponseWriter, r *http.Request) {
 	}
 	var id string
 	err := s.pool.QueryRow(r.Context(), `
-		INSERT INTO sections (name, domain, parser, display_type, content_type, auto_advance, shuffle, position)
-		VALUES ($1,$2,$3,$4,$5,$6,$7,$8) RETURNING id`,
-		in.Name, in.Domain, in.Parser, in.DisplayType, in.ContentType, in.AutoAdvance, in.Shuffle, in.Position).Scan(&id)
+		INSERT INTO sections (name, domain, parser, display_type, content_type, auto_advance, shuffle, show_on_home, position)
+		VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9) RETURNING id`,
+		in.Name, in.Domain, in.Parser, in.DisplayType, in.ContentType, in.AutoAdvance, in.Shuffle, in.ShowOnHome, in.Position).Scan(&id)
 	if err != nil {
 		writeErr(w, http.StatusInternalServerError, "db_error", err.Error())
 		return
@@ -188,9 +190,9 @@ func (s *Store) adminUpdateSection(w http.ResponseWriter, r *http.Request) {
 	_ = s.pool.QueryRow(r.Context(), `SELECT parser FROM sections WHERE id=$1`, id).Scan(&oldParser)
 	ct, err := s.pool.Exec(r.Context(), `
 		UPDATE sections SET name=$1, parser=$2, display_type=$3, content_type=$4,
-			auto_advance=$5, shuffle=$6, position=$7
-		WHERE id=$8`,
-		in.Name, in.Parser, in.DisplayType, in.ContentType, in.AutoAdvance, in.Shuffle, in.Position, id)
+			auto_advance=$5, shuffle=$6, show_on_home=$7, position=$8
+		WHERE id=$9`,
+		in.Name, in.Parser, in.DisplayType, in.ContentType, in.AutoAdvance, in.Shuffle, in.ShowOnHome, in.Position, id)
 	if err != nil {
 		writeErr(w, http.StatusInternalServerError, "db_error", err.Error())
 		return

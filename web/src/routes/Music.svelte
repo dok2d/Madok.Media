@@ -1,26 +1,39 @@
 <script lang="ts">
   import { onMount } from 'svelte';
   import { api } from '../api/client';
-  import type { Track, Album, Section } from '../api/types';
+  import type { Track, Album, Section, VideoItem } from '../api/types';
   import Section_ from '../lib/Section.svelte';
   import AlbumCard from '../lib/AlbumCard.svelte';
+  import Card from '../lib/Card.svelte';
+  import { engine } from '../audio/engine';
 
   interface GenreBlock {
     id: string;
     name: string;
     albums: Album[];
   }
+  interface HomeSection {
+    section: Section;
+    tracks: Track[];
+    items: VideoItem[];
+  }
 
   let playlistOfDay: Track[] = [];
   let genres: GenreBlock[] = [];
+  let homeSections: HomeSection[] = [];
   let sections: Section[] = [];
   let recentAlbums: Album[] = [];
 
   onMount(async () => {
     try {
-      const home = await api.get<{ playlist_of_day: Track[]; genres: GenreBlock[] }>('/music/home');
+      const home = await api.get<{
+        playlist_of_day: Track[];
+        genres: GenreBlock[];
+        home_sections: HomeSection[];
+      }>('/music/home');
       playlistOfDay = home.playlist_of_day ?? [];
       genres = home.genres ?? [];
+      homeSections = home.home_sections ?? [];
     } catch {
       playlistOfDay = [];
       genres = [];
@@ -104,7 +117,26 @@
   </Section_>
 {/each}
 
-{#if !genres.length && !recentAlbums.length && !playlistOfDay.length}
+{#each homeSections as hs (hs.section.id)}
+  <Section_ title={hs.section.name}>
+    {#if hs.tracks.length}
+      {#each hs.tracks as t, i (t.id)}
+        <Card
+          title={t.title}
+          subtitle={t.artist_name}
+          cover={t.album_id ? `/api/v1/covers/${t.album_id}?size=512` : undefined}
+          onClick={() => engine.playQueue(hs.tracks, i)}
+        />
+      {/each}
+    {:else}
+      {#each hs.items as it (it.id)}
+        <Card title={it.title} href={'#/video/items/' + it.id} cover={`/api/v1/covers/${it.id}?size=512`} />
+      {/each}
+    {/if}
+  </Section_>
+{/each}
+
+{#if !genres.length && !recentAlbums.length && !playlistOfDay.length && !homeSections.length}
   <p class="muted">
     Каталог музыки пуст. Добавьте аудио в Сканере — здесь появятся подборки по вашим жанрам и недавние
     альбомы.

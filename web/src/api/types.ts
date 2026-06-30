@@ -26,6 +26,7 @@ export interface Section {
   auto_advance: boolean;
   shuffle: boolean;
   is_builtin: boolean;
+  show_on_home?: boolean;
   position: number;
   item_count: number;
 }
@@ -87,6 +88,7 @@ export interface Album {
 export interface Artist {
   id: string;
   name: string;
+  sort_name?: string;
   bio?: string;
 }
 

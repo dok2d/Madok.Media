@@ -57,6 +57,12 @@
     if (res.ok) coverBust++;
     else await confirmModal('Не удалось загрузить обложку', { ok: 'OK' });
   }
+  async function remove() {
+    if (!container) return;
+    if (!(await confirmModal(`Удалить «${container.title}»? Вложенные удалятся, элементы станут без контейнера.`, { ok: 'Удалить', danger: true }))) return;
+    await api.del(`/admin/containers/${container.id}`);
+    history.back();
+  }
 </script>
 
 {#if error}<p class="err">{error}</p>{/if}
@@ -67,6 +73,7 @@
       <div class="adminbtns">
         <button on:click={rename}>Переименовать</button>
         <button on:click={() => coverInput.click()}>Обложка…</button>
+        <button class="danger" on:click={remove}>Удалить</button>
         <input type="file" accept="image/*" bind:this={coverInput} on:change={uploadCover} style="display:none" />
       </div>
     {/if}
@@ -92,5 +99,8 @@
     margin-left: auto;
     display: flex;
     gap: 0.5rem;
+  }
+  .danger {
+    color: var(--danger);
   }
 </style>

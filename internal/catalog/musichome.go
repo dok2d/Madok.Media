@@ -32,7 +32,58 @@ func (s *Store) musicHome(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]interface{}{
 		"playlist_of_day": pod,
 		"genres":          blocks,
+		"home_sections":   s.homeSections(ctx, "music"),
 	})
+}
+
+// homeSectionBlock is a custom section opted into the home page, with a preview
+// of its content (tracks for audio sections, video items for clip sections).
+type homeSectionBlock struct {
+	Section    Section          `json:"section"`
+	Tracks     []Track          `json:"tracks"`
+	Containers []VideoContainer `json:"containers"`
+	Items      []VideoItem      `json:"items"`
+}
+
+// homeSections returns the custom sections of a domain that opted into the home
+// page (show_on_home), each with a short content preview.
+func (s *Store) homeSections(ctx context.Context, domain string) []homeSectionBlock {
+	rows, err := s.pool.Query(ctx, `
+		SELECT id, name, parser, display_type, content_type, auto_advance, shuffle
+		FROM sections WHERE domain=$1 AND show_on_home = true ORDER BY position, name`, domain)
+	if err != nil {
+		return nil
+	}
+	var secs []Section
+	for rows.Next() {
+		var se Section
+		se.Domain = domain
+		if rows.Scan(&se.ID, &se.Name, &se.Parser, &se.DisplayType, &se.ContentType, &se.AutoAdvance, &se.Shuffle) == nil {
+			secs = append(secs, se)
+		}
+	}
+	rows.Close()
+
+	out := []homeSectionBlock{}
+	for _, se := range secs {
+		b := homeSectionBlock{Section: se, Tracks: []Track{}, Containers: []VideoContainer{}, Items: []VideoItem{}}
+		if se.Domain == "music" && se.ContentType != "clips" {
+			if tr, err := s.pool.Query(ctx, trackSelect+`
+				WHERE t.section_id=$1 AND t.deleted_at IS NULL
+				ORDER BY al.title NULLS LAST, t.disc_no NULLS FIRST, t.track_no NULLS FIRST, t.title LIMIT 18`, se.ID); err == nil {
+				b.Tracks, _ = scanTracks(tr)
+				tr.Close()
+			}
+		} else {
+			b.Containers, _ = s.videoContainersLimit(ctx, se.ID, 18)
+			b.Items, _ = s.videoItemsLimit(ctx, se.ID, 18)
+		}
+		if len(b.Tracks) == 0 && len(b.Containers) == 0 && len(b.Items) == 0 {
+			continue
+		}
+		out = append(out, b)
+	}
+	return out
 }
 
 // topGenres ranks genres for a user by a weighted score of plays + likes (likes
