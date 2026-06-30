@@ -3,70 +3,72 @@
 
   export let containers: VideoContainer[] = [];
   export let items: VideoItem[] = [];
-  export let display: string = 'grid'; // grid | tiles | table | list
+  export let display: string = 'grid'; // grid | tiles | table_preview | list
 
-  function cover(c: VideoContainer): string {
-    return `/api/v1/covers/${c.cover_id ?? c.id}?size=512`;
+  // Containers and items share one display mode. Each becomes a uniform "entry"
+  // so the chosen layout (posters / tiles / table / list) applies to both —
+  // otherwise a series section (all containers) ignored display_type entirely.
+  interface Entry {
+    href: string;
+    title: string;
+    cover: string;
+    year?: number;
+    folder: boolean;
   }
+  $: entries = [
+    ...containers.map((c): Entry => ({
+      href: '#/video/containers/' + c.id,
+      title: c.title,
+      cover: `/api/v1/covers/${c.cover_id ?? c.id}?size=512`,
+      folder: true,
+    })),
+    ...items.map((it): Entry => ({
+      href: '#/video/items/' + it.id,
+      title: it.title,
+      cover: `/api/v1/covers/${it.id}?size=512`,
+      year: it.year,
+      folder: false,
+    })),
+  ];
+
   function hideBroken(e: Event) {
     (e.currentTarget as HTMLImageElement).style.visibility = 'hidden';
   }
 </script>
 
-{#if containers.length === 0 && items.length === 0}
+{#if entries.length === 0}
   <p class="muted">Здесь пока пусто.</p>
-{/if}
-
-{#if containers.length}
-  <div class="grid posters">
-    {#each containers as c (c.id)}
-      <a class="poster" href={'#/video/containers/' + c.id}>
-        <div class="art" style={`background-image:url('${cover(c)}')`}>
-          <span class="badge">🗀</span>
+{:else if display === 'table_preview'}
+  <table class="tbl">
+    <tbody>
+      {#each entries as e (e.href)}
+        <tr>
+          <td class="thumb">
+            <a href={e.href}><img src={e.cover} alt="" loading="lazy" on:error={hideBroken} /></a>
+          </td>
+          <td><a href={e.href}>{e.folder ? '🗀 ' : ''}{e.title}{#if e.year} ({e.year}){/if}</a></td>
+        </tr>
+      {/each}
+    </tbody>
+  </table>
+{:else if display === 'list'}
+  <ul class="list">
+    {#each entries as e (e.href)}
+      <li><a href={e.href}>{e.folder ? '🗀 ' : ''}{e.title}{#if e.year} ({e.year}){/if}</a></li>
+    {/each}
+  </ul>
+{:else}
+  <!-- grid (posters) / tiles (16:9) -->
+  <div class="grid" class:posters={display !== 'tiles'} class:tiles={display === 'tiles'}>
+    {#each entries as e (e.href)}
+      <a class="poster" href={e.href}>
+        <div class="art" class:wide={display === 'tiles'} style={`background-image:url('${e.cover}')`}>
+          {#if e.folder}<span class="badge">🗀</span>{/if}
         </div>
-        <span class="cap">{c.title}</span>
+        <span class="cap">{e.title}{#if e.year} ({e.year}){/if}</span>
       </a>
     {/each}
   </div>
-{/if}
-
-{#if items.length}
-  {#if display === 'table' || display === 'table_preview'}
-    <table class="tbl">
-      <tbody>
-        {#each items as it (it.id)}
-          <tr>
-            <td class="thumb">
-              <a href={'#/video/items/' + it.id}>
-                <img src={`/api/v1/covers/${it.id}?size=512`} alt="" loading="lazy" on:error={hideBroken} />
-              </a>
-            </td>
-            <td><a href={'#/video/items/' + it.id}>{it.title}{#if it.year} ({it.year}){/if}</a></td>
-          </tr>
-        {/each}
-      </tbody>
-    </table>
-  {:else if display === 'list'}
-    <ul class="list">
-      {#each items as it (it.id)}
-        <li><a href={'#/video/items/' + it.id}>{it.title}{#if it.year} ({it.year}){/if}</a></li>
-      {/each}
-    </ul>
-  {:else}
-    <!-- grid (posters) / tiles (16:9) -->
-    <div class="grid" class:posters={display !== 'tiles'} class:tiles={display === 'tiles'}>
-      {#each items as it (it.id)}
-        <a class="poster" href={'#/video/items/' + it.id}>
-          <div
-            class="art"
-            class:wide={display === 'tiles'}
-            style={`background-image:url('/api/v1/covers/${it.id}?size=512')`}
-          ></div>
-          <span class="cap">{it.title}{#if it.year} ({it.year}){/if}</span>
-        </a>
-      {/each}
-    </div>
-  {/if}
 {/if}
 
 <style>

@@ -18,14 +18,17 @@ func (e *Engine) upsertContainers(ctx context.Context, sectionID string, chain [
 			parentKey = *parent
 		}
 		var id string
+		// The ON CONFLICT target must match uq_video_container's expression
+		// (000029) EXACTLY — a literal sentinel, not a bound parameter, or the
+		// index inference fails with 42P10.
 		err := e.pool.QueryRow(ctx, `
 			INSERT INTO video_container (section_id, parent_id, level, label, title, ordinal)
-			VALUES ($1, NULLIF($2,$6)::uuid, $3, $4, $5, $7)
-			ON CONFLICT (section_id, COALESCE(parent_id, $6::uuid), title)
+			VALUES ($1, NULLIF($2,'`+noParent+`')::uuid, $3, $4, $5, $6)
+			ON CONFLICT (section_id, COALESCE(parent_id, '`+noParent+`'::uuid), title)
 			DO UPDATE SET level = EXCLUDED.level, label = EXCLUDED.label,
 			              ordinal = EXCLUDED.ordinal, updated_at = now()
 			RETURNING id`,
-			sectionID, parentKey, level, nullStr(c.Label), c.Title, noParent, c.Ordinal).Scan(&id)
+			sectionID, parentKey, level, nullStr(c.Label), c.Title, c.Ordinal).Scan(&id)
 		if err != nil {
 			return nil, fmt.Errorf("upsert container %q: %w", c.Title, err)
 		}
