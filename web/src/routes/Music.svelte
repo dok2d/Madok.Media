@@ -14,6 +14,7 @@
   let playlistOfDay: Track[] = [];
   let genres: GenreBlock[] = [];
   let sections: Section[] = [];
+  let recentAlbums: Album[] = [];
 
   onMount(async () => {
     try {
@@ -23,6 +24,13 @@
     } catch {
       playlistOfDay = [];
       genres = [];
+    }
+    try {
+      recentAlbums = (
+        await api.get<{ data: Album[] }>('/albums', { sort: 'recently_added', order: 'desc', limit: 18 })
+      ).data ?? [];
+    } catch {
+      recentAlbums = [];
     }
     try {
       sections = (await api.get<{ data: Section[] }>('/sections', { domain: 'music' })).data ?? [];
@@ -62,6 +70,23 @@
   </div>
 {/if}
 
+{#if recentAlbums.length}
+  <Section_ title="Недавно добавленные">
+    {#each recentAlbums as a (a.id)}
+      <div class="albumwrap">
+        <AlbumCard
+          id={a.id}
+          title={a.title}
+          artistId={a.artist_id}
+          artistName={a.artist_name}
+          artists={a.artists}
+          year={a.year}
+        />
+      </div>
+    {/each}
+  </Section_>
+{/if}
+
 {#each genres as g (g.id)}
   <Section_ title={g.name}>
     {#each g.albums as a (a.id)}
@@ -79,10 +104,10 @@
   </Section_>
 {/each}
 
-{#if !genres.length}
+{#if !genres.length && !recentAlbums.length && !playlistOfDay.length}
   <p class="muted">
-    Каталог музыки пуст или ещё нет истории прослушивания. Откройте альбомы и слушайте — здесь появятся
-    подборки по вашим жанрам.
+    Каталог музыки пуст. Добавьте аудио в Сканере — здесь появятся подборки по вашим жанрам и недавние
+    альбомы.
   </p>
 {/if}
 

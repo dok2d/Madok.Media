@@ -84,6 +84,98 @@ func (s *Store) videoItems(ctx context.Context, sectionID string, containerID *s
 	return out, nil
 }
 
+// videoHome aggregates content for the video landing page: a recently-added row
+// plus, per section, a preview of its top-level entries (so it shows actual
+// videos, not just a list of sections that duplicates the sidebar).
+func (s *Store) videoHome(w http.ResponseWriter, r *http.Request) {
+	ctx := r.Context()
+	const perSection = 12
+
+	// Recently added across all sections.
+	recent := []VideoItem{}
+	rows, err := s.pool.Query(ctx, `
+		SELECT id, container_id, title, ordinal, year, duration_seconds, poster_path, description
+		FROM video_item WHERE deleted_at IS NULL ORDER BY created_at DESC LIMIT 18`)
+	if err == nil {
+		for rows.Next() {
+			var v VideoItem
+			if rows.Scan(&v.ID, &v.ContainerID, &v.Title, &v.Ordinal, &v.Year, &v.DurationSeconds, &v.PosterPath, &v.Description) == nil {
+				recent = append(recent, v)
+			}
+		}
+		rows.Close()
+	}
+
+	// One preview block per video section.
+	type block struct {
+		Section    Section          `json:"section"`
+		Containers []VideoContainer `json:"containers"`
+		Items      []VideoItem      `json:"items"`
+	}
+	blocks := []block{}
+	srows, err := s.pool.Query(ctx,
+		`SELECT id, name, parser, display_type FROM sections WHERE domain='video' ORDER BY position, name`)
+	if err == nil {
+		var secs []Section
+		for srows.Next() {
+			var se Section
+			se.Domain = "video"
+			if srows.Scan(&se.ID, &se.Name, &se.Parser, &se.DisplayType) == nil {
+				secs = append(secs, se)
+			}
+		}
+		srows.Close()
+		for _, se := range secs {
+			conts, _ := s.videoContainersLimit(ctx, se.ID, perSection)
+			items, _ := s.videoItemsLimit(ctx, se.ID, perSection)
+			if len(conts) == 0 && len(items) == 0 {
+				continue
+			}
+			blocks = append(blocks, block{Section: se, Containers: conts, Items: items})
+		}
+	}
+
+	writeJSON(w, http.StatusOK, map[string]interface{}{"recent": recent, "sections": blocks})
+}
+
+func (s *Store) videoContainersLimit(ctx context.Context, sectionID string, limit int) ([]VideoContainer, error) {
+	rows, err := s.pool.Query(ctx,
+		`SELECT id, parent_id, level, label, title, ordinal, cover_id FROM video_container
+		 WHERE section_id=$1 AND parent_id IS NULL ORDER BY ordinal, title LIMIT $2`, sectionID, limit)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := []VideoContainer{}
+	for rows.Next() {
+		var c VideoContainer
+		if err := rows.Scan(&c.ID, &c.ParentID, &c.Level, &c.Label, &c.Title, &c.Ordinal, &c.CoverID); err != nil {
+			return nil, err
+		}
+		out = append(out, c)
+	}
+	return out, nil
+}
+
+func (s *Store) videoItemsLimit(ctx context.Context, sectionID string, limit int) ([]VideoItem, error) {
+	rows, err := s.pool.Query(ctx,
+		`SELECT id, container_id, title, ordinal, year, duration_seconds, poster_path, description FROM video_item
+		 WHERE section_id=$1 AND container_id IS NULL AND deleted_at IS NULL ORDER BY ordinal, title LIMIT $2`, sectionID, limit)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := []VideoItem{}
+	for rows.Next() {
+		var v VideoItem
+		if err := rows.Scan(&v.ID, &v.ContainerID, &v.Title, &v.Ordinal, &v.Year, &v.DurationSeconds, &v.PosterPath, &v.Description); err != nil {
+			return nil, err
+		}
+		out = append(out, v)
+	}
+	return out, nil
+}
+
 // getContainer returns one container with its child containers and items.
 func (s *Store) getContainer(w http.ResponseWriter, r *http.Request) {
 	id := chi.URLParam(r, "id")
