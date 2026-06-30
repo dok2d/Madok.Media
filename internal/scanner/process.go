@@ -284,56 +284,33 @@ func (e *Engine) upsertGenre(ctx context.Context, name string) (*string, error) 
 func (e *Engine) processVideo(ctx context.Context, fi *FileInfo, incremental bool) error {
 	dbPath := filepath.ToSlash(fi.Path)
 
-	mediaType, mediaID, existingMtime, found, err := e.lookupVideo(ctx, dbPath)
-	if err != nil {
-		return fmt.Errorf("query video %s: %w", fi.Path, err)
-	}
-
-	if !found {
-		fi.HashHead = computeHashHead(fi.Path)
-		if id, table, ok := e.detectRename(ctx, fi.HashHead); ok {
-			fi.Action = ActionRenamed
-			return e.handleRename(ctx, table, id, fi)
-		}
-
-		fi.Action = ActionNew
-		// Web videos: <video_root>/youtube/<channel>/... → Video → Web subsection.
-		if ch, ok := e.webChannel(fi.Path); ok {
-			return e.insertMovie(ctx, fi, false, ch)
-		}
-		// The section assigned to this directory in the tree is authoritative.
-		sec := e.sectionFor(fi.Path)
-		if sec != nil && sec.contentType == "series" {
-			// Parse season/episode relative to the assigned section directory so
-			// the series title isn't polluted by the container folder. Lenient
-			// because the section explicitly declares this content as series.
-			if si, ok := ParseSeriesLenient(fi.Path, sec.path); ok {
-				fi.Series = si
-				return e.insertEpisode(ctx, fi)
-			}
-			// Couldn't parse a series structure → fall through to a movie so the
-			// file isn't lost (still tagged into the section afterwards).
-		}
-		// A video under the AUDIO root or in a Music section is a clip/music
-		// video, never a series episode.
-		if e.underAudioRoot(fi.Path) || (sec != nil && sec.domain == "music") {
-			return e.insertMovie(ctx, fi, true, "")
-		}
-		seriesInfo, isSeriesEp := ParseSeriesPath(fi.Path, e.cfg.VideoRoot)
-		if isSeriesEp {
-			fi.Series = seriesInfo
-			return e.insertEpisode(ctx, fi)
-		}
-		return e.insertMovie(ctx, fi, false, "")
-	}
-
-	if incremental && !existingMtime.IsZero() && existingMtime.Equal(fi.MTime) {
+	// New model: a video file is indexed ONLY if its directory is assigned to a
+	// section (the section's parser is the single source of truth). Unassigned
+	// video is skipped — the admin adds folders into sections explicitly.
+	sec := e.sectionFor(fi.Path)
+	if sec == nil {
 		fi.Action = ActionSkipped
 		return nil
 	}
-	fi.HashHead = computeHashHead(fi.Path)
-	fi.Action = ActionUpdated
-	return e.updateVideo(ctx, mediaType, mediaID, fi)
+
+	var existingMtime time.Time
+	err := e.pool.QueryRow(ctx, `SELECT mtime FROM video_item WHERE path=$1`, dbPath).Scan(&existingMtime)
+	switch {
+	case err == pgx.ErrNoRows:
+		fi.HashHead = computeHashHead(fi.Path)
+		fi.Action = ActionNew
+		return e.indexVideoItem(ctx, fi, sec)
+	case err != nil:
+		return fmt.Errorf("query video_item %s: %w", fi.Path, err)
+	default:
+		if incremental && !existingMtime.IsZero() && existingMtime.Equal(fi.MTime) {
+			fi.Action = ActionSkipped
+			return nil
+		}
+		fi.HashHead = computeHashHead(fi.Path)
+		fi.Action = ActionUpdated
+		return e.indexVideoItem(ctx, fi, sec)
+	}
 }
 
 // lookupVideo finds an existing movie or episode by path.

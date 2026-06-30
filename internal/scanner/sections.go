@@ -11,15 +11,16 @@ import (
 type sectionDir struct {
 	path        string // absolute directory path (slash form)
 	sectionID   string
-	contentType string // generic | series | clips
+	contentType string // generic | series | clips (legacy; dropped in phase G)
 	domain      string // music | video
+	parser      string // flat | movie | series | channel
 }
 
 // loadSectionDirs reads the directory→section assignments, longest path first so
 // sectionFor can do a nearest-ancestor match.
 func (e *Engine) loadSectionDirs(ctx context.Context) []sectionDir {
 	rows, err := e.pool.Query(ctx, `
-		SELECT sd.path, sd.section_id, se.content_type, se.domain
+		SELECT sd.path, sd.section_id, se.content_type, se.domain, se.parser
 		FROM section_dirs sd JOIN sections se ON se.id = sd.section_id
 		ORDER BY length(sd.path) DESC`)
 	if err != nil {
@@ -30,7 +31,7 @@ func (e *Engine) loadSectionDirs(ctx context.Context) []sectionDir {
 	var out []sectionDir
 	for rows.Next() {
 		var d sectionDir
-		if err := rows.Scan(&d.path, &d.sectionID, &d.contentType, &d.domain); err != nil {
+		if err := rows.Scan(&d.path, &d.sectionID, &d.contentType, &d.domain, &d.parser); err != nil {
 			continue
 		}
 		d.path = filepath.ToSlash(d.path)

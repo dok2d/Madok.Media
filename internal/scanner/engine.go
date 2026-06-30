@@ -233,32 +233,17 @@ type ScanStatus struct {
 // ──────────────── Background loop ────────────────
 
 func (e *Engine) runLoop(ctx context.Context) {
-	ticker := time.NewTicker(e.cfg.Interval)
-	defer ticker.Stop()
-
-	// On startup: full scan if the catalog is empty, otherwise incremental
-	// (SPEC §3 task 10). A previously-interrupted scan (scan_state.is_running)
-	// also resumes as incremental, which re-uses the mtime/size skip logic.
-	incremental := !e.isCatalogEmpty(ctx)
-	if root, resuming := e.loadResumedState(ctx); resuming {
-		e.log.Info("resuming interrupted scan", "root", root)
-		incremental = true
-	}
-	if err := e.runScan(ctx, ScanOpts{Incremental: incremental}); err != nil {
-		e.log.Error("initial scan failed", "error", err)
-	}
-
+	// Automatic scanning is disabled: no startup scan and no periodic ticker.
+	// The admin adds directories into sections and triggers scans explicitly
+	// (POST /api/v1/admin/scan/start), so nothing is indexed without an explicit
+	// action. The loop only waits for shutdown.
+	e.log.Info("scanner idle (automatic scanning disabled; admin-triggered only)")
 	for {
 		select {
 		case <-ctx.Done():
 			return
 		case <-e.done:
 			return
-		case t := <-ticker.C:
-			e.log.Info("periodic scan triggered", "time", t.Format(time.RFC3339))
-			if err := e.runScan(ctx, ScanOpts{Incremental: true}); err != nil {
-				e.log.Error("periodic scan failed", "error", err)
-			}
 		}
 	}
 }
