@@ -3,6 +3,7 @@
   import { clickOutside } from './clickOutside';
   import { player, EQ_BANDS } from '../stores/player';
   import { engine } from '../audio/engine';
+  import { isLeaderStore } from '../audio/crosstab';
   import { VOLUME_MIN, VOLUME_MAX } from '../audio/volume';
   import { register, hotkeyContext } from '../stores/hotkeys';
   import ArtistLinks from './ArtistLinks.svelte';
@@ -170,6 +171,7 @@
           {:else}
             <ArtistLinks artists={track.artists} artistId={track.artist_id} artistName={track.artist_name} />
           {/if}
+          {#if !$isLeaderStore}<span class="remote" title="Звук играет в другой вкладке; здесь — управление">· ▸ в другой вкладке</span>{/if}
         </div>
       </div>
       <button class="icon" class:on={$player.liked} title="Лайк (L)" on:click={() => engine.like()}>♥</button
@@ -398,6 +400,10 @@
     overflow: hidden;
     text-overflow: ellipsis;
     text-decoration: none;
+  }
+  .remote {
+    color: var(--accent);
+    margin-left: 0.3rem;
   }
   a.title:hover {
     color: var(--accent);

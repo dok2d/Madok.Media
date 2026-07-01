@@ -13,6 +13,7 @@ import { player, persistVolume, persistSettings, EQ_BANDS, type PlayerState } fr
 import { masterGain, computeEffectiveEq, clampVolume } from './volume';
 import { replayGainLinear } from './replaygain';
 import { nextIndex, prevIndex, shuffleRest, restoreOrder } from './queue';
+import * as crosstab from './crosstab';
 import {
   startListening,
   progressListening,
@@ -153,8 +154,67 @@ class AudioEngine {
     }
   }
 
-  // restoreSession reloads the last queue + position without autoplaying.
+  // ── Cross-tab coordination (see crosstab.ts) ────────────────────────
+  // A follower tab owns no audio; its control actions are forwarded to the
+  // leader. forwardIfFollower returns true (and posts the command) when this tab
+  // is NOT the leader, so the caller returns early.
+  private forwardIfFollower(cmd: string, args: unknown[]): boolean {
+    if (crosstab.amLeader()) return false;
+    crosstab.sendCommand(cmd, args);
+    return true;
+  }
+
+  // applyCommand runs a command the LEADER received from a follower. On the
+  // leader forwardIfFollower is always false, so the real method executes.
+  applyCommand(cmd: string, args: unknown[]): void {
+    const fn = (this as unknown as Record<string, (...a: unknown[]) => unknown>)[cmd];
+    if (typeof fn === 'function') void fn.apply(this, args);
+  }
+
+  // applyRemoteState mirrors the leader's state into a follower's store. The
+  // follower drives no audio, so this only updates the UI. Broadcasting is
+  // guarded to leaders, so setting the store here can't echo.
+  applyRemoteState(state: unknown): void {
+    if (state && typeof state === 'object') player.set(state as PlayerState);
+  }
+
+  // initCrosstab decides leadership and, on the leader, broadcasts state changes
+  // (throttled). Returns whether this tab is the leader. Safe to call once.
+  async initCrosstab(): Promise<boolean> {
+    let latest: PlayerState | null = null;
+    let lastSent = 0;
+    let pending: ReturnType<typeof setTimeout> | null = null;
+    const flush = () => {
+      lastSent = Date.now();
+      pending = null;
+      if (latest) crosstab.broadcastState(latest);
+    };
+    const leader = await crosstab.init({
+      applyCommand: (cmd, args) => this.applyCommand(cmd, args),
+      applyState: (s) => this.applyRemoteState(s),
+      getSnapshot: () => get(player),
+      onBecomeLeader: () => {
+        // Took over from a departed leader: load the current track (paused) so
+        // the user can resume from the mirrored queue/position.
+        if (get(player).queue.length > 0 && !get(player).radio) void this.loadActive(false);
+      },
+    });
+    // Leader mirrors every store change to the other tabs, throttled so the ~4/s
+    // position ticks don't flood the channel (queue can be large).
+    player.subscribe((s) => {
+      if (!crosstab.amLeader()) return;
+      latest = s;
+      const now = Date.now();
+      if (now - lastSent >= 400) flush();
+      else if (!pending) pending = setTimeout(flush, 400 - (now - lastSent));
+    });
+    return leader;
+  }
+
+  // restoreSession reloads the last queue + position without autoplaying. Only
+  // the leader loads audio; followers mirror the leader's live state instead.
   async restoreSession(): Promise<void> {
+    if (!crosstab.amLeader()) return;
     try {
       const r = await getAudioResume();
       if (!r.queue || r.queue.length === 0) return;
@@ -223,6 +283,7 @@ class AudioEngine {
   // ── Public actions ────────────────────────────────────────────────
 
   async playQueue(tracks: Track[], start = 0): Promise<void> {
+    if (this.forwardIfFollower('playQueue', [tracks, start])) return;
     this.stopRadio();
     player.update((s) => ({
       ...s,
@@ -240,6 +301,7 @@ class AudioEngine {
   // streams without CORS would otherwise be "tainted" and output silence through
   // a MediaElementSource. No duration, history, prefetch or resume.
   async playRadio(id: string, name: string, url: string): Promise<void> {
+    if (this.forwardIfFollower('playRadio', [id, name, url])) return;
     if (this.eventID) {
       completeListening(this.eventID, get(player).position);
       this.eventID = null;
@@ -335,6 +397,7 @@ class AudioEngine {
   }
 
   async appendToQueue(tracks: Track[]): Promise<void> {
+    if (this.forwardIfFollower('appendToQueue', [tracks])) return;
     player.update((s) => ({
       ...s,
       queue: [...s.queue, ...tracks],
@@ -343,6 +406,7 @@ class AudioEngine {
   }
 
   async playNextInQueue(track: Track): Promise<void> {
+    if (this.forwardIfFollower('playNextInQueue', [track])) return;
     player.update((s) => {
       const q = [...s.queue];
       q.splice(s.activeIndex + 1, 0, track);
@@ -351,12 +415,14 @@ class AudioEngine {
   }
 
   clearQueue(): void {
+    if (this.forwardIfFollower('clearQueue', [])) return;
     this.pause();
     player.update((s) => ({ ...s, queue: [], originalQueue: [], activeIndex: -1, isPlaying: false }));
   }
 
   // removeAt drops one track from the queue, keeping the active track stable.
   async removeAt(i: number): Promise<void> {
+    if (this.forwardIfFollower('removeAt', [i])) return;
     const s = get(player);
     if (i < 0 || i >= s.queue.length) return;
     const removed = s.queue[i];
@@ -378,6 +444,7 @@ class AudioEngine {
   }
 
   async setActiveIndex(i: number): Promise<void> {
+    if (this.forwardIfFollower('setActiveIndex', [i])) return;
     const s = get(player);
     if (i < 0 || i >= s.queue.length) return;
     player.update((st) => ({ ...st, activeIndex: i }));
@@ -387,6 +454,7 @@ class AudioEngine {
   // moveInQueue reorders the queue (manual drag), keeping activeIndex pointing at
   // the same track so playback isn't interrupted.
   moveInQueue(from: number, to: number): void {
+    if (this.forwardIfFollower('moveInQueue', [from, to])) return;
     player.update((s) => {
       if (from < 0 || from >= s.queue.length || to < 0 || to >= s.queue.length || from === to) return s;
       const q = [...s.queue];
@@ -403,12 +471,14 @@ class AudioEngine {
   }
 
   async togglePlay(): Promise<void> {
+    if (this.forwardIfFollower('togglePlay', [])) return;
     const s = get(player);
     if (s.isPlaying) this.pause();
     else await this.play();
   }
 
   async play(): Promise<void> {
+    if (this.forwardIfFollower('play', [])) return;
     if (get(player).radio) {
       try {
         await this.radioEl?.play();
@@ -442,6 +512,7 @@ class AudioEngine {
   }
 
   pause(): void {
+    if (this.forwardIfFollower('pause', [])) return;
     if (get(player).radio) {
       this.radioEl?.pause();
       player.update((s) => ({ ...s, isPlaying: false }));
@@ -452,16 +523,19 @@ class AudioEngine {
   }
 
   seek(seconds: number): void {
+    if (this.forwardIfFollower('seek', [seconds])) return;
     const d = this.activeDeck();
     if (d) d.el.currentTime = Math.max(0, seconds);
   }
 
   seekBy(delta: number): void {
+    if (this.forwardIfFollower('seekBy', [delta])) return;
     const d = this.activeDeck();
     if (d) this.seek(d.el.currentTime + delta);
   }
 
   async next(): Promise<void> {
+    if (this.forwardIfFollower('next', [])) return;
     const s = get(player);
     const i = nextIndex(s.activeIndex, s.queue.length, s.repeatMode === 'track' ? 'queue' : s.repeatMode);
     if (i < 0) {
@@ -473,6 +547,7 @@ class AudioEngine {
   }
 
   async previous(): Promise<void> {
+    if (this.forwardIfFollower('previous', [])) return;
     const s = get(player);
     // Restart current track if more than 3s in.
     if (this.activeDeck() && this.activeDeck().el.currentTime > 3) {
@@ -485,6 +560,7 @@ class AudioEngine {
   }
 
   setVolume(v: number): void {
+    if (this.forwardIfFollower('setVolume', [v])) return;
     const vol = clampVolume(v);
     player.update((s) => ({ ...s, volume: vol, muted: false }));
     persistVolume(vol);
@@ -494,10 +570,12 @@ class AudioEngine {
   }
 
   changeVolume(delta: number): void {
+    if (this.forwardIfFollower('changeVolume', [delta])) return;
     this.setVolume(get(player).volume + delta);
   }
 
   toggleMute(): void {
+    if (this.forwardIfFollower('toggleMute', [])) return;
     const s = get(player);
     player.update((st) => ({ ...st, muted: !st.muted }));
     if (this.master && this.ctx) {
@@ -507,6 +585,7 @@ class AudioEngine {
   }
 
   setEqBand(index: number, db: number): void {
+    if (this.forwardIfFollower('setEqBand', [index, db])) return;
     player.update((s) => {
       const eq = [...s.equalizer];
       eq[index] = db;
@@ -518,6 +597,7 @@ class AudioEngine {
 
   // setEq replaces all band gains at once (used by EQ presets).
   setEq(bands: number[]): void {
+    if (this.forwardIfFollower('setEq', [bands])) return;
     const eq = EQ_BANDS.map((_, i) => bands[i] ?? 0);
     player.update((s) => ({ ...s, equalizer: eq }));
     this.applyEq(eq, get(player).volume);
@@ -525,23 +605,27 @@ class AudioEngine {
   }
 
   setReplayGainMode(mode: PlayerState['replayGainMode']): void {
+    if (this.forwardIfFollower('setReplayGainMode', [mode])) return;
     player.update((s) => ({ ...s, replayGainMode: mode }));
     this.applyReplayGain();
     persistSettings(get(player));
   }
 
   setPlaybackMode(mode: PlayerState['playbackMode']): void {
+    if (this.forwardIfFollower('setPlaybackMode', [mode])) return;
     player.update((s) => ({ ...s, playbackMode: mode }));
     persistSettings(get(player));
   }
 
   setCrossfadeSeconds(sec: number): void {
+    if (this.forwardIfFollower('setCrossfadeSeconds', [sec])) return;
     const v = Math.max(1, Math.min(12, Math.round(sec)));
     player.update((s) => ({ ...s, crossfadeSeconds: v }));
     persistSettings(get(player));
   }
 
   cycleRepeat(): void {
+    if (this.forwardIfFollower('cycleRepeat', [])) return;
     player.update((s) => ({
       ...s,
       repeatMode: s.repeatMode === 'off' ? 'track' : s.repeatMode === 'track' ? 'queue' : 'off',
@@ -550,11 +634,13 @@ class AudioEngine {
   }
 
   setRepeat(mode: PlayerState['repeatMode']): void {
+    if (this.forwardIfFollower('setRepeat', [mode])) return;
     player.update((s) => ({ ...s, repeatMode: mode }));
     persistSettings(get(player));
   }
 
   toggleShuffle(): void {
+    if (this.forwardIfFollower('toggleShuffle', [])) return;
     const s = get(player);
     if (!s.shuffleMode) {
       const shuffled = shuffleRest(s.queue, s.activeIndex, Math.random);
@@ -573,6 +659,7 @@ class AudioEngine {
   }
 
   async like(): Promise<void> {
+    if (this.forwardIfFollower('like', [])) return;
     const t = currentTrack();
     if (!t) return;
     await api.post(`/favorites/tracks/${t.id}`);
@@ -581,6 +668,7 @@ class AudioEngine {
 
   // dislike — scenario A: remove from queue and advance.
   async dislike(): Promise<void> {
+    if (this.forwardIfFollower('dislike', [])) return;
     const s = get(player);
     const t = s.queue[s.activeIndex];
     if (!t) return;
