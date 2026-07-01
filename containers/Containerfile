@@ -25,13 +25,14 @@ RUN npm run build
 FROM alpine:3.20.3
 
 # Runtime needs ffmpeg/ffprobe (scanner metadata, HLS, subtitles, thumbnails) and
-# aubio (BPM analysis: files are decoded with ffmpeg then `aubio tempo` estimates
-# the tempo). Both come from the alpine:3.20.3 repos (aubio is in community).
-# Tag-write is pure-Go, so taglib is NOT required.
+# aubio for BPM: a track is decoded with ffmpeg to WAV, then `aubiotrack` prints
+# beat timestamps and the server derives BPM from them. The alpine `aubio`
+# package (community) ships aubiotrack (the unified `aubio` command is NOT
+# packaged, hence aubiotrack). Tag-write is pure-Go, so taglib is NOT required.
 #
 # If a future Alpine drops the aubio package, build it from source pinned to a
 # known version instead, e.g.:
-#   RUN apk add --no-cache --virtual .build git build-base python3 libsndfile-dev \
+#   RUN apk add --no-cache --virtual .build git build-base python3 \
 #       && git clone --depth 1 --branch 0.4.9 https://github.com/aubio/aubio /tmp/aubio \
 #       && make -C /tmp/aubio && make -C /tmp/aubio install && apk del .build
 RUN apk add --no-cache ffmpeg aubio && rm -rf /var/cache/apk/*

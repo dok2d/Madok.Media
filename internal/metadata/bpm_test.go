@@ -1,23 +1,27 @@
 package metadata
 
-import "testing"
+import (
+	"math"
+	"testing"
+)
 
-func TestParseAubioBPM(t *testing.T) {
-	// `aubio tempo` prints a line like "120.16 bpm".
-	if got, err := parseAubioBPM("120.16 bpm\n"); err != nil || got != 120.16 {
-		t.Fatalf("parseAubioBPM = %v, %v; want 120.16, nil", got, err)
+func TestBeatsToBPM(t *testing.T) {
+	// 120 BPM → a beat every 0.5s.
+	got, err := beatsToBPM("1.0\n1.5\n2.0\n2.5\n3.0\n")
+	if err != nil || math.Abs(got-120) > 0.5 {
+		t.Fatalf("beatsToBPM(120) = %v, %v; want ~120", got, err)
 	}
-	// Verbose output with trailing bpm line — take the last match.
-	if got, err := parseAubioBPM("something\n94.50 bpm\n"); err != nil || got != 94.50 {
-		t.Fatalf("parseAubioBPM(verbose) = %v, %v; want 94.50, nil", got, err)
+	// Median ignores one outlier interval.
+	got, err = beatsToBPM("0.0\n0.5\n1.0\n3.0\n3.5\n4.0\n")
+	if err != nil || math.Abs(got-120) > 1 {
+		t.Fatalf("beatsToBPM(outlier) = %v, %v; want ~120", got, err)
 	}
-	for name, data := range map[string]string{
-		"no bpm":  "no tempo here",
-		"zero":    "0 bpm",
+	for name, in := range map[string]string{
+		"too few": "1.0\n2.0\n",
 		"empty":   "",
-		"garbage": "abc bpm",
+		"garbage": "abc\ndef\nghi\n",
 	} {
-		if _, err := parseAubioBPM(data); err == nil {
+		if _, err := beatsToBPM(in); err == nil {
 			t.Errorf("%s: expected error, got nil", name)
 		}
 	}

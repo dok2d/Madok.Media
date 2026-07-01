@@ -195,7 +195,7 @@ func main() {
 	// Background metadata enrichment + BPM analysis (stage 04). The BPM analyzer
 	// is created unconditionally so the admin "recalculate BPM" action works even
 	// with the periodic metadata loop disabled.
-	bpmAnalyzer := metadata.NewBPMAnalyzer(appDB.Pool(), log, cfg.AubioBin, cfg.BPMWorkers)
+	bpmAnalyzer := metadata.NewBPMAnalyzer(appDB.Pool(), log, cfg.AubioTrackBin, cfg.BPMWorkers)
 	if cfg.MetadataEnabled && coverStore != nil {
 		enricher := metadata.NewEnricher(appDB.Pool(), log, coverStore, cfg.TMDBAPIKey, cfg.TagBackupDir)
 		go runMetadataLoop(cleanupCtx, log, cfg.MetadataInterval, bpmAnalyzer, enricher)

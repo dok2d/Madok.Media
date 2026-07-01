@@ -7,25 +7,28 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
-	"regexp"
+	"sort"
 	"strconv"
+	"strings"
 	"sync"
 
 	"github.com/jackc/pgx/v5/pgxpool"
 )
 
-// BPMAnalyzer fills missing track BPM using aubio. Any format is supported: the
-// file is first decoded to a mono WAV with ffmpeg (already a runtime dependency),
-// then `aubio tempo` estimates the tempo. Runs are guarded so the background
-// loop and the on-demand "recalculate" trigger never overlap, and progress is
-// exposed for the admin UI.
+// BPMAnalyzer fills missing track BPM using aubio's beat tracker. Any format is
+// supported: the file is decoded to a mono WAV with ffmpeg (already a runtime
+// dependency), then `aubiotrack` prints beat timestamps and BPM is the median of
+// the inter-beat intervals. aubiotrack (not the unified `aubio` command) is used
+// because that's what the Alpine `aubio` package ships. Runs are guarded so the
+// background loop and the on-demand "recalculate" trigger never overlap, and
+// progress is exposed for the admin UI.
 type BPMAnalyzer struct {
-	pool     *pgxpool.Pool
-	log      *slog.Logger
-	aubioBin string
-	ffmpeg   string
-	workers  int
-	tmpDir   string
+	pool       *pgxpool.Pool
+	log        *slog.Logger
+	aubioTrack string
+	ffmpeg     string
+	workers    int
+	tmpDir     string
 
 	mu      sync.Mutex
 	running bool
@@ -33,21 +36,21 @@ type BPMAnalyzer struct {
 	total   int
 }
 
-// NewBPMAnalyzer creates an analyzer. aubioBin defaults to "aubio" (from PATH);
-// workers defaults to 2.
-func NewBPMAnalyzer(pool *pgxpool.Pool, log *slog.Logger, aubioBin string, workers int) *BPMAnalyzer {
-	if aubioBin == "" {
-		aubioBin = "aubio"
+// NewBPMAnalyzer creates an analyzer. aubioTrack defaults to "aubiotrack" (from
+// PATH); workers defaults to 2.
+func NewBPMAnalyzer(pool *pgxpool.Pool, log *slog.Logger, aubioTrack string, workers int) *BPMAnalyzer {
+	if aubioTrack == "" {
+		aubioTrack = "aubiotrack"
 	}
 	if workers <= 0 {
 		workers = 2
 	}
-	return &BPMAnalyzer{pool: pool, log: log, aubioBin: aubioBin, ffmpeg: "ffmpeg", workers: workers, tmpDir: os.TempDir()}
+	return &BPMAnalyzer{pool: pool, log: log, aubioTrack: aubioTrack, ffmpeg: "ffmpeg", workers: workers, tmpDir: os.TempDir()}
 }
 
-// Available reports whether both aubio and ffmpeg can be found.
+// Available reports whether both aubiotrack and ffmpeg can be found.
 func (a *BPMAnalyzer) Available() bool {
-	return lookable(a.aubioBin) && lookable(a.ffmpeg)
+	return lookable(a.aubioTrack) && lookable(a.ffmpeg)
 }
 
 func lookable(bin string) bool {
@@ -95,7 +98,8 @@ type pendingTrack struct {
 // when aubio/ffmpeg are unavailable, or when a run is already in progress.
 func (a *BPMAnalyzer) RunOnce(ctx context.Context) error {
 	if !a.Available() {
-		a.log.Warn("aubio/ffmpeg not found; skipping BPM analysis", "aubio", a.aubioBin)
+		a.log.Warn("aubiotrack/ffmpeg not found; skipping BPM analysis",
+			"aubiotrack", a.aubioTrack, "aubiotrack_found", lookable(a.aubioTrack), "ffmpeg_found", lookable(a.ffmpeg))
 		return nil
 	}
 	a.mu.Lock()
@@ -178,22 +182,22 @@ func (a *BPMAnalyzer) RunOnce(ctx context.Context) error {
 }
 
 // analyze decodes the track to a temp mono WAV (first 120s, enough for a stable
-// estimate) and runs `aubio tempo` on it.
+// estimate) and derives BPM from aubiotrack's beat timestamps.
 func (a *BPMAnalyzer) analyze(ctx context.Context, p pendingTrack) error {
 	wav := filepath.Join(a.tmpDir, "bpm-"+p.id+".wav")
 	defer os.Remove(wav)
 
-	dec := exec.CommandContext(ctx, a.ffmpeg, "-y", "-i", p.path,
+	dec := exec.CommandContext(ctx, a.ffmpeg, "-y", "-v", "quiet", "-i", p.path,
 		"-ac", "1", "-ar", "44100", "-t", "120", "-f", "wav", wav)
 	if out, err := dec.CombinedOutput(); err != nil {
 		return fmt.Errorf("ffmpeg decode: %w [%s]", err, truncate(string(out), 200))
 	}
 
-	out, err := exec.CommandContext(ctx, a.aubioBin, "tempo", wav).Output()
+	out, err := exec.CommandContext(ctx, a.aubioTrack, wav).Output()
 	if err != nil {
-		return fmt.Errorf("aubio tempo: %w", err)
+		return fmt.Errorf("aubiotrack: %w", err)
 	}
-	bpm, err := parseAubioBPM(string(out))
+	bpm, err := beatsToBPM(string(out))
 	if err != nil {
 		return err
 	}
@@ -206,20 +210,39 @@ func (a *BPMAnalyzer) analyze(ctx context.Context, p pendingTrack) error {
 	return nil
 }
 
-var aubioBPMRe = regexp.MustCompile(`([0-9]+(?:\.[0-9]+)?)\s*bpm`)
-
-// parseAubioBPM extracts the tempo from `aubio tempo` output, which prints a
-// line like "120.16 bpm".
-func parseAubioBPM(s string) (float64, error) {
-	m := aubioBPMRe.FindAllStringSubmatch(s, -1)
-	if len(m) == 0 {
-		return 0, fmt.Errorf("aubio returned no bpm")
+// beatsToBPM computes BPM from aubiotrack's output (one beat timestamp, in
+// seconds, per line) as 60 / median(inter-beat interval). The median is robust
+// to the odd missed/extra beat.
+func beatsToBPM(out string) (float64, error) {
+	var ts []float64
+	for _, line := range strings.Split(out, "\n") {
+		fields := strings.Fields(line)
+		if len(fields) == 0 {
+			continue
+		}
+		if v, err := strconv.ParseFloat(fields[0], 64); err == nil {
+			ts = append(ts, v)
+		}
 	}
-	v, err := strconv.ParseFloat(m[len(m)-1][1], 64)
-	if err != nil || v <= 0 {
-		return 0, fmt.Errorf("aubio returned no usable bpm")
+	if len(ts) < 3 {
+		return 0, fmt.Errorf("not enough beats (%d)", len(ts))
 	}
-	return v, nil
+	diffs := make([]float64, 0, len(ts)-1)
+	for i := 1; i < len(ts); i++ {
+		if d := ts[i] - ts[i-1]; d > 0 {
+			diffs = append(diffs, d)
+		}
+	}
+	if len(diffs) == 0 {
+		return 0, fmt.Errorf("no beat intervals")
+	}
+	sort.Float64s(diffs)
+	med := diffs[len(diffs)/2]
+	bpm := 60.0 / med
+	if bpm < 30 || bpm > 300 {
+		return 0, fmt.Errorf("bpm out of range: %.1f", bpm)
+	}
+	return bpm, nil
 }
 
 func truncate(s string, max int) string {
