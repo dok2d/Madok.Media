@@ -34,11 +34,12 @@
   // ── Unified job queue (scan / meta refresh / BPM / artist images) ──
   interface Job {
     id: string;
-    kind: 'scan' | 'refresh_meta' | 'bpm' | 'artist_images';
+    kind: 'scan' | 'refresh_meta' | 'bpm' | 'artist_images' | 'cleanup';
     path?: string;
     kinds?: string[];
     status: 'queued' | 'running' | 'done' | 'failed' | 'cancelled';
     error?: string;
+    note?: string;
     enqueued_at: string;
     started_at?: string;
     finished_at?: string;
@@ -54,6 +55,7 @@
     refresh_meta: 'Актуализация меты',
     bpm: 'Анализ BPM',
     artist_images: 'Портреты исполнителей',
+    cleanup: 'Очистка каталога',
   };
   const STATUS_LABEL: Record<Job['status'], string> = {
     queued: 'в очереди',
@@ -368,6 +370,11 @@
         <button on:click={runArtistImages} title="Загрузить портреты исполнителей (Deezer)">
           Портреты{#if artistImg.pending} ({artistImg.pending}){/if}
         </button>
+        <button
+          on:click={() => enqueue('cleanup')}
+          title="Слить дубликаты исполнителей/альбомов/жанров и удалить записи без треков"
+          >Очистка каталога</button
+        >
       </div>
     </div>
 
@@ -435,8 +442,8 @@
             >
             <span class="jlabel">{KIND_LABEL[j.kind]}</span>
             <span class="jtarget muted" title={j.path || ''}>{jobTarget(j)}</span>
-            <span class="jprogress muted pct">
-              {#if j.error}{j.error}{:else}{jobDuration(j)}{/if}
+            <span class="jprogress muted pct" title={j.note || j.error || ''}>
+              {#if j.error}{j.error}{:else if j.note}{j.note}{:else}{jobDuration(j)}{/if}
             </span>
           </div>
         {/each}

@@ -70,20 +70,15 @@
 
   let cleaning = false;
   let cleanupMsg = '';
+  // Runs through the shared maintenance queue (see Сканер → Процессы), so it
+  // never races a scan and is cancellable per-job like everything else.
   async function cleanup() {
     if (!(await confirmModal('Слить дубликаты исполнителей/альбомов и удалить пустые (без треков)?', { ok: 'Очистить' }))) return;
     cleaning = true;
     cleanupMsg = '';
     try {
-      const r = await api.post<{
-        merged_artists: number;
-        merged_albums: number;
-        merged_genres: number;
-        deleted_albums: number;
-        deleted_artists: number;
-        deleted_genres: number;
-      }>('/admin/cleanup');
-      cleanupMsg = `Слито — исполнителей: ${r.merged_artists}, альбомов: ${r.merged_albums}, жанров: ${r.merged_genres}. Удалено пустых — альбомов: ${r.deleted_albums}, исполнителей: ${r.deleted_artists}, жанров: ${r.deleted_genres}.`;
+      await api.post('/admin/jobs', { kind: 'cleanup' });
+      cleanupMsg = 'Поставлено в очередь — результат и прогресс в «Сканер → Процессы».';
     } catch (e) {
       cleanupMsg = 'Ошибка: ' + (e as Error).message;
     } finally {
@@ -136,7 +131,7 @@
     Сливает дубликаты исполнителей и альбомов (одинаковые названия) и удаляет записи без треков.
   </p>
   <button class="primary" on:click={cleanup} disabled={cleaning}
-    >{cleaning ? 'Очистка…' : 'Слить дубликаты и очистить пустые'}</button
+    >{cleaning ? 'Ставлю в очередь…' : 'Слить дубликаты и очистить пустые'}</button
   >
   {#if cleanupMsg}<p class="lbl">{cleanupMsg}</p>{/if}
 </div>

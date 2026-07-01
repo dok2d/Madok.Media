@@ -1,6 +1,7 @@
 package catalog
 
 import (
+	"context"
 	"encoding/json"
 	"io"
 	"net/http"
@@ -97,11 +98,21 @@ func (s *Store) adminDelNoSplit(w http.ResponseWriter, r *http.Request) {
 // adminCleanup merges case-insensitive duplicate artists/albums (re-linking
 // tracks) and removes artists/albums/genres that have no tracks left.
 func (s *Store) adminCleanup(w http.ResponseWriter, r *http.Request) {
-	ctx := r.Context()
-	tx, err := s.pool.Begin(ctx)
+	counts, err := s.CleanupCatalog(r.Context())
 	if err != nil {
 		writeErr(w, http.StatusInternalServerError, "db_error", err.Error())
 		return
+	}
+	writeJSON(w, http.StatusOK, counts)
+}
+
+// CleanupCatalog is the reusable core of the admin cleanup (also runs as a
+// queued maintenance job): merge case-insensitive duplicate artists/albums/
+// genres re-pointing references, then drop entities with no tracks left.
+func (s *Store) CleanupCatalog(ctx context.Context) (map[string]int64, error) {
+	tx, err := s.pool.Begin(ctx)
+	if err != nil {
+		return nil, err
 	}
 	defer tx.Rollback(ctx) //nolint:errcheck
 
@@ -116,77 +127,92 @@ func (s *Store) adminCleanup(w http.ResponseWriter, r *http.Request) {
 	// 1) Merge duplicate artists by lower(name) → keep earliest, repoint, delete.
 	if _, err = exec(`WITH canon AS (SELECT id, first_value(id) OVER (PARTITION BY lower(name) ORDER BY created_at, id) AS keep FROM artists)
 		UPDATE tracks t SET artist_id=c.keep FROM canon c WHERE t.artist_id=c.id AND c.id<>c.keep`); err != nil {
-		writeErr(w, http.StatusInternalServerError, "db_error", err.Error())
-		return
+		return nil, err
 	}
 	if _, err = exec(`WITH canon AS (SELECT id, first_value(id) OVER (PARTITION BY lower(name) ORDER BY created_at, id) AS keep FROM artists)
 		UPDATE albums a SET artist_id=c.keep FROM canon c WHERE a.artist_id=c.id AND c.id<>c.keep`); err != nil {
-		writeErr(w, http.StatusInternalServerError, "db_error", err.Error())
-		return
+		return nil, err
+	}
+	// Multi-artist credits (migration 000022) reference artists with ON DELETE
+	// CASCADE — repoint them to the keeper BEFORE deleting the duplicates, or
+	// the merge silently erases co-artist credits.
+	if _, err = exec(`WITH canon AS (SELECT id, first_value(id) OVER (PARTITION BY lower(name) ORDER BY created_at, id) AS keep FROM artists)
+		INSERT INTO track_artists (track_id, artist_id, position)
+		SELECT ta.track_id, c.keep, ta.position FROM track_artists ta JOIN canon c ON ta.artist_id=c.id AND c.id<>c.keep
+		ON CONFLICT (track_id, artist_id) DO NOTHING`); err != nil {
+		return nil, err
+	}
+	if _, err = exec(`WITH canon AS (SELECT id, first_value(id) OVER (PARTITION BY lower(name) ORDER BY created_at, id) AS keep FROM artists)
+		INSERT INTO album_artists (album_id, artist_id, position)
+		SELECT aa.album_id, c.keep, aa.position FROM album_artists aa JOIN canon c ON aa.artist_id=c.id AND c.id<>c.keep
+		ON CONFLICT (album_id, artist_id) DO NOTHING`); err != nil {
+		return nil, err
 	}
 	mergedArtists, err := exec(`WITH canon AS (SELECT id, first_value(id) OVER (PARTITION BY lower(name) ORDER BY created_at, id) AS keep FROM artists)
 		DELETE FROM artists a USING canon c WHERE a.id=c.id AND c.id<>c.keep`)
 	if err != nil {
-		writeErr(w, http.StatusInternalServerError, "db_error", err.Error())
-		return
+		return nil, err
 	}
 
-	// 2) Merge duplicate albums by (artist_id, lower(title)).
+	// 2) Merge duplicate albums by (artist_id, lower(title)); carry the album's
+	// multi-artist credits over to the keeper (same CASCADE hazard as above).
 	if _, err = exec(`WITH canon AS (SELECT id, first_value(id) OVER (PARTITION BY artist_id, lower(title) ORDER BY created_at, id) AS keep FROM albums)
 		UPDATE tracks t SET album_id=c.keep FROM canon c WHERE t.album_id=c.id AND c.id<>c.keep`); err != nil {
-		writeErr(w, http.StatusInternalServerError, "db_error", err.Error())
-		return
+		return nil, err
+	}
+	if _, err = exec(`WITH canon AS (SELECT id, first_value(id) OVER (PARTITION BY artist_id, lower(title) ORDER BY created_at, id) AS keep FROM albums)
+		INSERT INTO album_artists (album_id, artist_id, position)
+		SELECT c.keep, aa.artist_id, aa.position FROM album_artists aa JOIN canon c ON aa.album_id=c.id AND c.id<>c.keep
+		ON CONFLICT (album_id, artist_id) DO NOTHING`); err != nil {
+		return nil, err
 	}
 	mergedAlbums, err := exec(`WITH canon AS (SELECT id, first_value(id) OVER (PARTITION BY artist_id, lower(title) ORDER BY created_at, id) AS keep FROM albums)
 		DELETE FROM albums a USING canon c WHERE a.id=c.id AND c.id<>c.keep`)
 	if err != nil {
-		writeErr(w, http.StatusInternalServerError, "db_error", err.Error())
-		return
+		return nil, err
 	}
 
 	// 3) Merge duplicate genres by lower(name), repointing tracks/albums/movies.
 	for _, tbl := range []string{"tracks", "albums", "movies"} {
 		if _, err = exec(`WITH canon AS (SELECT id, first_value(id) OVER (PARTITION BY lower(name) ORDER BY id) AS keep FROM genres)
 			UPDATE ` + tbl + ` x SET genre_id=c.keep FROM canon c WHERE x.genre_id=c.id AND c.id<>c.keep`); err != nil {
-			writeErr(w, http.StatusInternalServerError, "db_error", err.Error())
-			return
+			return nil, err
 		}
 	}
 	mergedGenres, err := exec(`WITH canon AS (SELECT id, first_value(id) OVER (PARTITION BY lower(name) ORDER BY id) AS keep FROM genres)
 		DELETE FROM genres g USING canon c WHERE g.id=c.id AND c.id<>c.keep`)
 	if err != nil {
-		writeErr(w, http.StatusInternalServerError, "db_error", err.Error())
-		return
+		return nil, err
 	}
 
 	// 4) Drop entities with no tracks left.
 	delAlbums, err := exec(`DELETE FROM albums a WHERE NOT EXISTS (SELECT 1 FROM tracks t WHERE t.album_id=a.id)`)
 	if err != nil {
-		writeErr(w, http.StatusInternalServerError, "db_error", err.Error())
-		return
+		return nil, err
 	}
+	// "No tracks" must account for co-artist credits: an artist that only
+	// appears via track_artists/album_artists is NOT empty.
 	delArtists, err := exec(`DELETE FROM artists a WHERE NOT EXISTS (SELECT 1 FROM tracks t WHERE t.artist_id=a.id)
-		AND NOT EXISTS (SELECT 1 FROM albums al WHERE al.artist_id=a.id)`)
+		AND NOT EXISTS (SELECT 1 FROM albums al WHERE al.artist_id=a.id)
+		AND NOT EXISTS (SELECT 1 FROM track_artists ta WHERE ta.artist_id=a.id)
+		AND NOT EXISTS (SELECT 1 FROM album_artists aa WHERE aa.artist_id=a.id)`)
 	if err != nil {
-		writeErr(w, http.StatusInternalServerError, "db_error", err.Error())
-		return
+		return nil, err
 	}
 	delGenres, err := exec(`DELETE FROM genres g WHERE NOT EXISTS (SELECT 1 FROM tracks t WHERE t.genre_id=g.id)
 		AND NOT EXISTS (SELECT 1 FROM albums al WHERE al.genre_id=g.id)
 		AND NOT EXISTS (SELECT 1 FROM movies m WHERE m.genre_id=g.id)`)
 	if err != nil {
-		writeErr(w, http.StatusInternalServerError, "db_error", err.Error())
-		return
+		return nil, err
 	}
 
 	if err = tx.Commit(ctx); err != nil {
-		writeErr(w, http.StatusInternalServerError, "db_error", err.Error())
-		return
+		return nil, err
 	}
-	writeJSON(w, http.StatusOK, map[string]int64{
+	return map[string]int64{
 		"merged_artists": mergedArtists, "merged_albums": mergedAlbums, "merged_genres": mergedGenres,
 		"deleted_albums": delAlbums, "deleted_artists": delArtists, "deleted_genres": delGenres,
-	})
+	}, nil
 }
 
 // strPtr treats "" as "clear this override" (NULL).

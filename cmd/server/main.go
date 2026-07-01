@@ -208,6 +208,16 @@ func main() {
 	jobQueue.Register(jobs.KindBPM, func(ctx context.Context, _ *jobs.Job) error {
 		return bpmAnalyzer.RunOnce(ctx)
 	})
+	jobQueue.Register(jobs.KindCleanup, func(ctx context.Context, j *jobs.Job) error {
+		counts, err := catalogStore.CleanupCatalog(ctx)
+		if err != nil {
+			return err
+		}
+		j.Note = fmt.Sprintf("слито: исп. %d, альб. %d, жанр. %d · удалено пустых: альб. %d, исп. %d, жанр. %d",
+			counts["merged_artists"], counts["merged_albums"], counts["merged_genres"],
+			counts["deleted_albums"], counts["deleted_artists"], counts["deleted_genres"])
+		return nil
+	})
 	if artistImages != nil {
 		jobQueue.Register(jobs.KindArtistImages, func(ctx context.Context, _ *jobs.Job) error {
 			return artistImages.RunOnce(ctx)

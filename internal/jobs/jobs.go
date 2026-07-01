@@ -22,6 +22,7 @@ const (
 	KindRefreshMeta  Kind = "refresh_meta"
 	KindBPM          Kind = "bpm"
 	KindArtistImages Kind = "artist_images"
+	KindCleanup      Kind = "cleanup"
 )
 
 type Status string
@@ -41,6 +42,7 @@ type Job struct {
 	Kinds      []string  `json:"kinds,omitempty"` // scan roots subset (audio/video)
 	Status     Status    `json:"status"`
 	Error      string    `json:"error,omitempty"`
+	Note       string    `json:"note,omitempty"` // runner-provided result summary
 	EnqueuedAt time.Time `json:"enqueued_at"`
 	StartedAt  time.Time `json:"started_at,omitempty"`
 	FinishedAt time.Time `json:"finished_at,omitempty"`
@@ -72,14 +74,25 @@ func NewQueue(log *slog.Logger) *Queue {
 	}
 }
 
+// Register may be called after Start (wiring happens in stages) — the worker
+// reads the map concurrently, so it is mutex-guarded.
 func (q *Queue) Register(kind Kind, r Runner) {
+	q.mu.Lock()
 	q.runners[kind] = r
+	q.mu.Unlock()
+}
+
+func (q *Queue) runner(kind Kind) (Runner, bool) {
+	q.mu.Lock()
+	defer q.mu.Unlock()
+	r, ok := q.runners[kind]
+	return r, ok
 }
 
 // Enqueue adds a job unless an identical one (kind+path) is already waiting or
 // running — double-clicking a button must not double the work.
 func (q *Queue) Enqueue(kind Kind, path string, kinds []string) (*Job, error) {
-	if _, ok := q.runners[kind]; !ok {
+	if _, ok := q.runner(kind); !ok {
 		return nil, fmt.Errorf("unknown job kind %q", kind)
 	}
 	q.mu.Lock()
@@ -192,7 +205,7 @@ func (q *Queue) pop() *Job {
 }
 
 func (q *Queue) run(ctx context.Context, j *Job) {
-	runner := q.runners[j.Kind]
+	runner, _ := q.runner(j.Kind)
 	jctx, cancel := context.WithCancel(ctx)
 	defer cancel()
 
