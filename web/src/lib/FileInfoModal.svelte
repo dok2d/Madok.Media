@@ -1,15 +1,18 @@
 <script lang="ts">
   import { createEventDispatcher } from 'svelte';
   import Modal from './Modal.svelte';
+  import { copyText } from './clipboard';
 
   export let title = 'О файле';
   export let fields: { name: string; value: string }[] = [];
 
   const dispatch = createEventDispatcher<{ close: void }>();
 
-  function copyAll() {
+  let copied: boolean | null = null; // null = untouched, false = failed
+  async function copyAll() {
     const text = fields.map((f) => `${f.name}: ${f.value}`).join('\n');
-    navigator.clipboard?.writeText(text);
+    copied = await copyText(text);
+    setTimeout(() => (copied = null), 2000);
   }
 </script>
 
@@ -27,7 +30,9 @@
     </table>
   </div>
   <svelte:fragment slot="actions">
-    <button on:click={copyAll}>Скопировать всё</button>
+    <button on:click={copyAll}>
+      {copied === true ? 'Скопировано ✓' : copied === false ? 'Не удалось' : 'Скопировать всё'}
+    </button>
     <button class="primary" on:click={() => dispatch('close')}>Закрыть</button>
   </svelte:fragment>
 </Modal>

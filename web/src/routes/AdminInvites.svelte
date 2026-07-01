@@ -1,6 +1,7 @@
 <script lang="ts">
   import { onMount } from 'svelte';
   import { api } from '../api/client';
+  import { copyText } from '../lib/clipboard';
   import { confirmModal } from '../lib/modal';
   import Icon from '../lib/Icon.svelte';
 
@@ -42,8 +43,10 @@
       error = (e as Error).message;
     }
   }
-  function copy(text: string) {
-    navigator.clipboard?.writeText(text);
+  let copiedKey = '';
+  async function copy(text: string, key = '') {
+    copiedKey = (await copyText(text)) ? key || text : '';
+    setTimeout(() => (copiedKey = ''), 2000);
   }
   // The reactive statement already runs once at init — onMount(load) doubled it.
   $: filter, load();
@@ -65,7 +68,8 @@
 
 {#if lastLink}
   <p class="link">
-    Ссылка: <code>{lastLink}</code> <button on:click={() => copy(lastLink)}>Копировать</button>
+    Ссылка: <code>{lastLink}</code>
+    <button on:click={() => copy(lastLink, 'link')}>{copiedKey === 'link' ? 'Скопировано ✓' : 'Копировать'}</button>
   </p>
 {/if}
 
@@ -74,7 +78,12 @@
   <tbody>
     {#each invites as inv (inv.id)}
       <tr>
-        <td><code>{inv.code.slice(0, 12)}…</code> <button on:click={() => copy(inv.code)}>⧉</button></td>
+        <td>
+          <code>{inv.code.slice(0, 12)}…</code>
+          <button on:click={() => copy(inv.code)} title="Скопировать код">
+            {copiedKey === inv.code ? '✓' : '⧉'}
+          </button>
+        </td>
         <td>{inv.status}</td>
         <td>{new Date(inv.expires_at).toLocaleString()}</td>
         <td

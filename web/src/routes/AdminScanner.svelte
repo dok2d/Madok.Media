@@ -149,6 +149,27 @@
   async function loadRoots() {
     roots = (await api.get<{ dirs: { name: string; path: string }[] }>('/admin/scan/browse')).dirs ?? [];
   }
+  // Full metadata refresh: a non-incremental pass over ALL media roots. Every
+  // file is re-probed (ffprobe) and its DB row is UPDATEd in place — ids,
+  // history, favorites and playlists are preserved; nothing is recreated.
+  async function refreshMeta() {
+    if (
+      !(await confirmModal(
+        'Перечитать теги всех файлов и обновить данные в базе на месте?\n' +
+          'ID треков, история, избранное и плейлисты сохраняются. Может занять время на большой библиотеке.',
+        { ok: 'Актуализировать' },
+      ))
+    )
+      return;
+    try {
+      await api.post('/admin/scan/start');
+    } catch (e) {
+      error = (e as Error).message;
+      await alertModal('Не удалось запустить: ' + (e as Error).message);
+    }
+    await loadStatus();
+  }
+
   async function start(type: 'audio' | 'video' | 'all') {
     const q: Record<string, string> = {};
     if (type !== 'all') q.type = type;
@@ -333,6 +354,12 @@
         >Сканировать видео</button
       >
       <button on:click={() => start('all')} disabled={status.is_running}>Всё</button>
+      <button
+        on:click={refreshMeta}
+        disabled={status.is_running}
+        title="Перечитать теги всех файлов и обновить базу на месте (без пересоздания)"
+        >Актуализировать метаданные</button
+      >
       <button on:click={stop} disabled={!status.is_running}>Остановить</button>
     </div>
   </div>

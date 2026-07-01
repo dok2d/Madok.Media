@@ -96,6 +96,15 @@ type streamInfo struct {
 	Disposition   disposition       `json:"disposition"`
 	Language      string            `json:"language"`
 	Tags          map[string]string `json:"tags,omitempty"`
+	SideDataList  []sideData        `json:"side_data_list,omitempty"`
+}
+
+// sideData is one stream side-data entry. Replay Gain values are integers in
+// microbels (1/100000 dB); INT32_MIN means "unknown".
+type sideData struct {
+	Type      string      `json:"side_data_type"`
+	TrackGain json.Number `json:"track_gain"`
+	AlbumGain json.Number `json:"album_gain"`
 }
 
 type disposition struct {
@@ -207,6 +216,14 @@ func ExtractAudioTags(path string) (*AudioMetadata, error) {
 	m.Album = tags["album"]
 	m.AlbumAr = tags["album_artist"]
 	m.Lyrics = tags["lyrics"]
+	if m.Lyrics == "" {
+		for k, v := range tags {
+			if strings.HasPrefix(k, "lyrics-") || k == "unsyncedlyrics" {
+				m.Lyrics = v
+				break
+			}
+		}
+	}
 
 	yearStr := tags["date"]
 	if yearStr == "" {
@@ -228,10 +245,18 @@ func ExtractAudioTags(path string) (*AudioMetadata, error) {
 	}
 	m.Genre = genre
 
-	if tn, ok := tags["tracknumber"]; ok {
+	tn := tags["tracknumber"]
+	if tn == "" {
+		tn = tags["track"] // ID3v2 (mp3) / MP4 spelling
+	}
+	if tn != "" {
 		m.TrackNo = parseTrackNumber(tn)
 	}
-	if dn, ok := tags["discnumber"]; ok {
+	dn := tags["discnumber"]
+	if dn == "" {
+		dn = tags["disc"]
+	}
+	if dn != "" {
 		m.DiscNo = parseDiscNumber(dn)
 	}
 
@@ -258,8 +283,35 @@ func ExtractAudioTags(path string) (*AudioMetadata, error) {
 			m.ReplayGainAlb = &v
 		}
 	}
+	if (m.ReplayGainTrk == nil || m.ReplayGainAlb == nil) && primaryStream != nil {
+		for _, sd := range primaryStream.SideDataList {
+			if sd.Type != "Replay Gain" {
+				continue
+			}
+			if m.ReplayGainTrk == nil {
+				if g, ok := gainFromMicrobels(sd.TrackGain); ok {
+					m.ReplayGainTrk = &g
+				}
+			}
+			if m.ReplayGainAlb == nil {
+				if g, ok := gainFromMicrobels(sd.AlbumGain); ok {
+					m.ReplayGainAlb = &g
+				}
+			}
+		}
+	}
 
 	return m, nil
+}
+
+// gainFromMicrobels converts ffprobe's Replay Gain side-data value (integer
+// microbels, 1/100000 dB) to dB. INT32_MIN marks an unknown gain.
+func gainFromMicrobels(n json.Number) (float64, bool) {
+	v, err := n.Int64()
+	if err != nil || v == -2147483648 {
+		return 0, false
+	}
+	return float64(v) / 100000.0, true
 }
 
 // ExtractEmbeddedCover returns the bytes of the first attached picture (cover

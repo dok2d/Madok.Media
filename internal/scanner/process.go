@@ -196,7 +196,8 @@ func (e *Engine) updateTrack(ctx context.Context, fi *FileInfo) error {
 		UPDATE tracks SET
 			size = $1, mtime = $2, hash_head = $3, title = $4, artist_id = $5, album_id = $6,
 			track_no = $7, disc_no = $8, year = $9, genre_id = $10,
-			duration_seconds = $11, bitrate = $12, format = $13, bpm = $14,
+			duration_seconds = $11, bitrate = $12, format = $13,
+			bpm = COALESCE($14, bpm),
 			replaygain_track = $15, replaygain_album = $16, lyrics = $17,
 			section_id = NULLIF($19,'')::uuid, updated_at = now(), deleted_at = NULL
 		WHERE path = $18 RETURNING id`,
