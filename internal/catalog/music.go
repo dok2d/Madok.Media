@@ -318,6 +318,44 @@ func (s *Store) listGenres(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]interface{}{"data": out})
 }
 
+// catalogFacets returns only the filter values that actually exist in the music
+// catalog (genres with tracks, years present, whether any track has a BPM), so
+// the UI never offers a filter that would return nothing.
+func (s *Store) catalogFacets(w http.ResponseWriter, r *http.Request) {
+	ctx := r.Context()
+	out := struct {
+		Genres []Genre `json:"genres"`
+		Years  []int   `json:"years"`
+		HasBPM bool    `json:"has_bpm"`
+	}{Genres: []Genre{}, Years: []int{}}
+
+	if rows, err := s.pool.Query(ctx, `SELECT id, name FROM genres g
+		WHERE EXISTS (SELECT 1 FROM tracks t WHERE t.genre_id = g.id AND t.section_id IS NULL AND t.deleted_at IS NULL)
+		ORDER BY name`); err == nil {
+		for rows.Next() {
+			var g Genre
+			if rows.Scan(&g.ID, &g.Name) == nil {
+				out.Genres = append(out.Genres, g)
+			}
+		}
+		rows.Close()
+	}
+	if rows, err := s.pool.Query(ctx, `SELECT DISTINCT year FROM tracks
+		WHERE year IS NOT NULL AND section_id IS NULL AND deleted_at IS NULL ORDER BY year DESC`); err == nil {
+		for rows.Next() {
+			var y int
+			if rows.Scan(&y) == nil {
+				out.Years = append(out.Years, y)
+			}
+		}
+		rows.Close()
+	}
+	_ = s.pool.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM tracks
+		WHERE bpm IS NOT NULL AND section_id IS NULL AND deleted_at IS NULL)`).Scan(&out.HasBPM)
+
+	writeJSON(w, http.StatusOK, out)
+}
+
 func (s *Store) getGenre(w http.ResponseWriter, r *http.Request) {
 	id := chi.URLParam(r, "id")
 	ctx := r.Context()

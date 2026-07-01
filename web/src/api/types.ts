@@ -95,6 +95,11 @@ export interface ArtistRef {
   name: string;
 }
 
+export interface Genre {
+  id: string;
+  name: string;
+}
+
 export interface Track {
   id: string;
   title: string;
