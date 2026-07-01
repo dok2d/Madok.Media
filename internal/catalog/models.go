@@ -8,6 +8,10 @@ type Artist struct {
 	SortName  *string   `json:"sort_name,omitempty"`
 	Bio       *string   `json:"bio,omitempty"`
 	CreatedAt time.Time `json:"created_at"`
+	// List-view extras (cards): counts + a representative album for artwork.
+	AlbumCount   int     `json:"album_count,omitempty"`
+	TrackCount   int     `json:"track_count,omitempty"`
+	CoverAlbumID *string `json:"cover_album_id,omitempty"`
 }
 
 // ArtistRef is a lightweight artist reference used in multi-artist lists.

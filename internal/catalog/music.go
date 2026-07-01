@@ -39,6 +39,15 @@ func (s *Store) listArtists(w http.ResponseWriter, r *http.Request) {
 		args = append(args, p.q)
 		where += fmt.Sprintf(" AND search_tsv @@ plainto_tsquery('russian', $%d)", len(args))
 	}
+	// Alphabet strip: single letter, or '#' for names starting with anything else.
+	if v := r.URL.Query().Get("letter"); v != "" && len([]rune(v)) == 1 {
+		if v == "#" {
+			where += ` AND upper(left(coalesce(nullif(sort_name,''), name), 1)) !~ '[A-ZА-ЯЁ]'`
+		} else {
+			args = append(args, strings.ToUpper(v))
+			where += fmt.Sprintf(` AND upper(left(coalesce(nullif(sort_name,''), name), 1)) = $%d`, len(args))
+		}
+	}
 	where += catalogArtistFilter
 
 	var total int64
@@ -48,7 +57,13 @@ func (s *Store) listArtists(w http.ResponseWriter, r *http.Request) {
 	}
 
 	args = append(args, p.limit, p.offset)
-	q := fmt.Sprintf(`SELECT id, name, sort_name, bio, created_at FROM artists %s
+	// Card extras per row: album/track counts and the newest album for artwork —
+	// each is an index probe on idx_albums_artist / idx_tracks_artist.
+	q := fmt.Sprintf(`SELECT id, name, sort_name, bio, created_at,
+			(SELECT count(*) FROM albums al WHERE al.artist_id = artists.id),
+			(SELECT count(*) FROM tracks t WHERE t.artist_id = artists.id AND t.deleted_at IS NULL AND t.section_id IS NULL),
+			(SELECT al.id FROM albums al WHERE al.artist_id = artists.id ORDER BY al.year DESC NULLS LAST, al.created_at DESC LIMIT 1)
+		FROM artists %s
 		ORDER BY %s %s NULLS LAST LIMIT $%d OFFSET $%d`, where, p.sortBy, p.order, len(args)-1, len(args))
 	rows, err := s.pool.Query(ctx, q, args...)
 	if err != nil {
@@ -60,11 +75,16 @@ func (s *Store) listArtists(w http.ResponseWriter, r *http.Request) {
 	out := []Artist{}
 	for rows.Next() {
 		var a Artist
-		if err := rows.Scan(&a.ID, &a.Name, &a.SortName, &a.Bio, &a.CreatedAt); err != nil {
+		if err := rows.Scan(&a.ID, &a.Name, &a.SortName, &a.Bio, &a.CreatedAt,
+			&a.AlbumCount, &a.TrackCount, &a.CoverAlbumID); err != nil {
 			writeErr(w, http.StatusInternalServerError, "db_error", err.Error())
 			return
 		}
 		out = append(out, a)
+	}
+	if err := rows.Err(); err != nil {
+		writeErr(w, http.StatusInternalServerError, "db_error", err.Error())
+		return
 	}
 	writeJSON(w, http.StatusOK, listResponse(out, total, p))
 }
@@ -139,6 +159,14 @@ func (s *Store) listAlbums(w http.ResponseWriter, r *http.Request) {
 	if p.q != "" {
 		args = append(args, p.q)
 		where += fmt.Sprintf(" AND al.search_tsv @@ plainto_tsquery('russian', $%d)", len(args))
+	}
+	if v := q.Get("letter"); v != "" && len([]rune(v)) == 1 {
+		if v == "#" {
+			where += ` AND upper(left(al.title, 1)) !~ '[A-ZА-ЯЁ]'`
+		} else {
+			args = append(args, strings.ToUpper(v))
+			where += fmt.Sprintf(` AND upper(left(al.title, 1)) = $%d`, len(args))
+		}
 	}
 	where += catalogAlbumFilter
 

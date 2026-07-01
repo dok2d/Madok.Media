@@ -4,23 +4,30 @@
   import type { ListResponse, Album, Genre } from '../api/types';
   import Pager from '../lib/Pager.svelte';
   import AlbumCard from '../lib/AlbumCard.svelte';
+  import AlphabetBar from '../lib/AlphabetBar.svelte';
+  import Icon from '../lib/Icon.svelte';
 
   const LIMIT = 60;
   let albums: Album[] = [];
   let page = 0;
   let total = 0;
   let error = '';
-  let loading = false;
+  let loading = true;
+  let reqSeq = 0; // out-of-order response guard
 
+  let q = '';
   let sort = 'title';
   let order = 'asc';
   let genre = '';
   let year = '';
+  let letter = '';
+  let debounce: ReturnType<typeof setTimeout>;
   // Data-driven filter options only.
   let genres: Genre[] = [];
   let years: number[] = [];
 
   async function load() {
+    const my = ++reqSeq;
     loading = true;
     try {
       const res = await api.get<ListResponse<Album>>('/albums', {
@@ -28,22 +35,45 @@
         offset: page * LIMIT,
         sort,
         order,
+        q,
+        letter,
         genre_id: genre,
         year_from: year,
         year_to: year,
       });
+      if (my !== reqSeq) return;
       albums = res.data ?? [];
       total = res.total ?? 0;
     } catch (e) {
-      error = (e as Error).message;
+      if (my === reqSeq) error = (e as Error).message;
     } finally {
-      loading = false;
+      if (my === reqSeq) loading = false;
     }
   }
   function apply() {
     page = 0;
     load();
   }
+  function onSearch() {
+    clearTimeout(debounce);
+    debounce = setTimeout(apply, 300);
+  }
+  function toggleOrder() {
+    order = order === 'asc' ? 'desc' : 'asc';
+    apply();
+  }
+  function onLetter(e: CustomEvent<string>) {
+    letter = e.detail;
+    apply();
+  }
+  function resetFilters() {
+    q = '';
+    genre = '';
+    year = '';
+    letter = '';
+    apply();
+  }
+  $: hasFilters = !!(q || genre || year || letter);
   function onPage(e: CustomEvent<number>) {
     page = e.detail;
     load();
@@ -62,40 +92,58 @@
 </script>
 
 <div class="head">
-  <h1>Альбомы</h1>
+  <h1>Альбомы {#if total}<span class="count">{total}</span>{/if}</h1>
   <div class="filters">
-    <select bind:value={sort} on:change={apply}>
+    <input type="search" placeholder="Поиск альбома" bind:value={q} on:input={onSearch} />
+    <select bind:value={sort} on:change={apply} aria-label="Сортировка">
       <option value="title">По названию</option>
       <option value="year">По году</option>
       <option value="recently_added">Недавно добавленные</option>
     </select>
-    <select bind:value={order} on:change={apply}>
-      <option value="asc">↑</option>
-      <option value="desc">↓</option>
-    </select>
+    <button
+      class="ord"
+      on:click={toggleOrder}
+      title={order === 'asc' ? 'По возрастанию' : 'По убыванию'}
+      aria-label="Направление сортировки"
+    >
+      <Icon name={order === 'asc' ? 'arrow-up' : 'arrow-down'} size={14} />
+    </button>
     {#if genres.length}
-      <select bind:value={genre} on:change={apply}>
+      <select bind:value={genre} on:change={apply} aria-label="Жанр">
         <option value="">Все жанры</option>
         {#each genres as g (g.id)}<option value={g.id}>{g.name}</option>{/each}
       </select>
     {/if}
     {#if years.length}
-      <select bind:value={year} on:change={apply}>
+      <select bind:value={year} on:change={apply} aria-label="Год">
         <option value="">Все годы</option>
         {#each years as y (y)}<option value={String(y)}>{y}</option>{/each}
       </select>
     {/if}
+    {#if hasFilters}
+      <button class="reset" on:click={resetFilters}><Icon name="x" size={13} /> Сбросить</button>
+    {/if}
   </div>
 </div>
-{#if error}<p class="err">{error}</p>{/if}
-{#if !loading && !albums.length}
-  <p class="muted">Ничего не найдено.</p>
+
+{#if sort === 'title'}
+  <AlphabetBar value={letter} on:change={onLetter} />
 {/if}
-<div class="grid">
-  {#each albums as a (a.id)}
-    <AlbumCard id={a.id} title={a.title} artistId={a.artist_id} artistName={a.artist_name} artists={a.artists} year={a.year} />
-  {/each}
-</div>
+
+{#if error}<p class="err">{error}</p>{/if}
+{#if loading && !albums.length}
+  <div class="grid">
+    {#each Array(12) as _, i (i)}<div class="skeleton"></div>{/each}
+  </div>
+{:else if !albums.length}
+  <p class="muted">Ничего не найдено.</p>
+{:else}
+  <div class="grid">
+    {#each albums as a (a.id)}
+      <AlbumCard id={a.id} title={a.title} artistId={a.artist_id} artistName={a.artist_name} artists={a.artists} year={a.year} />
+    {/each}
+  </div>
+{/if}
 <Pager {page} limit={LIMIT} {total} on:page={onPage} />
 
 <style>
@@ -106,21 +154,57 @@
     flex-wrap: wrap;
     gap: 0.5rem;
   }
+  .head h1 {
+    margin-bottom: var(--space-2);
+  }
+  .count {
+    font-size: var(--fs-sm);
+    font-weight: 400;
+    color: var(--text-secondary);
+    margin-left: 0.35rem;
+  }
   .filters {
     display: flex;
     gap: 0.5rem;
     align-items: center;
     flex-wrap: wrap;
   }
-  .err {
-    color: var(--danger);
+  .filters input[type='search'] {
+    min-width: 11rem;
   }
-  .muted {
+  .ord {
+    display: inline-flex;
+    align-items: center;
+    padding: 0.45rem;
+  }
+  .reset {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.25rem;
     color: var(--text-secondary);
+    background: none;
+    border: none;
+    font-size: var(--fs-sm);
+  }
+  .reset:hover {
+    color: var(--danger);
   }
   .grid {
     display: grid;
-    grid-template-columns: repeat(auto-fill, minmax(160px, 1fr));
+    grid-template-columns: repeat(auto-fill, minmax(var(--tile), 1fr));
     gap: 1rem;
+    margin-top: var(--space-3);
+  }
+  .skeleton {
+    aspect-ratio: 1 / 1;
+    border-radius: var(--radius-md);
+    background: linear-gradient(100deg, var(--bg-secondary) 40%, var(--bg-elevated) 50%, var(--bg-secondary) 60%);
+    background-size: 200% 100%;
+    animation: shimmer 1.2s infinite;
+  }
+  @keyframes shimmer {
+    to {
+      background-position: -200% 0;
+    }
   }
 </style>

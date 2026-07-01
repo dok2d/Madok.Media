@@ -133,6 +133,9 @@ export interface Artist {
   name: string;
   sort_name?: string;
   bio?: string;
+  album_count?: number;
+  track_count?: number;
+  cover_album_id?: string;
 }
 
 export interface Movie {
