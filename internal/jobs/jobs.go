@@ -23,6 +23,7 @@ const (
 	KindBPM          Kind = "bpm"
 	KindArtistImages Kind = "artist_images"
 	KindCleanup      Kind = "cleanup"
+	KindEnrich       Kind = "enrich" // external metadata recognition (MusicBrainz/TMDB)
 )
 
 type Status string

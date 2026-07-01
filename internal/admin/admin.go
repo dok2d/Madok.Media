@@ -100,29 +100,39 @@ type UnidentifiedTrack struct {
 	Title   string  `json:"title"`
 	Artist  *string `json:"artist"`
 	Album   *string `json:"album"`
+	Genre   *string `json:"genre"`
 	Year    *int    `json:"year"`
 	AlbumID *string `json:"album_id"`
 }
 
-func (s *Store) listUnidentified(ctx context.Context, limit, offset int) ([]UnidentifiedTrack, error) {
+func (s *Store) listUnidentified(ctx context.Context, limit, offset int, q string) ([]UnidentifiedTrack, int64, error) {
+	where := `WHERE t.is_identified = false AND t.deleted_at IS NULL
+		AND ($1 = '' OR t.path ILIKE '%' || $1 || '%' OR t.title ILIKE '%' || $1 || '%')`
+	var total int64
+	if err := s.pool.QueryRow(ctx, `SELECT count(*) FROM tracks t `+where, q).Scan(&total); err != nil {
+		return nil, 0, err
+	}
 	rows, err := s.pool.Query(ctx, `
-		SELECT t.id, t.path, t.title, ar.name, al.title, t.year, t.album_id
-		FROM tracks t LEFT JOIN artists ar ON ar.id=t.artist_id LEFT JOIN albums al ON al.id=t.album_id
-		WHERE t.is_identified = false AND t.deleted_at IS NULL
-		ORDER BY t.created_at DESC LIMIT $1 OFFSET $2`, limit, offset)
+		SELECT t.id, t.path, t.title, ar.name, al.title, g.name, t.year, t.album_id
+		FROM tracks t
+		LEFT JOIN artists ar ON ar.id=t.artist_id
+		LEFT JOIN albums al ON al.id=t.album_id
+		LEFT JOIN genres g ON g.id=t.genre_id
+		`+where+`
+		ORDER BY t.path LIMIT $2 OFFSET $3`, q, limit, offset)
 	if err != nil {
-		return nil, err
+		return nil, 0, err
 	}
 	defer rows.Close()
 	out := []UnidentifiedTrack{}
 	for rows.Next() {
 		var u UnidentifiedTrack
-		if err := rows.Scan(&u.ID, &u.Path, &u.Title, &u.Artist, &u.Album, &u.Year, &u.AlbumID); err != nil {
-			return nil, err
+		if err := rows.Scan(&u.ID, &u.Path, &u.Title, &u.Artist, &u.Album, &u.Genre, &u.Year, &u.AlbumID); err != nil {
+			return nil, 0, err
 		}
 		out = append(out, u)
 	}
-	return out, rows.Err()
+	return out, total, rows.Err()
 }
 
 // TrackEdit holds the editable fields for a manual tag fix.

@@ -67,12 +67,12 @@ func (s *Store) handleUnidentified(w http.ResponseWriter, r *http.Request) {
 		limit = 50
 	}
 	offset, _ := strconv.Atoi(r.URL.Query().Get("offset"))
-	out, err := s.listUnidentified(r.Context(), limit, offset)
+	out, total, err := s.listUnidentified(r.Context(), limit, offset, r.URL.Query().Get("q"))
 	if err != nil {
 		writeErr(w, http.StatusInternalServerError, "db_error", err.Error())
 		return
 	}
-	writeJSON(w, http.StatusOK, map[string]interface{}{"data": out})
+	writeJSON(w, http.StatusOK, map[string]interface{}{"data": out, "total": total})
 }
 
 func (s *Store) handlePatchTrack(w http.ResponseWriter, r *http.Request) {

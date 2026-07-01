@@ -226,6 +226,9 @@ func main() {
 	jobQueue.Start(cleanupCtx)
 	if cfg.MetadataEnabled && coverStore != nil {
 		enricher := metadata.NewEnricher(appDB.Pool(), log, coverStore, cfg.TMDBAPIKey, cfg.TagBackupDir)
+		jobQueue.Register(jobs.KindEnrich, func(ctx context.Context, _ *jobs.Job) error {
+			return enricher.RunOnce(ctx)
+		})
 		go runMetadataLoop(cleanupCtx, log, cfg.MetadataInterval, bpmAnalyzer, enricher, artistImages)
 	}
 	// Admin: on-demand BPM recalculation (fills tracks with NULL bpm) + progress,
