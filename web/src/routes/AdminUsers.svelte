@@ -4,6 +4,7 @@
   import { confirmModal, alertModal } from '../lib/modal';
   import { user } from '../stores/auth';
   import type { User } from '../api/types';
+  import Icon from '../lib/Icon.svelte';
 
   let users: User[] = [];
   let error = '';
@@ -66,7 +67,7 @@
 </script>
 
 <h1>Пользователи</h1>
-<p><a href="#/admin">← Дашборд</a></p>
+<p><a href="#/admin"><Icon name="arrow-left" size={14} /> Дашборд</a></p>
 {#if error}<p class="err">{error}</p>{/if}
 
 <form class="new" on:submit|preventDefault={create}>

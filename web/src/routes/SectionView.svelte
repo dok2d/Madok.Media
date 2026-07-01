@@ -5,6 +5,7 @@
   import TrackList from '../lib/TrackList.svelte';
   import { audioTracksOf } from '../lib/medianode';
   import { engine } from '../audio/engine';
+  import Icon from '../lib/Icon.svelte';
 
   export let params: { id?: string } = {};
 
@@ -53,7 +54,7 @@
   <h1>{content.title}</h1>
 
   {#if activeGroup}
-    <button class="link" on:click={() => (activeGroup = null)}>← Все папки</button>
+    <button class="link" on:click={() => (activeGroup = null)}><Icon name="arrow-left" size={14} /> Все папки</button>
     <h2>{activeGroup.title}</h2>
   {/if}
 
@@ -61,14 +62,14 @@
     <p class="muted">В этом разделе пока пусто.</p>
   {:else if asTrackList}
     <div class="actions">
-      <button class="primary" on:click={() => engine.playQueue(levelAudio, 0)}>▶ Воспроизвести</button>
+      <button class="primary" on:click={() => engine.playQueue(levelAudio, 0)}><Icon name="play" size={14} /> Воспроизвести</button>
       <button on:click={() => engine.appendToQueue(levelAudio)}>В очередь</button>
     </div>
     <TrackList tracks={levelAudio} />
   {:else}
     {#if levelAudio.length}
       <div class="actions">
-        <button class="primary" on:click={() => engine.playQueue(levelAudio, 0)}>▶ Воспроизвести</button>
+        <button class="primary" on:click={() => engine.playQueue(levelAudio, 0)}><Icon name="play" size={14} /> Воспроизвести</button>
         <button on:click={() => engine.appendToQueue(levelAudio)}>В очередь</button>
       </div>
     {/if}

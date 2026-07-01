@@ -55,6 +55,9 @@ class AudioEngine {
   private eventID: string | null = null; // active listening_events id
   private lastReport = 0; // ms timestamp of last 5s report
   private pendingSeek = 0; // seek target applied once metadata loads (resume)
+  private loadSeq = 0; // guards loadActive against out-of-order URL resolutions
+  private lastResumeQueue: Track[] | null = null; // queue ref of the last resume PUT
+  private lastResumePut = 0; // ms timestamp of the last resume PUT
 
   // attach wires the persistent primary <audio> (from Player.svelte) plus an
   // internal secondary element. Safe to call once.
@@ -84,7 +87,10 @@ class AudioEngine {
     const flush = () => {
       const s = get(player);
       if (s.radio) return; // don't persist a live stream as a resumable queue
-      if (this.eventID) completeListening(this.eventID, s.position, true);
+      if (this.eventID) {
+        completeListening(this.eventID, s.position, true);
+        this.eventID = null; // closed — don't PATCH/complete it again after return
+      }
       if (s.queue.length > 0) putAudioResume(s.queue, s.activeIndex, s.position, true);
     };
     window.addEventListener('beforeunload', flush);
@@ -93,8 +99,15 @@ class AudioEngine {
         flush();
       } else if (get(player).isPlaying && !get(player).radio) {
         // Came back to the foreground (TV wake / tab focus): the context may have
-        // been suspended and the element paused — bring both back.
+        // been suspended and the element paused — bring both back. flush() closed
+        // the listening event on hide, so open a fresh one for the remainder.
         void this.resumePlayback();
+        const t = currentTrack();
+        if (t && !this.eventID) {
+          startListening(t.id)
+            .then((id) => (this.eventID = id))
+            .catch(() => {});
+        }
       }
     });
 
@@ -175,7 +188,19 @@ class AudioEngine {
   // follower drives no audio, so this only updates the UI. Broadcasting is
   // guarded to leaders, so setting the store here can't echo.
   applyRemoteState(state: unknown): void {
-    if (state && typeof state === 'object') player.set(state as PlayerState);
+    if (!state || typeof state !== 'object') return;
+    const st = state as PlayerState & { __noqueue?: boolean };
+    if (st.__noqueue) {
+      // Position-only tick: the leader omitted the unchanged queue to keep the
+      // 400 ms broadcasts small; keep the follower's mirrored copy.
+      player.update((cur) => {
+        const merged = { ...st, queue: cur.queue, originalQueue: cur.originalQueue };
+        delete (merged as { __noqueue?: boolean }).__noqueue;
+        return merged as PlayerState;
+      });
+    } else {
+      player.set(st as PlayerState);
+    }
   }
 
   // initCrosstab decides leadership and, on the leader, broadcasts state changes
@@ -184,10 +209,20 @@ class AudioEngine {
     let latest: PlayerState | null = null;
     let lastSent = 0;
     let pending: ReturnType<typeof setTimeout> | null = null;
+    let sentQueue: Track[] | null = null;
+    let sentOrig: Track[] | null = null;
     const flush = () => {
       lastSent = Date.now();
       pending = null;
-      if (latest) crosstab.broadcastState(latest);
+      if (!latest) return;
+      if (latest.queue === sentQueue && latest.originalQueue === sentOrig) {
+        // Queue unchanged since the last broadcast: send a light position tick.
+        crosstab.broadcastState({ ...latest, queue: [], originalQueue: [], __noqueue: true });
+      } else {
+        sentQueue = latest.queue;
+        sentOrig = latest.originalQueue;
+        crosstab.broadcastState(latest);
+      }
     };
     const leader = await crosstab.init({
       applyCommand: (cmd, args) => this.applyCommand(cmd, args),
@@ -223,7 +258,7 @@ class AudioEngine {
         ...s,
         queue: r.queue,
         originalQueue: r.queue,
-        activeIndex: r.active_index >= 0 ? r.active_index : 0,
+        activeIndex: r.active_index >= 0 && r.active_index < r.queue.length ? r.active_index : 0,
       }));
       await this.loadActive(false);
     } catch {
@@ -480,8 +515,14 @@ class AudioEngine {
   async play(): Promise<void> {
     if (this.forwardIfFollower('play', [])) return;
     if (get(player).radio) {
+      const r = get(player).radio!;
+      if (!this.radioEl || !this.radioEl.src) {
+        // Leader takeover mirrored a radio state without a live element — rebuild.
+        await this.playRadio(r.id, r.name, r.url);
+        return;
+      }
       try {
-        await this.radioEl?.play();
+        await this.radioEl.play();
         player.update((s) => ({ ...s, isPlaying: true }));
       } catch {
         /* gesture required */
@@ -518,12 +559,14 @@ class AudioEngine {
       player.update((s) => ({ ...s, isPlaying: false }));
       return;
     }
+    this.cancelCrossfade();
     this.activeDeck()?.el.pause();
     player.update((s) => ({ ...s, isPlaying: false }));
   }
 
   seek(seconds: number): void {
     if (this.forwardIfFollower('seek', [seconds])) return;
+    this.cancelCrossfade(); // seeking away from the tail aborts the hand-off
     const d = this.activeDeck();
     if (d) d.el.currentTime = Math.max(0, seconds);
   }
@@ -576,11 +619,8 @@ class AudioEngine {
 
   toggleMute(): void {
     if (this.forwardIfFollower('toggleMute', [])) return;
-    const s = get(player);
     player.update((st) => ({ ...st, muted: !st.muted }));
-    if (this.master && this.ctx) {
-      this.master.gain.value = s.muted ? masterGain(s.volume) : 0;
-    }
+    this.applyVolume(get(player).volume);
     this.applyRadioVolume();
   }
 
@@ -691,6 +731,29 @@ class AudioEngine {
 
   // ── Internals ─────────────────────────────────────────────────────
 
+  // cancelCrossfade aborts a crossfade in progress: silences the incoming idle
+  // deck and restores the active deck's ReplayGain, so pause/seek/next during
+  // the window never leaves two decks audible or the active deck ramped to 0.
+  private cancelCrossfade(): void {
+    if (!this.crossfading) return;
+    this.crossfading = false;
+    const idle = this.idleDeck();
+    idle?.el.pause();
+    if (!this.ctx) return;
+    const now = this.ctx.currentTime;
+    if (idle) {
+      idle.gain.gain.cancelScheduledValues(now);
+      idle.gain.gain.value = 0;
+    }
+    const act = this.activeDeck();
+    if (act) {
+      act.gain.gain.cancelScheduledValues(now);
+      const s = get(player);
+      const t = s.queue[s.activeIndex];
+      act.gain.gain.value = t ? replayGainLinear(t, s.replayGainMode) : 1;
+    }
+  }
+
   private async loadActive(autoplay: boolean): Promise<void> {
     // Finalize the previous track's listening event before switching.
     if (this.eventID) {
@@ -698,16 +761,23 @@ class AudioEngine {
       this.eventID = null;
     }
     this.ensureGraph();
+    this.cancelCrossfade(); // manual jump during a hand-off: silence the idle deck
+    this.idleDeck()?.el.pause();
     const t = currentTrack();
     if (!t) return;
     const deck = this.activeDeck();
+    const my = ++this.loadSeq;
     const url = await this.resolveURL(t.id);
+    // A newer load started while we awaited the URL (rapid next/prev): drop this
+    // one, otherwise the late response would put the WRONG track on the deck.
+    if (my !== this.loadSeq) return;
     deck.el.src = url;
     deck.el.load();
     this.applyReplayGain();
     this.updateMediaSession(t);
     this.refreshLiked(t.id);
     this.prefetched = -1;
+    this.lastResumeQueue = null; // force the next resume PUT to carry the new index
     player.update((s) => ({ ...s, position: 0 }));
     if (autoplay) await this.play();
   }
@@ -718,7 +788,8 @@ class AudioEngine {
   }
 
   private applyVolume(v: number): void {
-    if (this.master) this.master.gain.value = masterGain(v);
+    // Muted state lives in the same gain so a graph built while muted is silent.
+    if (this.master) this.master.gain.value = get(player).muted ? 0 : masterGain(v);
   }
 
   private applyEq(userEq: number[], v: number): void {
@@ -751,13 +822,23 @@ class AudioEngine {
     if (get(player).radio) return; // live stream: no prefetch/history/resume
     this.maybePrefetch(pos, el.duration);
 
-    // Every ~5s: report progress + persist resume state (SPEC §13).
+    // Every ~5s: report progress; persist resume state less eagerly — the PUT
+    // carries the whole queue (can be thousands of tracks), so send it only when
+    // the queue actually changed, else at a relaxed 15s cadence for position.
+    // Exact position is still flushed on hide/unload.
     const nowMs = Date.now();
     if (nowMs - this.lastReport >= 5000) {
       this.lastReport = nowMs;
       const s = get(player);
       if (this.eventID) progressListening(this.eventID, pos);
-      if (s.queue.length > 0) putAudioResume(s.queue, s.activeIndex, pos);
+      if (
+        s.queue.length > 0 &&
+        (s.queue !== this.lastResumeQueue || nowMs - this.lastResumePut >= 15000)
+      ) {
+        this.lastResumeQueue = s.queue;
+        this.lastResumePut = nowMs;
+        putAudioResume(s.queue, s.activeIndex, pos);
+      }
     }
   }
 
@@ -846,6 +927,12 @@ class AudioEngine {
 
   // swapToIdle promotes the prefetched idle deck to active without reloading.
   private swapToIdle(index: number): void {
+    // Rotate history: the outgoing track's event completes here, the incoming
+    // track opens its own — otherwise gapless albums scrobble as one long track.
+    if (this.eventID) {
+      completeListening(this.eventID, get(player).position);
+      this.eventID = null;
+    }
     const old = this.activeDeck();
     old.el.pause();
     this.active = 1 - this.active;
@@ -870,6 +957,9 @@ class AudioEngine {
     if (t) {
       this.updateMediaSession(t);
       void this.refreshLiked(t.id);
+      startListening(t.id)
+        .then((id) => (this.eventID = id))
+        .catch(() => {});
     }
   }
 

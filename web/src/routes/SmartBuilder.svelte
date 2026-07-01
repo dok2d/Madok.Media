@@ -3,6 +3,7 @@
   import { api } from '../api/client';
   import type { Track } from '../api/types';
   import TrackList from '../lib/TrackList.svelte';
+  import Icon from '../lib/Icon.svelte';
 
   // Field definitions: allowed operators and value kind.
   const FIELDS: Record<string, { label: string; ops: string[]; kind: 'num' | 'range' | 'bool' | 'list' }> = {
@@ -101,7 +102,7 @@
   }
 </script>
 
-<h1>🪄 Smart-плейлист</h1>
+<h1><Icon name="sparkles" size={18} /> Smart-плейлист</h1>
 {#if error}<p class="err">{error}</p>{/if}
 
 <div class="card form">
@@ -133,7 +134,7 @@
       {:else}
         <input type="number" bind:value={c.v} />
       {/if}
-      <button class="x" on:click={() => removeCond(i)} aria-label="Удалить">✕</button>
+      <button class="x" on:click={() => removeCond(i)} aria-label="Удалить"><Icon name="trash" size={16} /></button>
     </div>
   {/each}
   <button on:click={addCond}>+ Условие</button>

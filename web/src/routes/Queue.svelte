@@ -2,6 +2,7 @@
   import { player } from '../stores/player';
   import { engine } from '../audio/engine';
   import ArtistLinks from '../lib/ArtistLinks.svelte';
+  import Icon from '../lib/Icon.svelte';
 
   // Pointer-based drag reorder — works with mouse cursor AND touch.
   let dragIndex = -1;
@@ -62,7 +63,7 @@
           </td>
           <td class="cov">
             <button class="covbtn" title="Воспроизвести" on:click={() => engine.setActiveIndex(i)}>
-              {#if i === $player.activeIndex}<span class="ph">▶</span>
+              {#if i === $player.activeIndex}<span class="ph"><Icon name="play" size={16} /></span>
               {:else if t.album_id}<img src={`/api/v1/covers/${t.album_id}?size=128`} alt="" loading="lazy" />
               {:else}<span class="ph">{i + 1}</span>{/if}
             </button>
@@ -76,7 +77,7 @@
           </td>
           <td class="muted dur">{fmt(t.duration_seconds)}</td>
           <td class="actions">
-            <button class="link" title="Убрать из очереди" on:click={() => engine.removeAt(i)}>✕</button>
+            <button class="link" title="Убрать из очереди" on:click={() => engine.removeAt(i)}><Icon name="trash" size={16} /></button>
           </td>
         </tr>
       {/each}

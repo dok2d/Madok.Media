@@ -6,6 +6,7 @@
   import { engine } from '../audio/engine';
   import TrackList from '../lib/TrackList.svelte';
   import AlbumCard from '../lib/AlbumCard.svelte';
+  import Icon from '../lib/Icon.svelte';
   import { confirmModal, promptModal } from '../lib/modal';
   import { user } from '../stores/auth';
 
@@ -50,7 +51,7 @@
   <h1>{genre.name}</h1>
   <div class="actions">
     <button class="primary" on:click={() => engine.playQueue(tracks, 0)} disabled={!tracks.length}
-      >▶ Воспроизвести всё</button
+      ><Icon name="play" size={14} /> Воспроизвести всё</button
     >
     {#if isAdmin}
       <button on:click={rename}>Переименовать</button>

@@ -4,6 +4,7 @@
   import { api } from '../api/client';
   import type { Series } from '../api/types';
   import EditModal from '../lib/EditModal.svelte';
+  import Icon from '../lib/Icon.svelte';
   import { confirmModal } from '../lib/modal';
   import { user } from '../stores/auth';
 
@@ -111,7 +112,7 @@
   {#each seasons as s (s.number)}
     <div class="season">
       <button class="season-head" on:click={() => toggleSeason(s.number)}>
-        {openSeason === s.number ? '▾' : '▸'} Сезон {s.number}
+        <Icon name={openSeason === s.number ? 'chevron-down' : 'chevron-right'} size={14} /> Сезон {s.number}
       </button>
       {#if openSeason === s.number && episodes[s.number]}
         <ul>

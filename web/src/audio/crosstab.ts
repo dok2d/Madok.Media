@@ -36,6 +36,7 @@ const tabId = `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 
 let bc: BroadcastChannel | null = null;
 let handlers: CrosstabHandlers | null = null;
 let leader = true; // optimistic; init() may demote us
+let established = false; // true once the hello window passed (we may greet newcomers)
 let leaderId = tabId;
 let lastLeaderBeat = 0;
 let heartbeatTimer: ReturnType<typeof setInterval> | null = null;
@@ -77,8 +78,12 @@ function stopHeartbeat() {
 function onMessage(m: Msg) {
   switch (m.type) {
     case 'hello':
-      // A newcomer arrived; if we're the leader, greet it with the current state.
-      if (leader && handlers) post({ type: 'welcome', from: tabId, state: handlers.getSnapshot() });
+      // A newcomer arrived; if we're an ESTABLISHED leader, greet it with the
+      // current state. Tabs still inside their own hello window stay silent —
+      // otherwise two simultaneously-opened tabs welcome (and demote) each
+      // other, leaving zero leaders until the timeout election.
+      if (leader && established && handlers)
+        post({ type: 'welcome', from: tabId, state: handlers.getSnapshot() });
       break;
     case 'welcome':
       // An existing leader answered — become a follower and adopt its state.
@@ -133,7 +138,9 @@ export function init(h: CrosstabHandlers): Promise<boolean> {
   post({ type: 'hello', from: tabId });
   return new Promise((resolve) => {
     setTimeout(() => {
-      // If nobody welcomed us, we're the leader.
+      // If nobody welcomed us, we're the leader. Simultaneous openers may both
+      // claim here; the lower-id heartbeat rule converges them to one.
+      established = true;
       if (leader) startHeartbeat();
       resolve(leader);
     }, HELLO_WAIT_MS);

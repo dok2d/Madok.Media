@@ -1,6 +1,7 @@
 <script lang="ts">
   import { onMount } from 'svelte';
   import { api } from '../api/client';
+  import Icon from '../lib/Icon.svelte';
 
   interface UT {
     id: string;
@@ -33,7 +34,7 @@
 </script>
 
 <h1>Не опознанные треки</h1>
-<p><a href="#/admin">← Дашборд</a></p>
+<p><a href="#/admin"><Icon name="arrow-left" size={14} /> Дашборд</a></p>
 {#if error}<p class="err">{error}</p>{/if}
 {#if tracks.length === 0}
   <p class="muted">Все треки опознаны.</p>

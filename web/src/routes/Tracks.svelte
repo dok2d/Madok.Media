@@ -6,6 +6,7 @@
   import { engine } from '../audio/engine';
   import TrackList from '../lib/TrackList.svelte';
   import Pager from '../lib/Pager.svelte';
+  import Icon from '../lib/Icon.svelte';
   import { parseQuery, buildHash } from '../lib/url';
 
   const LIMIT = 100;
@@ -99,7 +100,7 @@
       <input type="number" placeholder="BPM до" bind:value={bpmTo} on:change={apply} />
     {/if}
     <button class="primary" on:click={() => engine.playQueue(tracks, 0)} disabled={!tracks.length}
-      >▶ Всё</button
+      ><Icon name="play" size={14} /> Всё</button
     >
   </div>
 </div>

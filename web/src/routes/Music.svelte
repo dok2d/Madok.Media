@@ -6,6 +6,7 @@
   import AlbumCard from '../lib/AlbumCard.svelte';
   import MediaRow from '../lib/MediaRow.svelte';
   import { tracksToNodes } from '../lib/medianode';
+  import Icon from '../lib/Icon.svelte';
 
   interface GenreBlock {
     id: string;
@@ -92,7 +93,7 @@
         style={podCover ? `background-image:url('/api/v1/covers/${podCover}?size=512')` : ''}
         class:gradient={!podCover}
       >
-        <span class="badge">★ Плейлист дня</span>
+        <span class="badge"><Icon name="star" size={14} /> Плейлист дня</span>
       </div>
       <span class="cap">Плейлист дня</span>
     </a>
@@ -205,7 +206,7 @@
     padding: 0.5rem;
   }
   .pod .art.gradient {
-    background-image: linear-gradient(135deg, var(--accent), #7c3aed);
+    background-image: linear-gradient(135deg, var(--accent-active), var(--accent));
   }
   .pod .badge {
     font-size: 0.8rem;

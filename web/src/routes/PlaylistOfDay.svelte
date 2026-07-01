@@ -4,6 +4,7 @@
   import type { Track } from '../api/types';
   import { engine } from '../audio/engine';
   import TrackList from '../lib/TrackList.svelte';
+  import Icon from '../lib/Icon.svelte';
 
   let tracks: Track[] = [];
   let error = '';
@@ -23,7 +24,7 @@
 
 {#if tracks.length}
   <div class="actions">
-    <button class="primary" on:click={() => engine.playQueue(tracks, 0)}>▶ Воспроизвести</button>
+    <button class="primary" on:click={() => engine.playQueue(tracks, 0)}><Icon name="play" size={14} /> Воспроизвести</button>
     <button on:click={() => engine.appendToQueue(tracks)}>В очередь</button>
   </div>
   <TrackList {tracks} />

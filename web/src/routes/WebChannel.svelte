@@ -4,6 +4,7 @@
   import type { ListResponse, Movie } from '../api/types';
   import Pager from '../lib/Pager.svelte';
   import VideoCard from '../lib/VideoCard.svelte';
+  import Icon from '../lib/Icon.svelte';
 
   export let params: { channel?: string } = {};
   $: channel = decodeURIComponent(params.channel ?? '');
@@ -41,7 +42,7 @@
   onMount(load);
 </script>
 
-<p><a href="#/video/web">← Каналы</a></p>
+<p><a href="#/video/web"><Icon name="arrow-left" size={14} /> Каналы</a></p>
 <div class="head">
   <h1>{channel}</h1>
   <div class="views">
@@ -67,7 +68,7 @@
               {#if v.poster_path}
                 <img src={`/api/v1/covers/${v.id}?size=512`} alt="" loading="lazy" />
               {:else}
-                <span class="ph">▶</span>
+                <span class="ph"><Icon name="play" size={18} /></span>
               {/if}
             </a>
           </td>

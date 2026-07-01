@@ -5,6 +5,7 @@
   import type { Section } from '../api/types';
   import TreeNode from '../lib/TreeNode.svelte';
   import MetaEditor from '../lib/MetaEditor.svelte';
+  import Icon from '../lib/Icon.svelte';
 
   let editingPath = ''; // when set, the meta editor modal is open for this folder
 
@@ -240,7 +241,7 @@
 </script>
 
 <h1>Сканер</h1>
-<p><a href="#/admin">← Дашборд</a></p>
+<p><a href="#/admin"><Icon name="arrow-left" size={14} /> Дашборд</a></p>
 {#if error}<p class="err">{error}</p>{/if}
 
 {#if status}
@@ -273,12 +274,12 @@
             <table class="counts">
               <tbody>
                 <tr>
-                  <td>♪ Аудио</td>
+                  <td><Icon name="music" size={14} /> Аудио</td>
                   <td>{dirInfo.audio_indexed} / {dirInfo.audio_files}</td>
                   <td class="muted">добавлено / на диске</td>
                 </tr>
                 <tr>
-                  <td>🎬 Видео</td>
+                  <td><Icon name="film" size={14} /> Видео</td>
                   <td>{dirInfo.video_indexed} / {dirInfo.video_files}</td>
                   <td class="muted">добавлено / на диске</td>
                 </tr>

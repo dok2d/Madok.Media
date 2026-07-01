@@ -2,6 +2,7 @@
   import { onMount } from 'svelte';
   import { api } from '../api/client';
   import { confirmModal } from '../lib/modal';
+  import Icon from '../lib/Icon.svelte';
 
   interface Invite {
     id: string;
@@ -49,7 +50,7 @@
 </script>
 
 <h1>Инвайты</h1>
-<p><a href="#/admin">← Дашборд</a></p>
+<p><a href="#/admin"><Icon name="arrow-left" size={14} /> Дашборд</a></p>
 {#if error}<p class="err">{error}</p>{/if}
 
 <div class="bar">

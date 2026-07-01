@@ -6,6 +6,7 @@
   import type { Album, Track } from '../api/types';
   import { engine } from '../audio/engine';
   import TrackList from '../lib/TrackList.svelte';
+  import Icon from '../lib/Icon.svelte';
   import EditModal from '../lib/EditModal.svelte';
   import ArtistLinks from '../lib/ArtistLinks.svelte';
   import { user } from '../stores/auth';
@@ -108,10 +109,10 @@
       </p>
       <div class="actions">
         <button class="primary" on:click={() => engine.playQueue(tracks, 0)} disabled={!tracks.length}
-          >▶ Воспроизвести</button
+          ><Icon name="play" size={14} /> Воспроизвести</button
         >
         <div class="plwrap">
-          <button on:click={togglePlMenu} disabled={!tracks.length}>Ещё ▾</button>
+          <button on:click={togglePlMenu} disabled={!tracks.length}>Ещё <Icon name="chevron-down" size={14} /></button>
           {#if showPlMenu}
             <div class="plmenu card" use:clickOutside={() => (showPlMenu = false)}>
               <button on:click={() => { engine.appendToQueue(tracks); showPlMenu = false; }}>В очередь</button>

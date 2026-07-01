@@ -3,6 +3,7 @@
   import { api } from '../api/client';
   import type { Section } from '../api/types';
   import { confirmModal, alertModal } from '../lib/modal';
+  import Icon from '../lib/Icon.svelte';
 
   let sections: Section[] = [];
   let error = '';
@@ -109,7 +110,7 @@
 </script>
 
 <h1>Разделы</h1>
-<p><a href="#/admin">← Дашборд</a></p>
+<p><a href="#/admin"><Icon name="arrow-left" size={14} /> Дашборд</a></p>
 <p class="muted">
   Разделы группируют контент в МУЗЫКЕ и ВИДЕО. Папки назначаются разделам в
   <a href="#/admin/scanner">Сканере</a> (древо). Разделы с включённой отметкой «Показывать на

@@ -5,6 +5,7 @@
   import { engine } from '../audio/engine';
   import TrackList from '../lib/TrackList.svelte';
   import Pager from '../lib/Pager.svelte';
+  import Icon from '../lib/Icon.svelte';
 
   const LIMIT = 100;
   let tracks: Track[] = [];
@@ -40,7 +41,7 @@
 {#if error}<p class="err">{error}</p>{/if}
 <div class="bar">
   <button class="primary" on:click={() => engine.playQueue(tracks, 0)} disabled={!tracks.length}
-    >▶ Воспроизвести всё</button
+    ><Icon name="play" size={14} /> Воспроизвести всё</button
   >
   <button on:click={() => engine.appendToQueue(tracks)} disabled={!tracks.length}>В очередь</button>
 </div>
