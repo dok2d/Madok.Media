@@ -16,7 +16,13 @@ import (
 // (audiobooks/podcasts/clips) are excluded from the catalog and shown only in
 // their own section.
 const catalogAlbumFilter = ` AND EXISTS (SELECT 1 FROM tracks t WHERE t.album_id = al.id AND t.section_id IS NULL AND t.deleted_at IS NULL)`
-const catalogArtistFilter = ` AND EXISTS (SELECT 1 FROM tracks t WHERE t.section_id IS NULL AND t.deleted_at IS NULL AND (t.artist_id = artists.id OR EXISTS (SELECT 1 FROM track_artists ta WHERE ta.artist_id = artists.id AND ta.track_id = t.id)))`
+
+// Two independent, index-friendly EXISTS OR'd at the top level (idx_tracks_artist
+// and idx_track_artists_artist), instead of the old single EXISTS whose inner
+// (t.artist_id=… OR EXISTS …) disjunction blocked index use and forced a
+// correlated per-artist scan of tracks — the root cause of the slow Artists page.
+// Covers both the direct primary link and multi-artist credits.
+const catalogArtistFilter = ` AND (EXISTS (SELECT 1 FROM tracks t WHERE t.artist_id = artists.id AND t.section_id IS NULL AND t.deleted_at IS NULL) OR EXISTS (SELECT 1 FROM track_artists ta JOIN tracks t ON t.id = ta.track_id WHERE ta.artist_id = artists.id AND t.section_id IS NULL AND t.deleted_at IS NULL))`
 
 var artistSort = map[string]string{"name": "sort_name", "recently_added": "created_at", "": "sort_name"}
 var albumSort = map[string]string{"title": "title", "year": "year", "recently_added": "created_at", "": "title"}

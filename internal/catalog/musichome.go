@@ -2,6 +2,7 @@ package catalog
 
 import (
 	"context"
+	"encoding/json"
 	"net/http"
 )
 
@@ -142,25 +143,47 @@ func (s *Store) topGenres(ctx context.Context, uid string) ([]string, []genreHom
 	}
 
 	ids := make([]string, 0, len(ranked))
-	blocks := make([]genreHomeBlock, 0, len(ranked))
 	for _, g := range ranked {
 		ids = append(ids, g.id)
-		albRows, err := s.pool.Query(ctx, `
-			SELECT al.id, al.title, al.artist_id, ar.name, al.year, al.genre_id, al.cover_path, al.description, al.created_at,
-				`+albumArtistsAgg+`
+	}
+	if len(ids) == 0 {
+		return ids, nil
+	}
+
+	// One windowed query for the top albums of ALL ranked genres, instead of a
+	// per-genre query loop (was up to 8 round-trips).
+	albRows, err := s.pool.Query(ctx, `
+		SELECT id, title, artist_id, artist_name, year, genre_id, cover_path, description, created_at, aj FROM (
+			SELECT al.id, al.title, al.artist_id, ar.name AS artist_name, al.year, al.genre_id,
+				al.cover_path, al.description, al.created_at, `+albumArtistsAgg+` AS aj,
+				row_number() OVER (PARTITION BY al.genre_id ORDER BY al.created_at DESC, al.title) AS rn
 			FROM albums al LEFT JOIN artists ar ON ar.id = al.artist_id
-			WHERE al.genre_id = $1 AND EXISTS (SELECT 1 FROM tracks t WHERE t.album_id = al.id AND t.section_id IS NULL AND t.deleted_at IS NULL)
-			ORDER BY al.created_at DESC, al.title
-			LIMIT $2`, g.id, albumsPerGenre)
-		if err != nil {
+			WHERE al.genre_id = ANY($1::uuid[])
+			  AND EXISTS (SELECT 1 FROM tracks t WHERE t.album_id = al.id AND t.section_id IS NULL AND t.deleted_at IS NULL)
+		) x WHERE rn <= $2 ORDER BY genre_id, rn`, ids, albumsPerGenre)
+	if err != nil {
+		return ids, nil
+	}
+	byGenre := map[string][]Album{}
+	for albRows.Next() {
+		var a Album
+		var artistsJSON []byte
+		if albRows.Scan(&a.ID, &a.Title, &a.ArtistID, &a.ArtistName, &a.Year, &a.GenreID,
+			&a.CoverPath, &a.Description, &a.CreatedAt, &artistsJSON) != nil {
 			continue
 		}
-		albums, _ := scanAlbums(albRows)
-		albRows.Close()
-		if len(albums) == 0 {
-			continue
+		_ = json.Unmarshal(artistsJSON, &a.Artists)
+		if a.GenreID != nil {
+			byGenre[*a.GenreID] = append(byGenre[*a.GenreID], a)
 		}
-		blocks = append(blocks, genreHomeBlock{ID: g.id, Name: g.name, Albums: albums})
+	}
+	albRows.Close()
+
+	blocks := make([]genreHomeBlock, 0, len(ranked))
+	for _, g := range ranked { // preserve ranked order
+		if albums := byGenre[g.id]; len(albums) > 0 {
+			blocks = append(blocks, genreHomeBlock{ID: g.id, Name: g.name, Albums: albums})
+		}
 	}
 	return ids, blocks
 }

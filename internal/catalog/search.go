@@ -96,7 +96,7 @@ func (s *Store) searchVideoContainers(ctx context.Context, q string, limit int) 
 func (s *Store) searchArtists(ctx context.Context, q string, limit int) ([]Artist, error) {
 	rows, err := s.pool.Query(ctx, `
 		SELECT id, name, sort_name, bio, created_at FROM artists, plainto_tsquery('russian', $1) AS query
-		WHERE search_tsv @@ query AND EXISTS (SELECT 1 FROM tracks t WHERE t.section_id IS NULL AND t.deleted_at IS NULL AND (t.artist_id = artists.id OR EXISTS (SELECT 1 FROM track_artists ta WHERE ta.artist_id = artists.id AND ta.track_id = t.id))) ORDER BY ts_rank(search_tsv, query) DESC LIMIT $2`, q, limit)
+		WHERE search_tsv @@ query`+catalogArtistFilter+` ORDER BY ts_rank(search_tsv, query) DESC LIMIT $2`, q, limit)
 	if err != nil {
 		return nil, err
 	}
