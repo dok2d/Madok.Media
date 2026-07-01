@@ -25,9 +25,8 @@ type Dashboard struct {
 	Users            int64 `json:"users"`
 	ActiveWeek       int64 `json:"active_users_week"`
 	Tracks           int64 `json:"tracks"`
-	Movies           int64 `json:"movies"`
-	Series           int64 `json:"series"`
-	Episodes         int64 `json:"episodes"`
+	Videos           int64 `json:"videos"`       // unified model: video_item rows
+	VideoGroups      int64 `json:"video_groups"` // video_container: series/seasons/channels
 	FailedFiles      int64 `json:"failed_files"`
 	PendingScrobbles int64 `json:"pending_scrobbles"`
 	Unidentified     int64 `json:"unidentified"`
@@ -35,18 +34,19 @@ type Dashboard struct {
 
 func (s *Store) dashboard(ctx context.Context) (*Dashboard, error) {
 	var d Dashboard
+	// Video lives in the unified video_item/video_container tables now; the legacy
+	// movies/series/episodes tables were drained (migration 000031) and would read 0.
 	err := s.pool.QueryRow(ctx, `
 		SELECT
 			(SELECT count(*) FROM users),
 			(SELECT count(DISTINCT user_id) FROM sessions WHERE last_seen_at > now() - interval '7 days'),
 			(SELECT count(*) FROM tracks WHERE deleted_at IS NULL),
-			(SELECT count(*) FROM movies WHERE deleted_at IS NULL),
-			(SELECT count(*) FROM series),
-			(SELECT count(*) FROM episodes WHERE deleted_at IS NULL),
+			(SELECT count(*) FROM video_item WHERE deleted_at IS NULL),
+			(SELECT count(*) FROM video_container),
 			(SELECT count(*) FROM failed_files WHERE ignored = false),
 			(SELECT count(*) FROM lastfm_pending_scrobbles WHERE failed = false),
 			(SELECT count(*) FROM tracks WHERE is_identified = false AND deleted_at IS NULL)
-	`).Scan(&d.Users, &d.ActiveWeek, &d.Tracks, &d.Movies, &d.Series, &d.Episodes, &d.FailedFiles, &d.PendingScrobbles, &d.Unidentified)
+	`).Scan(&d.Users, &d.ActiveWeek, &d.Tracks, &d.Videos, &d.VideoGroups, &d.FailedFiles, &d.PendingScrobbles, &d.Unidentified)
 	if err != nil {
 		return nil, err
 	}

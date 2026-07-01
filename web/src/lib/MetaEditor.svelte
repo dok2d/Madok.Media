@@ -9,7 +9,7 @@
 
   interface Item {
     id: string;
-    kind: 'track' | 'movie' | 'episode';
+    kind: 'track' | 'item';
     path: string;
     title: string;
     artist: string;
@@ -73,14 +73,12 @@
         track_no: Number(it.track_no) || 0,
         disc_no: Number(it.disc_no) || 0,
       });
-    } else if (it.kind === 'movie') {
-      await api.put(`/admin/movies/${it.id}`, {
+    } else {
+      await api.put(`/admin/items/${it.id}`, {
         title: it.title,
         year: Number(it.year) || 0,
         description: it.description,
       });
-    } else {
-      await api.put(`/admin/episodes/${it.id}`, { title: it.title, description: it.description });
     }
   }
 
@@ -99,12 +97,9 @@
   function play(it: Item) {
     if (it.kind === 'track') {
       void engine.playQueue([{ id: it.id, title: it.title, artist_name: it.artist } as Track], 0);
-    } else if (it.kind === 'movie') {
-      dispatch('close');
-      push('/video/movies/' + it.id);
     } else {
       dispatch('close');
-      push('/video/episodes/' + it.id);
+      push('/video/items/' + it.id);
     }
   }
 </script>
@@ -153,9 +148,7 @@
                 <input class="num" bind:value={it.track_no} type="number" placeholder="№" />
                 <input class="num" bind:value={it.disc_no} type="number" placeholder="Диск" />
               {:else}
-                {#if it.kind === 'movie'}
-                  <input class="num" bind:value={it.year} type="number" placeholder="Год" />
-                {/if}
+                <input class="num" bind:value={it.year} type="number" placeholder="Год" />
                 <input bind:value={it.description} placeholder="Описание" />
               {/if}
               <span class="kind muted">{it.kind}</span>

@@ -212,20 +212,26 @@ func (s *Store) trackPaths(ctx context.Context, sectionID string) (map[string]st
 	return out, nil
 }
 
-// groupNameForPath returns the first directory segment of path below its nearest
-// matching base, or "" if the file sits directly in a base / matches none.
+// groupNameForPath returns the name of the folder that directly contains the
+// file (its immediate parent directory). This groups one card per audio folder
+// (audiobook/podcast) regardless of whether the admin assigned the PARENT
+// collection folder or each book's own folder to the section — the previous
+// "first segment below the base" rule produced a flat mess ("каша") when the
+// book folder itself was the assigned base. Returns "" only for a file not under
+// any assigned base (defensive; shouldn't happen for a section's own tracks).
 func groupNameForPath(p string, bases []string) string {
 	p = path.Clean(strings.ReplaceAll(p, "\\", "/"))
+	under := false
 	for _, b := range bases {
-		if strings.HasPrefix(p, b+"/") {
-			rest := p[len(b)+1:]
-			if i := strings.IndexByte(rest, '/'); i >= 0 {
-				return rest[:i]
-			}
-			return "" // directly under the base dir
+		if p == b || strings.HasPrefix(p, b+"/") {
+			under = true
+			break
 		}
 	}
-	return ""
+	if !under {
+		return ""
+	}
+	return path.Base(path.Dir(p)) // immediate containing folder name
 }
 
 // ── Admin: section CRUD ────────────────────────────────────────────

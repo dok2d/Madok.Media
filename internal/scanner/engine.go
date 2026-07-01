@@ -312,8 +312,10 @@ func escapeLike(s string) string {
 // and \ escaped so real folder names (e.g. "Urusei_Yatsura") match literally.
 const escapedDirPrefix = `replace(replace(replace(sd.path, '\', '\\'), '%', '\%'), '_', '\_') || '/%' ESCAPE '\'`
 
-// catalogTables holds the path-bearing media tables (all have deleted_at).
-var catalogTables = []string{"tracks", "movies", "episodes"}
+// catalogTables holds the path-bearing media tables (all have deleted_at + path).
+// Unified model: audio in tracks, all video in video_item (legacy movies/episodes
+// were drained by migration 000031 and would only add zeros / miss real rows).
+var catalogTables = []string{"tracks", "video_item"}
 
 // CountUnderPath returns how many active catalog rows have a file under dir
 // (the dir itself or any nested path). Restricted to media roots.
@@ -339,7 +341,7 @@ func (e *Engine) CountUnderPath(ctx context.Context, dir string) (int, error) {
 // CatalogItem is an editable catalog row under a directory (for the meta editor).
 type CatalogItem struct {
 	ID          string `json:"id"`
-	Kind        string `json:"kind"` // track | movie | episode
+	Kind        string `json:"kind"` // track | item
 	Path        string `json:"path"`
 	Title       string `json:"title"`
 	Artist      string `json:"artist"`
@@ -386,37 +388,21 @@ func (e *Engine) ItemsUnderPath(ctx context.Context, dir string) ([]CatalogItem,
 	}
 	trk.Close()
 
-	mov, err := e.pool.Query(ctx, `
+	vid, err := e.pool.Query(ctx, `
 		SELECT id, path, title, COALESCE(year,0), COALESCE(description,'')
-		FROM movies WHERE deleted_at IS NULL AND (path=$1 OR path LIKE $2 ESCAPE '\') ORDER BY path`, p, like)
+		FROM video_item WHERE deleted_at IS NULL AND (path=$1 OR path LIKE $2 ESCAPE '\') ORDER BY path`, p, like)
 	if err != nil {
 		return nil, err
 	}
-	for mov.Next() {
-		it := CatalogItem{Kind: "movie"}
-		if err := mov.Scan(&it.ID, &it.Path, &it.Title, &it.Year, &it.Description); err != nil {
-			mov.Close()
+	for vid.Next() {
+		it := CatalogItem{Kind: "item"}
+		if err := vid.Scan(&it.ID, &it.Path, &it.Title, &it.Year, &it.Description); err != nil {
+			vid.Close()
 			return nil, err
 		}
 		out = append(out, it)
 	}
-	mov.Close()
-
-	ep, err := e.pool.Query(ctx, `
-		SELECT id, path, title, COALESCE(description,'')
-		FROM episodes WHERE deleted_at IS NULL AND (path=$1 OR path LIKE $2 ESCAPE '\') ORDER BY path`, p, like)
-	if err != nil {
-		return nil, err
-	}
-	for ep.Next() {
-		it := CatalogItem{Kind: "episode"}
-		if err := ep.Scan(&it.ID, &it.Path, &it.Title, &it.Description); err != nil {
-			ep.Close()
-			return nil, err
-		}
-		out = append(out, it)
-	}
-	ep.Close()
+	vid.Close()
 
 	return out, nil
 }
@@ -445,6 +431,8 @@ func (e *Engine) PurgeUnderPath(ctx context.Context, dir string, hard bool) (int
 		}
 		total += tag.RowsAffected()
 	}
+	// Video containers left empty by removed items would otherwise linger.
+	e.cleanOrphanContainers(ctx)
 	e.log.Info("purged catalog under path", "path", p, "hard", hard, "rows", total)
 	return total, nil
 }

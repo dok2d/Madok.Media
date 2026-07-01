@@ -4,6 +4,11 @@
   export let href: string | undefined = undefined;
   export let cover: string | undefined = undefined;
   export let onClick: (() => void) | undefined = undefined;
+
+  // Fall back to the placeholder if the cover 404s (e.g. a video item whose
+  // poster wasn't generated) instead of showing a broken-image icon.
+  let broken = false;
+  $: if (cover) broken = false; // reset when the cover changes
 </script>
 
 <svelte:element
@@ -14,8 +19,8 @@
   role={href ? undefined : 'button'}
 >
   <div class="cover">
-    {#if cover}
-      <img src={cover} alt="" loading="lazy" />
+    {#if cover && !broken}
+      <img src={cover} alt="" loading="lazy" on:error={() => (broken = true)} />
     {:else}
       <div class="placeholder">♪</div>
     {/if}

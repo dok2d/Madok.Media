@@ -7,9 +7,8 @@
     users: number;
     active_users_week: number;
     tracks: number;
-    movies: number;
-    series: number;
-    episodes: number;
+    videos: number;
+    video_groups: number;
     failed_files: number;
     pending_scrobbles: number;
     unidentified: number;
@@ -28,9 +27,8 @@
     ['users', 'Пользователей'],
     ['active_users_week', 'Активных за неделю'],
     ['tracks', 'Треков'],
-    ['movies', 'Фильмов'],
-    ['series', 'Сериалов'],
-    ['episodes', 'Эпизодов'],
+    ['videos', 'Видео'],
+    ['video_groups', 'Видео-групп'],
     ['failed_files', 'Failed-файлов'],
     ['unidentified', 'Не опознано'],
     ['pending_scrobbles', 'Pending скроблов'],
