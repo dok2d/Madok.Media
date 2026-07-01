@@ -23,6 +23,7 @@ import (
 	"github.com/dok/madok-media/internal/db"
 	"github.com/dok/madok-media/internal/handler"
 	"github.com/dok/madok-media/internal/history"
+	"github.com/dok/madok-media/internal/jobs"
 	"github.com/dok/madok-media/internal/lastfm"
 	"github.com/dok/madok-media/internal/logging"
 	"github.com/dok/madok-media/internal/metadata"
@@ -200,6 +201,19 @@ func main() {
 	if coverStore != nil {
 		artistImages = metadata.NewArtistImages(appDB.Pool(), log, coverStore)
 	}
+
+	// Admin job queue: serialized maintenance work (scan / metadata refresh per
+	// directory, BPM, artist images) with per-job cancellation.
+	jobQueue := jobs.NewQueue(log)
+	jobQueue.Register(jobs.KindBPM, func(ctx context.Context, _ *jobs.Job) error {
+		return bpmAnalyzer.RunOnce(ctx)
+	})
+	if artistImages != nil {
+		jobQueue.Register(jobs.KindArtistImages, func(ctx context.Context, _ *jobs.Job) error {
+			return artistImages.RunOnce(ctx)
+		})
+	}
+	jobQueue.Start(cleanupCtx)
 	if cfg.MetadataEnabled && coverStore != nil {
 		enricher := metadata.NewEnricher(appDB.Pool(), log, coverStore, cfg.TMDBAPIKey, cfg.TagBackupDir)
 		go runMetadataLoop(cleanupCtx, log, cfg.MetadataInterval, bpmAnalyzer, enricher, artistImages)
@@ -214,6 +228,36 @@ func main() {
 			w.Header().Set("Content-Type", "application/json")
 			_ = json.NewEncoder(w).Encode(map[string]bool{"started": started})
 		})
+		// Admin job queue: enqueue / list / cancel maintenance jobs.
+		r.Post("/api/v1/admin/jobs", func(w http.ResponseWriter, req *http.Request) {
+			var body struct {
+				Kind  string   `json:"kind"`
+				Path  string   `json:"path"`
+				Kinds []string `json:"kinds"`
+			}
+			if err := json.NewDecoder(req.Body).Decode(&body); err != nil {
+				http.Error(w, `{"error":{"code":"bad_request","message":"invalid json"}}`, http.StatusBadRequest)
+				return
+			}
+			j, err := jobQueue.Enqueue(jobs.Kind(body.Kind), body.Path, body.Kinds)
+			if err != nil {
+				http.Error(w, `{"error":{"code":"bad_request","message":"`+err.Error()+`"}}`, http.StatusBadRequest)
+				return
+			}
+			w.Header().Set("Content-Type", "application/json")
+			w.WriteHeader(http.StatusAccepted)
+			_ = json.NewEncoder(w).Encode(j)
+		})
+		r.Get("/api/v1/admin/jobs", func(w http.ResponseWriter, req *http.Request) {
+			w.Header().Set("Content-Type", "application/json")
+			_ = json.NewEncoder(w).Encode(jobQueue.Snapshot())
+		})
+		r.Delete("/api/v1/admin/jobs/{id}", func(w http.ResponseWriter, req *http.Request) {
+			ok := jobQueue.Cancel(chi.URLParam(req, "id"))
+			w.Header().Set("Content-Type", "application/json")
+			_ = json.NewEncoder(w).Encode(map[string]bool{"cancelled": ok})
+		})
+
 		// Admin: on-demand artist-image fetch pass (Deezer → cover cache).
 		r.Post("/api/v1/admin/artist-images/run", func(w http.ResponseWriter, req *http.Request) {
 			started := artistImages != nil
@@ -275,6 +319,17 @@ func main() {
 			engine.SetCoverSink(coverStore) // extract embedded album art on scan
 		}
 		catalogStore.SetReindexer(engine) // dir→section changes re-parse in place
+		// Scan / metadata-refresh jobs: a full (non-incremental) pass re-probes
+		// every file and rewrites its row in place, so "refresh metadata" for a
+		// directory is a full scan scoped to that path.
+		scanRunner := func(ctx context.Context, j *jobs.Job) error {
+			if j.Path != "" && !engine.UnderAnyRoot(j.Path) {
+				return fmt.Errorf("path is outside the media roots")
+			}
+			return engine.RunScan(ctx, scanner.ScanOpts{Incremental: false, Kinds: j.Kinds, Path: j.Path})
+		}
+		jobQueue.Register(jobs.KindScan, scanRunner)
+		jobQueue.Register(jobs.KindRefreshMeta, scanRunner)
 		scannerHandler := scanner.NewHandler(engine, log)
 		router.Group(func(r chi.Router) {
 			r.Use(authHandler.RequireAuth)
