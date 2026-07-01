@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { location, push } from 'svelte-spa-router';
+  import { location } from 'svelte-spa-router';
   import { user } from '../../stores/auth';
   import Sidebar from '../Sidebar.svelte';
   import Player from '../Player.svelte';
@@ -34,7 +34,6 @@
     <button class="icon" on:click={() => (drawer = true)} aria-label="Меню">☰</button>
     <a class="logo" href="#/music">Madok</a>
     <span class="spacer"></span>
-    <button class="icon" on:click={() => push('/search')} aria-label="Поиск">🔍</button>
     <a class="prof" href="#/profile" aria-label="Профиль">
       {#if $user}<Avatar userId={$user.id} username={$user.username} hasAvatar={$user.has_avatar} size={30} />{/if}
     </a>

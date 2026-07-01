@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { querystring } from 'svelte-spa-router';
+  import { querystring, push } from 'svelte-spa-router';
   import { api } from '../api/client';
   import type { Track, Album, Artist, Movie, Series } from '../api/types';
   import ArtistLinks from '../lib/ArtistLinks.svelte';
@@ -44,10 +44,25 @@
       error = (e as Error).message;
     }
   }
+
+  // Self-sufficient search field (the mobile shell has no search box).
+  let input = '';
+  $: input = q;
+  let debounce: ReturnType<typeof setTimeout>;
+  function onInput() {
+    clearTimeout(debounce);
+    debounce = setTimeout(() => {
+      const t = input.trim();
+      push('/search' + (t ? '?q=' + encodeURIComponent(t) : ''));
+    }, 300);
+  }
+  $: hasResults = Object.values(results).some((v) => (v as unknown[])?.length);
 </script>
 
-<h1>Поиск: {q}</h1>
+<h1>Поиск</h1>
+<input class="searchbox" type="search" placeholder="Что ищем?" bind:value={input} on:input={onInput} />
 {#if error}<p class="err">{error}</p>{/if}
+{#if q && !hasResults && !error}<p class="muted">По запросу «{q}» ничего не найдено.</p>{/if}
 
 {#if results.artists?.length}
   <h2>Исполнители</h2>
@@ -100,6 +115,10 @@
 {/if}
 
 <style>
+  .searchbox {
+    width: min(480px, 100%);
+    margin-bottom: 1rem;
+  }
   .err {
     color: var(--danger);
   }

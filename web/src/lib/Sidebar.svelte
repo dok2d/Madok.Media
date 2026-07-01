@@ -36,9 +36,8 @@
   ];
 
   function toItems(domain: 'music' | 'video', secs: Section[]): Item[] {
-    return secs
-      .filter((s) => !s.is_builtin) // builtin Series already has a base link
-      .map((s) => ({ href: `#/${domain}/sections/${s.id}`, label: s.name }));
+    // All content lives in custom sections now (no built-in sections remain).
+    return secs.map((s) => ({ href: `#/${domain}/sections/${s.id}`, label: s.name }));
   }
 
   onMount(async () => {

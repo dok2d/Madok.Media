@@ -169,11 +169,22 @@
     margin-bottom: 1rem;
     align-items: flex-end;
   }
+  @media (max-width: 600px) {
+    .header {
+      flex-direction: column;
+      align-items: flex-start;
+    }
+    .cover {
+      width: 120px;
+      height: 120px;
+    }
+  }
   .cover {
     width: 160px;
     height: 160px;
     border-radius: 8px;
     object-fit: cover;
+    flex: 0 0 auto;
   }
   .actions {
     display: flex;

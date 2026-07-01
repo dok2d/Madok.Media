@@ -122,6 +122,12 @@
     align-items: flex-start;
     gap: 1rem;
   }
+  @media (max-width: 600px) {
+    .header {
+      flex-direction: column-reverse;
+      align-items: flex-start;
+    }
+  }
   .meta {
     flex: 1;
     min-width: 0;

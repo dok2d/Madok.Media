@@ -222,6 +222,24 @@
     display: flex;
     gap: 0.5rem;
     margin: 1rem 0;
+    flex-wrap: wrap;
+  }
+  .create input {
+    flex: 1;
+    min-width: 10rem;
+  }
+  /* Make the "🪄 Smart" link look and sit like the sibling buttons. */
+  .create .btn {
+    display: inline-flex;
+    align-items: center;
+    padding: 0.4rem 0.8rem;
+    border-radius: 6px;
+    background: var(--bg-secondary);
+    color: var(--text-primary);
+    text-decoration: none;
+  }
+  .create .btn:hover {
+    color: var(--accent);
   }
   .import {
     display: flex;
