@@ -79,9 +79,23 @@ export async function request<T>(path: string, opts: Options = {}): Promise<T> {
   return data as T;
 }
 
+// In-flight GET coalescing: concurrent identical GETs share one request. This
+// shrinks the request burst on page load (e.g. Sidebar and Music both fetching
+// /sections), so a neighbouring tab's reload is less likely to starve an audio
+// stream of a connection (HTTP/1.1's per-origin limit). Safe: GETs are read-only.
+const inflightGets = new Map<string, Promise<unknown>>();
+
 export const api = {
-  get: <T>(path: string, query?: Options['query'], redirectOn401 = true) =>
-    request<T>(path, { method: 'GET', query, redirectOn401 }),
+  get: <T>(path: string, query?: Options['query'], redirectOn401 = true): Promise<T> => {
+    const key = buildURL(path, query);
+    const existing = inflightGets.get(key);
+    if (existing) return existing as Promise<T>;
+    const p = request<T>(path, { method: 'GET', query, redirectOn401 }).finally(() =>
+      inflightGets.delete(key),
+    );
+    inflightGets.set(key, p);
+    return p as Promise<T>;
+  },
   post: <T>(path: string, body?: unknown) => request<T>(path, { method: 'POST', body }),
   put: <T>(path: string, body?: unknown) => request<T>(path, { method: 'PUT', body }),
   // download triggers a browser file download (attachment) for the given API path.
