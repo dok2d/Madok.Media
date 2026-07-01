@@ -34,3 +34,17 @@ export function playAudioLeaf(levelLeaves: MediaNode[], node: MediaNode): void {
 export function audioTracksOf(leaves: MediaNode[]): Track[] {
   return leaves.filter((n) => n.kind === 'leaf' && n.media === 'audio' && n.track).map((n) => n.track as Track);
 }
+
+// Wrap plain Track rows (from /sections/recent-played, /favorites, etc.) as audio
+// leaf nodes so they render and play through the unified MediaRow/MediaGrid.
+export function tracksToNodes(tracks: Track[]): MediaNode[] {
+  return tracks.map((t) => ({
+    kind: 'leaf' as const,
+    id: t.id,
+    title: t.title,
+    subtitle: t.artist_name,
+    cover: t.album_id,
+    media: 'audio' as const,
+    track: t,
+  }));
+}

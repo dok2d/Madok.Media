@@ -1,10 +1,11 @@
 <script lang="ts">
   import { onMount } from 'svelte';
   import { api } from '../api/client';
-  import type { Track, Album, Section, HomeBlock } from '../api/types';
+  import type { Track, Album, Section, HomeBlock, MediaNode } from '../api/types';
   import Section_ from '../lib/Section.svelte';
   import AlbumCard from '../lib/AlbumCard.svelte';
   import MediaRow from '../lib/MediaRow.svelte';
+  import { tracksToNodes } from '../lib/medianode';
 
   interface GenreBlock {
     id: string;
@@ -17,6 +18,20 @@
   let homeSections: HomeBlock[] = [];
   let sections: Section[] = [];
   let recentAlbums: Album[] = [];
+  // Extra "feed" rows built from existing endpoints (shown only when non-empty).
+  let recentPlayed: MediaNode[] = [];
+  let mostPlayed: MediaNode[] = [];
+  let favorites: MediaNode[] = [];
+  let discover: MediaNode[] = [];
+
+  async function tracksRow(path: string, query?: Record<string, string | number>): Promise<MediaNode[]> {
+    try {
+      const data = (await api.get<{ data: Track[] }>(path, query)).data ?? [];
+      return tracksToNodes(data);
+    } catch {
+      return [];
+    }
+  }
 
   onMount(async () => {
     try {
@@ -44,6 +59,13 @@
     } catch {
       sections = [];
     }
+    // Personalised / discovery rows from existing endpoints.
+    [recentPlayed, mostPlayed, favorites, discover] = await Promise.all([
+      tracksRow('/sections/recent-played', { limit: 18 }),
+      tracksRow('/sections/most-played', { limit: 18 }),
+      tracksRow('/favorites/tracks', { limit: 18 }),
+      tracksRow('/sections/random', { limit: 18 }),
+    ]);
   });
 
   // The day's playlist is shown as a single tile; its artwork is the first
@@ -77,8 +99,15 @@
   </div>
 {/if}
 
+{#if recentPlayed.length}
+  <MediaRow title="Недавно слушали" nodes={recentPlayed} />
+{/if}
+{#if favorites.length}
+  <MediaRow title="Избранное" nodes={favorites} href="#/favorites" />
+{/if}
+
 {#if recentAlbums.length}
-  <Section_ title="Недавно добавленные">
+  <Section_ title="Недавно добавленные" href="#/music/albums">
     {#each recentAlbums as a (a.id)}
       <div class="albumwrap">
         <AlbumCard
@@ -94,8 +123,12 @@
   </Section_>
 {/if}
 
+{#if mostPlayed.length}
+  <MediaRow title="Часто слушаете" nodes={mostPlayed} />
+{/if}
+
 {#each genres as g (g.id)}
-  <Section_ title={g.name}>
+  <Section_ title={g.name} href={'#/music/genres/' + g.id}>
     {#each g.albums as a (a.id)}
       <div class="albumwrap">
         <AlbumCard
@@ -115,7 +148,11 @@
   <MediaRow title={hs.section.name} nodes={hs.nodes} href={'#/music/sections/' + hs.section.id} />
 {/each}
 
-{#if !genres.length && !recentAlbums.length && !playlistOfDay.length && !homeSections.length}
+{#if discover.length}
+  <MediaRow title="Открыть новое" nodes={discover} />
+{/if}
+
+{#if !genres.length && !recentAlbums.length && !playlistOfDay.length && !homeSections.length && !recentPlayed.length && !favorites.length}
   <p class="muted">
     Каталог музыки пуст. Добавьте аудио в Сканере — здесь появятся подборки по вашим жанрам и недавние
     альбомы.

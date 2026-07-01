@@ -17,7 +17,7 @@
     content_type: 'generic',
     auto_advance: false,
     shuffle: false,
-    show_on_home: false,
+    show_on_home: true, // new sections appear on their domain home by default (opt-out)
     position: 0,
   });
   let form: Partial<Section> = blank();

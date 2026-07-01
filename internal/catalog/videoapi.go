@@ -105,12 +105,44 @@ func (s *Store) videoHome(w http.ResponseWriter, r *http.Request) {
 		rows.Close()
 	}
 
-	// Optional per-section rows (only sections that opted into the home page).
-	// "recent" is a unified node row like any other (item leaves).
+	// "Continue watching": items with a saved position that isn't near the end.
+	uid := userID(r)
+	cont := s.videoItemRows(ctx, `
+		SELECT vi.id, vi.container_id, vi.title, vi.ordinal, vi.year, vi.duration_seconds, vi.poster_path, vi.description
+		FROM video_item vi JOIN watched_items wi ON wi.item_id = vi.id AND wi.user_id = $1
+		WHERE vi.deleted_at IS NULL AND wi.position_seconds > 5
+		  AND (vi.duration_seconds IS NULL OR wi.position_seconds < vi.duration_seconds * 0.95)
+		ORDER BY wi.watched_at DESC LIMIT 18`, uid)
+
+	// "Discover" — a random handful.
+	discover := s.videoItemRows(ctx, `
+		SELECT id, container_id, title, ordinal, year, duration_seconds, poster_path, description
+		FROM video_item WHERE deleted_at IS NULL ORDER BY random() LIMIT 18`)
+
 	writeJSON(w, http.StatusOK, map[string]interface{}{
 		"recent":   itemNodes(recent),
+		"continue": itemNodes(cont),
+		"discover": itemNodes(discover),
 		"sections": s.homeSections(ctx, "video"),
 	})
+}
+
+// videoItemRows runs a query selecting the standard VideoItem columns and returns
+// the rows (best-effort; errors yield an empty slice).
+func (s *Store) videoItemRows(ctx context.Context, sql string, args ...interface{}) []VideoItem {
+	out := []VideoItem{}
+	rows, err := s.pool.Query(ctx, sql, args...)
+	if err != nil {
+		return out
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var v VideoItem
+		if rows.Scan(&v.ID, &v.ContainerID, &v.Title, &v.Ordinal, &v.Year, &v.DurationSeconds, &v.PosterPath, &v.Description) == nil {
+			out = append(out, v)
+		}
+	}
+	return out
 }
 
 func (s *Store) videoContainersLimit(ctx context.Context, sectionID string, limit int) ([]VideoContainer, error) {

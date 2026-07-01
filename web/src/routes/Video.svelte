@@ -5,13 +5,22 @@
   import MediaRow from '../lib/MediaRow.svelte';
 
   let recent: MediaNode[] = [];
+  let cont: MediaNode[] = [];
+  let discover: MediaNode[] = [];
   let blocks: HomeBlock[] = [];
   let error = '';
 
   onMount(async () => {
     try {
-      const res = await api.get<{ recent: MediaNode[]; sections: HomeBlock[] }>('/video/home');
+      const res = await api.get<{
+        recent: MediaNode[];
+        continue?: MediaNode[];
+        discover?: MediaNode[];
+        sections: HomeBlock[];
+      }>('/video/home');
       recent = res.recent ?? [];
+      cont = res.continue ?? [];
+      discover = res.discover ?? [];
       blocks = res.sections ?? [];
     } catch (e) {
       error = (e as Error).message;
@@ -22,6 +31,9 @@
 <h1>Видео</h1>
 {#if error}<p class="err">{error}</p>{/if}
 
+{#if cont.length}
+  <MediaRow title="Продолжить просмотр" nodes={cont} />
+{/if}
 {#if recent.length}
   <MediaRow title="Недавно добавленное" nodes={recent} />
 {/if}
@@ -30,7 +42,11 @@
   <MediaRow title={b.section.name} nodes={b.nodes} href={'#/video/sections/' + b.section.id} />
 {/each}
 
-{#if !recent.length && !blocks.length && !error}
+{#if discover.length}
+  <MediaRow title="Открыть новое" nodes={discover} />
+{/if}
+
+{#if !recent.length && !cont.length && !discover.length && !blocks.length && !error}
   <p class="muted">
     Контента пока нет. Создайте видео-раздел в <a href="#/admin/sections">админке → Разделы</a> и назначьте
     папку в <a href="#/admin/scanner">Сканере</a>.
