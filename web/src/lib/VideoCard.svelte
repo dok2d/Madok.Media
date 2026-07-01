@@ -1,4 +1,6 @@
 <script lang="ts">
+  import Icon from './Icon.svelte';
+
   // A video preview tile: a frame poster (2/3-runtime) with the title beneath.
   export let id: string;
   export let title: string;
@@ -13,7 +15,7 @@
     {#if hasPoster && !failed}
       <img src={`/api/v1/covers/${id}?size=512`} alt="" loading="lazy" on:error={() => (failed = true)} />
     {:else}
-      <div class="placeholder">▶</div>
+      <div class="placeholder"><Icon name="film" size={28} /></div>
     {/if}
   </div>
   <div class="title">{title}{#if year} ({year}){/if}</div>
@@ -40,7 +42,6 @@
     object-fit: cover;
   }
   .placeholder {
-    font-size: 2rem;
     color: var(--text-secondary);
   }
   .title {

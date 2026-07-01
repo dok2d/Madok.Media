@@ -25,7 +25,6 @@
     margin-bottom: 1.5rem;
   }
   h2 {
-    font-size: 1.1rem;
     margin: 0 0 0.6rem;
   }
   .hlink {
@@ -40,8 +39,5 @@
     gap: 1rem;
     overflow-x: auto;
     padding-bottom: 0.5rem;
-  }
-  .muted {
-    color: var(--text-secondary);
   }
 </style>

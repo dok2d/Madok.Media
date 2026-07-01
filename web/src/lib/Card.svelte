@@ -1,10 +1,12 @@
 <script lang="ts">
+  import Icon from './Icon.svelte';
+
   export let title: string;
   export let subtitle: string | undefined = undefined;
   export let href: string | undefined = undefined;
   export let cover: string | undefined = undefined;
   export let onClick: (() => void) | undefined = undefined;
-  export let placeholder = '♪'; // icon shown when there's no cover (e.g. 🎬 for video)
+  export let placeholder = 'music'; // Icon name shown when there's no cover (e.g. 'film' for video)
 
   // Fall back to the placeholder if the cover 404s (e.g. a video item whose
   // poster wasn't generated) instead of showing a broken-image icon.
@@ -23,7 +25,7 @@
     {#if cover && !broken}
       <img src={cover} alt="" loading="lazy" on:error={() => (broken = true)} />
     {:else}
-      <div class="placeholder">{placeholder}</div>
+      <div class="placeholder"><Icon name={placeholder} size={32} /></div>
     {/if}
   </div>
   <div class="title" {title}>{title}</div>
@@ -33,7 +35,7 @@
 <style>
   .card-item {
     display: block;
-    width: 160px;
+    width: var(--tile);
     flex: 0 0 auto;
     text-align: left;
     background: none;
@@ -43,8 +45,8 @@
     cursor: pointer;
   }
   .cover {
-    width: 160px;
-    height: 160px;
+    width: var(--tile);
+    height: var(--tile);
     border-radius: 8px;
     overflow: hidden;
     background: var(--bg-secondary);
@@ -59,7 +61,6 @@
     height: 100%;
     display: grid;
     place-items: center;
-    font-size: 2rem;
     color: var(--text-secondary);
   }
   .title {

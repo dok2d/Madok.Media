@@ -1,5 +1,6 @@
 <script lang="ts">
   import type { MediaNode } from '../api/types';
+  import Icon from './Icon.svelte';
   import { nodeCover, nodeHref, isDrillGroup, playAudioLeaf } from './medianode';
 
   // Unified renderer for any section/container level, regardless of domain.
@@ -49,7 +50,7 @@
           </td>
           <td>
             <svelte:element this={href(n) ? 'a' : 'button'} role={href(n) ? undefined : 'button'} class="lbl" href={href(n)} on:click={() => !href(n) && activate(n)}>
-              {n.kind === 'group' ? '🗀 ' : ''}{caption(n)}
+              {#if n.kind === 'group'}<Icon name="folder" size={14} /> {/if}{caption(n)}
             </svelte:element>
             {#if n.subtitle || n.count}<span class="sub"> · {n.subtitle || `${n.count}`}</span>{/if}
           </td>
@@ -62,7 +63,7 @@
     {#each entries as n (n.kind + ':' + (n.id ?? n.title))}
       <li>
         <svelte:element this={href(n) ? 'a' : 'button'} role={href(n) ? undefined : 'button'} class="lbl" href={href(n)} on:click={() => !href(n) && activate(n)}>
-          {n.kind === 'group' ? '🗀 ' : ''}{caption(n)}
+          {#if n.kind === 'group'}<Icon name="folder" size={14} /> {/if}{caption(n)}
         </svelte:element>
         {#if n.subtitle || n.count}<span class="sub"> · {n.subtitle || `${n.count}`}</span>{/if}
       </li>
@@ -79,8 +80,9 @@
         href={href(n)}
         on:click={() => !href(n) && activate(n)}
       >
-        <div class="art" class:wide={display === 'tiles'} style={nodeCover(n) ? `background-image:url('${nodeCover(n)}')` : ''}>
-          {#if n.kind === 'group'}<span class="badge">🗀</span>{/if}
+        <div class="art" class:wide={display === 'tiles'}>
+          {#if nodeCover(n)}<img src={nodeCover(n)} alt="" loading="lazy" on:error={hideBroken} />{/if}
+          {#if n.kind === 'group'}<span class="badge"><Icon name="folder" size={14} /></span>{/if}
         </div>
         <span class="cap">{caption(n)}</span>
         {#if n.subtitle || n.count}<span class="capsub">{n.subtitle || `${n.count}`}</span>{/if}
@@ -99,7 +101,7 @@
     margin-bottom: 1rem;
   }
   .posters {
-    grid-template-columns: repeat(auto-fill, minmax(160px, 1fr));
+    grid-template-columns: repeat(auto-fill, minmax(var(--tile), 1fr));
   }
   .tiles {
     grid-template-columns: repeat(auto-fill, minmax(220px, 1fr));
@@ -117,13 +119,17 @@
   }
   .poster .art {
     aspect-ratio: 2 / 3;
-    border-radius: 8px;
-    background-size: cover;
-    background-position: center;
+    border-radius: var(--radius-md);
     background-color: var(--bg-secondary);
-    display: grid;
-    place-items: center;
     position: relative;
+    overflow: hidden;
+  }
+  .poster .art img {
+    position: absolute;
+    inset: 0;
+    width: 100%;
+    height: 100%;
+    object-fit: cover;
   }
   .poster .art.wide {
     aspect-ratio: 16 / 9;
@@ -132,7 +138,13 @@
     position: absolute;
     top: 0.4rem;
     left: 0.4rem;
-    font-size: 1.1rem;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    padding: 0.25rem;
+    border-radius: var(--radius-xs);
+    background: var(--overlay);
+    color: #fff;
   }
   .poster .cap {
     display: block;

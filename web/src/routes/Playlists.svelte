@@ -1,7 +1,8 @@
 <script lang="ts">
   import { onMount } from 'svelte';
-  import { clickOutside } from '../lib/clickOutside';
   import { api } from '../api/client';
+  import Menu from '../lib/Menu.svelte';
+  import Icon from '../lib/Icon.svelte';
 
   interface Playlist {
     id: string;
@@ -100,8 +101,8 @@
 <div class="head">
   <h1>Плейлисты</h1>
   <div class="views">
-    <button class:active={view === 'grid'} on:click={() => setView('grid')}>▦ Плитка</button>
-    <button class:active={view === 'list'} on:click={() => setView('list')}>≡ Список</button>
+    <button class:active={view === 'grid'} on:click={() => setView('grid')}><Icon name="grid" size={14} /> Плитка</button>
+    <button class:active={view === 'list'} on:click={() => setView('list')}><Icon name="list" size={14} /> Список</button>
   </div>
 </div>
 {#if error}<p class="err">{error}</p>{/if}
@@ -109,7 +110,7 @@
 <form class="create" on:submit|preventDefault={create}>
   <input placeholder="Новый плейлист" bind:value={newName} />
   <button class="primary" type="submit" disabled={creating}>Создать</button>
-  <a class="btn" href="#/playlists/new-smart">🪄 Smart</a>
+  <a class="btn" href="#/playlists/new-smart"><Icon name="sparkles" size={14} /> Smart</a>
   <button type="button" on:click={() => (showImport = !showImport)}>Импорт</button>
 </form>
 
@@ -154,24 +155,24 @@
               class="art"
               style={p.cover_path ? `background-image:url('/api/v1/covers/${p.cover_path}?size=512')` : ''}
             >
-              <span class="title">{#if p.is_smart}🪄 {/if}{p.name}</span>
+              <span class="title">{#if p.is_smart}<Icon name="sparkles" size={13} /> {/if}{p.name}</span>
             </div>
           {:else}
             <span class="grip">⠿</span>
-            <span>{#if p.is_smart}🪄 {/if}{p.name}</span>
+            <span>{#if p.is_smart}<Icon name="sparkles" size={13} /> {/if}{p.name}</span>
             <span class="muted">{p.track_count} трек(ов)</span>
             {#if p.shared}<span class="badge">общий</span>{/if}
           {/if}
         </a>
         <span class="actions">
           <button class="link" on:click={() => (openMenu = openMenu === p.id ? null : p.id)}
-            aria-label="Действия">⋯</button
+            aria-label="Действия"><Icon name="more" size={18} /></button
           >
           {#if openMenu === p.id}
-            <div class="menu card" use:clickOutside={() => (openMenu = null)}>
+            <Menu minWidth="160px" on:close={() => (openMenu = null)}>
               {#if p.shared}<button on:click={() => copyToMe(p.id)}>Добавить себе</button>{/if}
               <button on:click={() => downloadPl(p.id)}>Скачать</button>
-            </div>
+            </Menu>
           {/if}
         </span>
       </div>
@@ -180,12 +181,6 @@
 {/if}
 
 <style>
-  .err {
-    color: var(--danger);
-  }
-  .muted {
-    color: var(--text-secondary);
-  }
   .actions {
     position: relative;
     display: inline-block;
@@ -195,28 +190,6 @@
     background: none;
     color: var(--accent);
     cursor: pointer;
-  }
-  .menu {
-    position: absolute;
-    right: 0;
-    top: 100%;
-    z-index: 10;
-    display: flex;
-    flex-direction: column;
-    min-width: 160px;
-    padding: 0.25rem;
-  }
-  .menu button {
-    text-align: left;
-    background: none;
-    border: none;
-    padding: 0.4rem 0.5rem;
-    color: var(--text-primary);
-    cursor: pointer;
-    border-radius: 4px;
-  }
-  .menu button:hover {
-    background: var(--bg-secondary);
   }
   .create {
     display: flex;

@@ -1,4 +1,5 @@
 <script lang="ts">
+  import Icon from './Icon.svelte';
   import { onMount, createEventDispatcher } from 'svelte';
   import { api } from '../api/client';
   import { engine } from '../audio/engine';
@@ -137,7 +138,7 @@
       <div class="list">
         {#each items as it (it.id)}
           <div class="item">
-            <button class="play" title="Воспроизвести" on:click={() => play(it)}>▶</button>
+            <button class="play" title="Воспроизвести" on:click={() => play(it)}><Icon name="play" size={14} /></button>
             <div class="fields">
               <input class="title" bind:value={it.title} placeholder="Название" />
               {#if it.kind === 'track'}

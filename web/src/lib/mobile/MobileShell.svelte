@@ -4,16 +4,17 @@
   import Sidebar from '../Sidebar.svelte';
   import Player from '../Player.svelte';
   import Avatar from '../Avatar.svelte';
+  import Icon from '../Icon.svelte';
   import { clickOutside } from '../clickOutside';
 
   let drawer = false;
   let playerOpen = false; // expanded now-playing sheet
 
   const tabs = [
-    { href: '#/music', label: 'Музыка', icon: '♪' },
-    { href: '#/video', label: 'Видео', icon: '🎬' },
-    { href: '#/search', label: 'Поиск', icon: '🔍' },
-    { href: '#/playlists', label: 'Плейлисты', icon: '☰' },
+    { href: '#/music', label: 'Музыка', icon: 'music' },
+    { href: '#/video', label: 'Видео', icon: 'film' },
+    { href: '#/search', label: 'Поиск', icon: 'search' },
+    { href: '#/playlists', label: 'Плейлисты', icon: 'list-music' },
   ];
   $: cur = $location;
   // Close the drawer / now-playing sheet whenever navigation happens.
@@ -31,7 +32,7 @@
 
 <div class="mshell">
   <header class="mheader">
-    <button class="icon" on:click={() => (drawer = true)} aria-label="Меню">☰</button>
+    <button class="icon" on:click={() => (drawer = true)} aria-label="Меню"><Icon name="menu" size={22} /></button>
     <a class="logo" href="#/music">Madok</a>
     <span class="spacer"></span>
     <a class="prof" href="#/profile" aria-label="Профиль">
@@ -57,7 +58,7 @@
   <div class="playerhost" class:open={playerOpen}>
     {#if playerOpen}
       <div class="sheet-head">
-        <button class="icon" on:click={() => (playerOpen = false)} aria-label="Свернуть">▾</button>
+        <button class="icon" on:click={() => (playerOpen = false)} aria-label="Свернуть"><Icon name="chevron-down" size={22} /></button>
         <span>Сейчас играет</span>
       </div>
     {/if}
@@ -67,7 +68,7 @@
   <nav class="tabbar" class:hidden={playerOpen}>
     {#each tabs as t (t.href)}
       <a href={t.href} class:active={tabActive(t.href)}>
-        <span class="ti">{t.icon}</span>
+        <span class="ti"><Icon name={t.icon} size={20} /></span>
         <span class="tl">{t.label}</span>
       </a>
     {/each}
@@ -111,8 +112,17 @@
   .scrim {
     position: fixed;
     inset: 0;
-    background: rgba(0, 0, 0, 0.45);
-    z-index: 50;
+    background: var(--overlay);
+    z-index: var(--z-scrim);
+    animation: fade-in 0.15s ease-out;
+  }
+  @keyframes fade-in {
+    from {
+      opacity: 0;
+    }
+    to {
+      opacity: 1;
+    }
   }
   .drawer {
     width: 78%;
@@ -120,6 +130,16 @@
     height: 100%;
     background: var(--bg-secondary);
     overflow-y: auto;
+    box-shadow: var(--shadow-3);
+    animation: slide-in 0.18s ease-out;
+  }
+  @keyframes slide-in {
+    from {
+      transform: translateX(-100%);
+    }
+    to {
+      transform: none;
+    }
   }
   .mcontent {
     flex: 1;
@@ -137,7 +157,8 @@
   .playerhost.open {
     position: fixed;
     inset: 0;
-    z-index: 60;
+    z-index: var(--z-sheet);
+    animation: sheet-in 0.2s ease-out;
     background: var(--bg-primary);
     display: flex;
     flex-direction: column;

@@ -7,6 +7,8 @@
   import { VOLUME_MIN, VOLUME_MAX } from '../audio/volume';
   import { register, hotkeyContext } from '../stores/hotkeys';
   import ArtistLinks from './ArtistLinks.svelte';
+  import Menu from './Menu.svelte';
+  import Icon from './Icon.svelte';
 
   // mini: compact one-line bar for mobile; clicking it dispatches 'expand'.
   export let mini = false;
@@ -133,7 +135,7 @@
       {#if track?.album_id}
         <img class="mcover" src={`/api/v1/covers/${track.album_id}?size=128`} alt="" />
       {:else}
-        <span class="mcover ph">♪</span>
+        <span class="mcover ph"><Icon name="music" size={18} /></span>
       {/if}
       <div class="mnames">
         <div class="mtitle">{track?.title ?? 'Ничего не играет'}</div>
@@ -146,11 +148,15 @@
         {/if}
       </div>
       <span class="mctrls">
-        <button class="icon" title="Предыдущий" on:click|stopPropagation={() => engine.previous()}>⏮</button>
-        <button class="primary" title="Play/Pause" on:click|stopPropagation={() => engine.togglePlay()}
-          >{$player.isPlaying ? '⏸' : '▶'}</button
+        <button class="icon" title="Предыдущий" on:click|stopPropagation={() => engine.previous()}
+          ><Icon name="skip-back" /></button
         >
-        <button class="icon" title="Следующий" on:click|stopPropagation={() => engine.next()}>⏭</button>
+        <button class="primary" title="Play/Pause" on:click|stopPropagation={() => engine.togglePlay()}
+          ><Icon name={$player.isPlaying ? 'pause' : 'play'} /></button
+        >
+        <button class="icon" title="Следующий" on:click|stopPropagation={() => engine.next()}
+          ><Icon name="skip-forward" /></button
+        >
       </span>
     </div>
   {:else}
@@ -171,12 +177,13 @@
           {:else}
             <ArtistLinks artists={track.artists} artistId={track.artist_id} artistName={track.artist_name} />
           {/if}
-          {#if !$isLeaderStore}<span class="remote" title="Звук играет в другой вкладке; здесь — управление">· ▸ в другой вкладке</span>{/if}
+          {#if !$isLeaderStore}<span class="remote" title="Звук играет в другой вкладке; здесь — управление">· <Icon name="cast" size={13} /> в другой вкладке</span>{/if}
         </div>
       </div>
-      <button class="icon" class:on={$player.liked} title="Лайк (L)" on:click={() => engine.like()}>♥</button
+      <button class="icon like" class:on={$player.liked} title="Лайк (L)" on:click={() => engine.like()}
+        ><Icon name="heart" /></button
       >
-      <button class="icon" title="Дизлайк (D)" on:click={() => engine.dislike()}>✕</button>
+      <button class="icon" title="Дизлайк (D)" on:click={() => engine.dislike()}><Icon name="thumbs-down" /></button>
     {:else}
       <div class="sub">Ничего не играет</div>
     {/if}
@@ -191,10 +198,10 @@
           title="Порядок воспроизведения"
           on:click={() => (showOrder = !showOrder)}
         >
-          {$player.repeatMode === 'track' ? '🔂' : $player.shuffleMode ? '🔀' : '🔁'}
+          <Icon name={$player.repeatMode === 'track' ? 'repeat-1' : $player.shuffleMode ? 'shuffle' : 'repeat'} />
         </button>
         {#if showOrder}
-          <div class="menu card" use:clickOutside={() => (showOrder = false)}>
+          <Menu align="center" direction="up" minWidth="170px" on:close={() => (showOrder = false)}>
             <div class="sep">Повтор</div>
             <button class:on={$player.repeatMode === 'off'} on:click={() => engine.setRepeat('off')}
               >Без повтора</button
@@ -207,25 +214,25 @@
             >
             <div class="sep">Перемешивание</div>
             <button class:on={$player.shuffleMode} on:click={() => engine.toggleShuffle()}>
-              {$player.shuffleMode ? '✓ ' : ''}Перемешать
+              {#if $player.shuffleMode}<Icon name="check" size={14} />{/if}Перемешать
             </button>
-          </div>
+          </Menu>
         {/if}
       </div>
-      <button class="icon" title="Предыдущий" on:click={() => engine.previous()}>⏮</button>
-      <button class="primary" title="Play/Pause (Space)" on:click={() => engine.togglePlay()}
-        >{$player.isPlaying ? '⏸' : '▶'}</button
+      <button class="icon" title="Предыдущий" on:click={() => engine.previous()}><Icon name="skip-back" /></button>
+      <button class="primary play" title="Play/Pause (Space)" on:click={() => engine.togglePlay()}
+        ><Icon name={$player.isPlaying ? 'pause' : 'play'} size={20} /></button
       >
-      <button class="icon" title="Следующий" on:click={() => engine.next()}>⏭</button>
+      <button class="icon" title="Следующий" on:click={() => engine.next()}><Icon name="skip-forward" /></button>
       <div class="pop">
         <button
           class="icon"
           class:on={sleepEndsAt > 0}
           title={sleepEndsAt > 0 ? `Таймер сна: ~${sleepLeftMin} мин` : 'Таймер сна'}
-          on:click={() => (showSleep = !showSleep)}>⏲</button
+          on:click={() => (showSleep = !showSleep)}><Icon name="timer" /></button
         >
         {#if showSleep}
-          <div class="menu card" use:clickOutside={() => (showSleep = false)}>
+          <Menu align="center" direction="up" minWidth="170px" on:close={() => (showSleep = false)}>
             <div class="sep">Пауза через</div>
             {#each [15, 30, 45, 60, 90] as m}
               <button on:click={() => setSleep(m)}>{m} мин</button>
@@ -233,7 +240,7 @@
             {#if sleepEndsAt > 0}
               <button class="danger" on:click={() => setSleep(0)}>Отменить (~{sleepLeftMin} мин)</button>
             {/if}
-          </div>
+          </Menu>
         {/if}
       </div>
     </div>
@@ -254,10 +261,12 @@
   </div>
 
   <div class="right">
-    <button class="icon" title="Эквалайзер" on:click={() => (showEq = !showEq)}>🎛</button>
+    <button class="icon" class:on={showEq} title="Эквалайзер" on:click={() => (showEq = !showEq)}
+      ><Icon name="sliders" /></button
+    >
     <div class="vol" on:wheel={onWheelVolume} role="group" aria-label="Громкость">
       <button class="icon" title="Mute (M)" on:click={() => engine.toggleMute()}
-        >{$player.muted ? '🔇' : '🔊'}</button
+        ><Icon name={$player.muted ? 'volume-x' : 'volume'} /></button
       >
       <input
         type="range"
@@ -424,41 +433,6 @@
     position: relative;
     display: inline-flex;
   }
-  .pop .menu {
-    position: absolute;
-    bottom: 100%;
-    left: 50%;
-    transform: translateX(-50%);
-    margin-bottom: 6px;
-    z-index: 20;
-    display: flex;
-    flex-direction: column;
-    min-width: 170px;
-    padding: 0.25rem;
-  }
-  .pop .menu button {
-    text-align: left;
-    background: none;
-    border: none;
-    padding: 0.4rem 0.5rem;
-    color: var(--text-primary);
-    cursor: pointer;
-    border-radius: 4px;
-  }
-  .pop .menu button:hover {
-    background: var(--bg-secondary);
-  }
-  .pop .menu button.on {
-    color: var(--accent);
-  }
-  .pop .menu .danger {
-    color: var(--danger);
-  }
-  .pop .menu .sep {
-    font-size: 0.72rem;
-    color: var(--text-secondary);
-    padding: 0.35rem 0.5rem 0.1rem;
-  }
   .progress {
     display: flex;
     align-items: center;
@@ -492,12 +466,40 @@
   .icon {
     border: none;
     background: none;
-    font-size: 1rem;
-    padding: 0.2rem 0.35rem;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    padding: 0.4rem;
+    min-width: 34px;
+    min-height: 34px;
     color: var(--text-primary);
+    border-radius: var(--radius-pill);
+  }
+  .icon:hover {
+    background: var(--bg-secondary);
   }
   .icon.on {
     color: var(--accent);
+  }
+  /* Liked: fill the heart, not just tint it. */
+  .icon.like.on :global(svg) {
+    fill: currentColor;
+  }
+  .primary.play {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 40px;
+    height: 40px;
+    padding: 0;
+    border-radius: var(--radius-pill);
+  }
+  @media (pointer: coarse) {
+    .icon,
+    .primary.play {
+      min-width: 44px;
+      min-height: 44px;
+    }
   }
   .eq {
     position: absolute;
@@ -506,6 +508,9 @@
     display: flex;
     flex-direction: column;
     gap: 0.5rem;
+    z-index: var(--z-menu);
+    background: var(--bg-elevated);
+    box-shadow: var(--shadow-2);
   }
   .eq .bands {
     display: flex;

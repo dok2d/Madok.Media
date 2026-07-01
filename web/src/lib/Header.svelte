@@ -6,6 +6,7 @@
   import { register } from '../stores/hotkeys';
   import { clickOutside } from './clickOutside';
   import Avatar from './Avatar.svelte';
+  import Icon from './Icon.svelte';
 
   let q = '';
   let input: HTMLInputElement;
@@ -47,7 +48,7 @@
 </script>
 
 <header class="header">
-  <a class="logo" href="#/music">♪ Madok.Media</a>
+  <a class="logo" href="#/music"><Icon name="music" size={16} /> Madok.Media</a>
   <form class="search" on:submit={submitSearch} autocomplete="off" use:clickOutside={() => (open = false)}>
     <input
       bind:this={input}
@@ -90,6 +91,10 @@
   .logo {
     font-weight: 700;
     color: var(--text-primary);
+    display: inline-flex;
+    align-items: center;
+    gap: 0.35rem;
+    white-space: nowrap;
   }
   .search {
     flex: 1;
@@ -103,11 +108,13 @@
     top: 100%;
     left: 0;
     width: min(480px, 100%);
-    z-index: 20;
+    z-index: var(--z-menu);
     display: flex;
     flex-direction: column;
     padding: 0.25rem;
     margin-top: 0.25rem;
+    background: var(--bg-elevated);
+    box-shadow: var(--shadow-2);
   }
   .suggest button {
     text-align: left;

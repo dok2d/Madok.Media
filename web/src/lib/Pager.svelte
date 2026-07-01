@@ -1,5 +1,6 @@
 <script lang="ts">
   import { createEventDispatcher } from 'svelte';
+  import Icon from './Icon.svelte';
 
   export let page = 0; // 0-based
   export let limit = 60;
@@ -14,9 +15,9 @@
 
 {#if total > limit}
   <div class="pager">
-    <button on:click={() => go(page - 1)} disabled={page <= 0}>← Назад</button>
+    <button on:click={() => go(page - 1)} disabled={page <= 0}><Icon name="chevron-left" size={14} /> Назад</button>
     <span class="muted">стр. {page + 1} из {pages} · всего {total}</span>
-    <button on:click={() => go(page + 1)} disabled={page >= pages - 1}>Вперёд →</button>
+    <button on:click={() => go(page + 1)} disabled={page >= pages - 1}>Вперёд <Icon name="chevron-right" size={14} /></button>
   </div>
 {/if}
 

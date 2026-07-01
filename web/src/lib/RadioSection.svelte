@@ -7,6 +7,7 @@
   import { player } from '../stores/player';
   import { confirmModal } from './modal';
   import EditModal from './EditModal.svelte';
+  import Icon from './Icon.svelte';
 
   let stations: RadioStation[] = [];
   let adding = false;
@@ -90,12 +91,12 @@
       {#each stations as st (st.id)}
         <div class="station" class:playing={nowUrl === st.stream_url}>
           <button class="play" on:click={() => engine.playRadio(st.id, st.name, st.stream_url)}>
-            <span class="ico">{nowUrl === st.stream_url ? '▶' : '📻'}</span>
+            <span class="ico"><Icon name={nowUrl === st.stream_url ? 'play' : 'radio'} size={16} /></span>
             <span class="nm">{st.name}</span>
           </button>
           {#if isAdmin}
-            <button class="del" title="Редактировать" on:click={() => (editing = st)}>✎</button>
-            <button class="del" title="Удалить" on:click={() => remove(st)}>✕</button>
+            <button class="del" title="Редактировать" on:click={() => (editing = st)}><Icon name="edit" size={15} /></button>
+            <button class="del" title="Удалить" on:click={() => remove(st)}><Icon name="trash" size={15} /></button>
           {/if}
         </div>
       {/each}
@@ -128,7 +129,6 @@
     margin: 0 0 0.6rem;
   }
   .head h2 {
-    font-size: 1.1rem;
     margin: 0;
   }
   .link {
@@ -189,11 +189,5 @@
   }
   .del:hover {
     color: var(--danger);
-  }
-  .err {
-    color: var(--danger);
-  }
-  .muted {
-    color: var(--text-secondary);
   }
 </style>

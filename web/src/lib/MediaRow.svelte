@@ -28,7 +28,7 @@
 
 <style>
   .cell {
-    width: 160px;
+    width: var(--tile);
     flex: 0 0 auto;
   }
 </style>

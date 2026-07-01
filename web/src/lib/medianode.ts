@@ -10,11 +10,11 @@ export function nodeCover(n: MediaNode, size = 512): string | undefined {
   return n.cover ? `/api/v1/covers/${n.cover}?size=${size}` : undefined;
 }
 
-// Cover-less placeholder icon appropriate to the node (video shouldn't show ♪).
+// Cover-less placeholder icon (Icon name) appropriate to the node.
 export function nodePlaceholder(n: MediaNode): string {
-  if (n.kind === 'group') return '🗀';
-  if (n.media === 'video') return '🎬';
-  return '♪';
+  if (n.kind === 'group') return 'folder';
+  if (n.media === 'video') return 'film';
+  return 'music';
 }
 
 // Navigation target for nodes that open a page. Audio leaves and audio folder

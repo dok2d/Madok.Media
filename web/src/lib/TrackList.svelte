@@ -1,7 +1,6 @@
 <script lang="ts">
   import { createEventDispatcher } from 'svelte';
   import { confirmModal } from './modal';
-  import { clickOutside } from './clickOutside';
   import { api } from '../api/client';
   import type { Track } from '../api/types';
   import { engine } from '../audio/engine';
@@ -9,6 +8,8 @@
   import EditModal from './EditModal.svelte';
   import FileInfoModal from './FileInfoModal.svelte';
   import ArtistLinks from './ArtistLinks.svelte';
+  import Menu from './Menu.svelte';
+  import Icon from './Icon.svelte';
 
   $: isAdmin = $user?.role === 'admin';
   let editing: Track | null = null;
@@ -169,7 +170,7 @@
             <td class="cov">
               <button class="covbtn" on:click={() => play(i)} aria-label="Воспроизвести">
                 {#if t.album_id}<img src={`/api/v1/covers/${t.album_id}?size=128`} alt="" loading="lazy" />
-                {:else}<span class="ph">▶</span>{/if}
+                {:else}<span class="ph"><Icon name="music" size={16} /></span>{/if}
               </button>
             </td>
             <td class="title">
@@ -181,7 +182,7 @@
             </td>
           {:else}
             <td class="num"
-              ><button class="link" on:click={() => play(i)} aria-label="Воспроизвести">▶</button></td
+              ><button class="link" on:click={() => play(i)} aria-label="Воспроизвести"><Icon name="play" size={14} /></button></td
             >
             <td class="title">
               {#if t.album_id}
@@ -198,9 +199,9 @@
           {/if}
           <td class="muted dur">{fmt(t.duration_seconds)}</td>
           <td class="actions">
-            <button class="link" on:click={() => toggleMenu(t.id)} aria-label="Действия">⋯</button>
+            <button class="link" on:click={() => toggleMenu(t.id)} aria-label="Действия"><Icon name="more" size={18} /></button>
             {#if openMenu === t.id}
-              <div class="menu card" use:clickOutside={() => (openMenu = null)}>
+              <Menu on:close={() => (openMenu = null)}>
                 <button on:click={() => play(i)}>Воспроизвести</button>
                 <button on:click={() => addQueue(t)}>В очередь</button>
                 <button on:click={() => playNext(t)}>После текущего</button>
@@ -220,7 +221,7 @@
                 {#each playlists as p}<button on:click={() => addToPlaylist(t, p.id)}>{p.name}</button
                   >{/each}
                 <button on:click={() => startCreatePlaylist(t)}>+ Добавить плейлист</button>
-              </div>
+              </Menu>
             {/if}
           </td>
         </tr>
@@ -311,9 +312,21 @@
     text-align: right;
   }
   .actions .link {
-    padding: 0.3rem 0.4rem;
-    font-size: 1.1rem;
+    padding: 0.45rem;
+    min-width: 36px;
+    min-height: 36px;
     line-height: 1;
+    border-radius: var(--radius-xs);
+  }
+  .actions .link:hover {
+    background: var(--bg-secondary);
+  }
+  /* Comfortable touch targets on coarse pointers (44px Apple HIG minimum). */
+  @media (pointer: coarse) {
+    .actions .link {
+      min-width: 44px;
+      min-height: 44px;
+    }
   }
   .muted {
     color: var(--text-secondary);
@@ -349,37 +362,5 @@
   }
   .tl td a:hover {
     text-decoration: underline;
-  }
-  .menu {
-    position: absolute;
-    right: 0;
-    top: 100%;
-    z-index: 10;
-    display: flex;
-    flex-direction: column;
-    min-width: 180px;
-    padding: 0.25rem;
-  }
-  .menu button,
-  .menu a {
-    text-align: left;
-    background: none;
-    border: none;
-    padding: 0.4rem 0.5rem;
-    color: var(--text-primary);
-    cursor: pointer;
-    border-radius: 4px;
-  }
-  .menu button:hover,
-  .menu a:hover {
-    background: var(--bg-secondary);
-  }
-  .menu .danger {
-    color: var(--danger);
-  }
-  .sep {
-    font-size: 0.75rem;
-    color: var(--text-secondary);
-    padding: 0.35rem 0.5rem 0.1rem;
   }
 </style>

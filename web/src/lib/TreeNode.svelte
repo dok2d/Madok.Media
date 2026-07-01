@@ -1,4 +1,5 @@
 <script lang="ts">
+  import Icon from './Icon.svelte';
   import { api } from '../api/client';
 
   export let name: string;
@@ -28,7 +29,7 @@
 
 <div class="node">
   <div class="row">
-    <button class="tw" on:click={toggle} aria-label="Развернуть">{open ? '▾' : '▸'}</button>
+    <button class="tw" on:click={toggle} aria-label="Развернуть"><Icon name={open ? 'chevron-down' : 'chevron-right'} size={14} /></button>
     <button class="nm" class:sel={selectedPath === path} on:click={() => onSelect(path)}>{name}</button>
   </div>
   {#if open}

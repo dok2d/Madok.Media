@@ -49,14 +49,14 @@
     display: flex;
     flex-direction: column;
     gap: 0.1rem;
-    background: linear-gradient(transparent, rgba(0, 0, 0, 0.75));
+    background: linear-gradient(transparent, rgba(0, 0, 0, 0.45) 35%, var(--scrim));
     color: #fff;
   }
   .title {
-    font-weight: 600;
-    font-size: 0.92rem;
-    line-height: 1.2;
-    text-shadow: 0 1px 3px rgba(0, 0, 0, 0.6);
+    font-weight: var(--weight-semibold);
+    font-size: var(--fs-sm);
+    line-height: var(--leading-tight);
+    text-shadow: 0 1px 4px rgba(0, 0, 0, 0.8);
     overflow: hidden;
     display: -webkit-box;
     -webkit-line-clamp: 2;

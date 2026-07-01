@@ -6,7 +6,8 @@
   import { engine } from '../audio/engine';
   import TrackList from '../lib/TrackList.svelte';
   import { confirmModal, promptModal } from '../lib/modal';
-  import { clickOutside } from '../lib/clickOutside';
+  import Menu from '../lib/Menu.svelte';
+  import Icon from '../lib/Icon.svelte';
 
   export let params: { id?: string } = {};
 
@@ -115,7 +116,7 @@
         />
       {:else}
         <h1 on:dblclick={() => editable && (editingName = true)}>
-          {#if pl.is_smart}🪄
+          {#if pl.is_smart}<Icon name="sparkles" size={20} />
           {/if}{pl.name}
         </h1>
       {/if}
@@ -124,12 +125,12 @@
           · пересчитывается автоматически{/if}
       </p>
       <div class="actions">
-        <button class="primary" on:click={playAll} disabled={!tracks.length}>▶ Воспроизвести</button>
-        <button on:click={shuffleAll} disabled={!tracks.length}>🔀 Перемешать</button>
+        <button class="primary" on:click={playAll} disabled={!tracks.length}><Icon name="play" size={14} /> Воспроизвести</button>
+        <button on:click={shuffleAll} disabled={!tracks.length}><Icon name="shuffle" size={14} /> Перемешать</button>
         <div class="menuwrap">
-          <button on:click={() => (showMenu = !showMenu)}>Ещё ▾</button>
+          <button on:click={() => (showMenu = !showMenu)}>Ещё <Icon name="chevron-down" size={14} /></button>
           {#if showMenu}
-            <div class="menu card" use:clickOutside={() => (showMenu = false)}>
+            <Menu align="left" on:close={() => (showMenu = false)}>
               <button
                 on:click={() => { pl && api.download(`/playlists/${pl.id}/download`); showMenu = false; }}
                 disabled={!tracks.length}>Скачать</button
@@ -142,7 +143,7 @@
                 <button on:click={() => { showMenu = false; share(); }}>Поделиться</button>
                 <button class="danger" on:click={() => { showMenu = false; remove(); }}>Удалить</button>
               {/if}
-            </div>
+            </Menu>
           {/if}
         </div>
         {#if editable}
@@ -162,12 +163,6 @@
 {/if}
 
 <style>
-  .err {
-    color: var(--danger);
-  }
-  .muted {
-    color: var(--text-secondary);
-  }
   .head {
     display: flex;
     gap: 1rem;
@@ -201,34 +196,5 @@
   }
   .menuwrap {
     position: relative;
-  }
-  .menu {
-    position: absolute;
-    top: 100%;
-    left: 0;
-    z-index: 10;
-    display: flex;
-    flex-direction: column;
-    min-width: 180px;
-    padding: 0.25rem;
-  }
-  .menu button,
-  .menu .mi {
-    text-align: left;
-    background: none;
-    border: none;
-    padding: 0.4rem 0.5rem;
-    color: var(--text-primary);
-    cursor: pointer;
-    border-radius: 4px;
-    text-decoration: none;
-    display: block;
-  }
-  .menu button:hover,
-  .menu .mi:hover {
-    background: var(--bg-secondary);
-  }
-  .danger {
-    color: var(--danger);
   }
 </style>
