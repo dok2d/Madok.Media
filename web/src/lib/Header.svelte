@@ -13,10 +13,12 @@
   let suggestions: string[] = [];
   let open = false;
   let debounce: ReturnType<typeof setTimeout>;
+  let suggestSeq = 0; // drop late responses for a superseded query
 
   function onInput() {
     clearTimeout(debounce);
     debounce = setTimeout(async () => {
+      const my = ++suggestSeq;
       if (q.trim().length < 2) {
         suggestions = [];
         open = false;
@@ -24,6 +26,7 @@
       }
       try {
         const res = await api.get<{ suggestions: string[] }>('/search/suggest', { q: q.trim() });
+        if (my !== suggestSeq) return;
         suggestions = res.suggestions ?? [];
         open = suggestions.length > 0;
       } catch {

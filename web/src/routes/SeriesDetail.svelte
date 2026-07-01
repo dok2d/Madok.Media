@@ -1,5 +1,4 @@
 <script lang="ts">
-  import { onMount } from 'svelte';
   import { push } from 'svelte-spa-router';
   import { api } from '../api/client';
   import type { Series } from '../api/types';
@@ -39,16 +38,27 @@
     }
   }
 
-  onMount(async () => {
+  // Load on param change; reset per-series season/episode state so a reused
+  // component never shows the previous series' episodes.
+  let loadedId = '';
+  $: if (params.id && params.id !== loadedId) {
+    loadedId = params.id;
+    void load(params.id);
+  }
+  async function load(id: string) {
+    error = '';
+    episodes = {};
+    openSeason = -1;
     try {
-      const res = await api.get<{ series: Series; seasons: { number: number }[] }>('/series/' + params.id);
+      const res = await api.get<{ series: Series; seasons: { number: number }[] }>('/series/' + id);
+      if (id !== loadedId) return;
       series = res.series;
       seasons = res.seasons ?? [];
       hasCover = !!res.series.poster_path;
     } catch (e) {
       error = (e as Error).message;
     }
-  });
+  }
 
   async function save(e: CustomEvent<Record<string, string | number>>) {
     if (!series) return;

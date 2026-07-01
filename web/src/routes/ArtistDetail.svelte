@@ -1,5 +1,4 @@
 <script lang="ts">
-  import { onMount } from 'svelte';
   import { push } from 'svelte-spa-router';
   import { api } from '../api/client';
   import type { Album, Artist, Track } from '../api/types';
@@ -39,18 +38,27 @@
   // Artist artwork: the cover of the most recent album stands in as ".art".
   $: artId = albums.length ? [...albums].sort((a, b) => (b.year ?? 0) - (a.year ?? 0))[0].id : '';
 
-  onMount(async () => {
+  // The router reuses this component when only :id changes (artist → artist
+  // link), so load on param change, not onMount.
+  let loadedId = '';
+  $: if (params.id && params.id !== loadedId) {
+    loadedId = params.id;
+    void load(params.id);
+  }
+  async function load(id: string) {
+    error = '';
     try {
       const res = await api.get<{ artist: Artist; albums: Album[]; tracks: Track[] }>(
-        '/artists/' + params.id,
+        '/artists/' + id,
       );
+      if (id !== loadedId) return; // a newer navigation superseded this response
       artist = res.artist;
       albums = res.albums ?? [];
       tracks = res.tracks ?? [];
     } catch (e) {
       error = (e as Error).message;
     }
-  });
+  }
 </script>
 
 {#if error}<p class="err">{error}</p>{/if}

@@ -34,12 +34,16 @@
     }
   }
 
+  let searchSeq = 0; // drop late responses for a superseded query
   async function runSearch(query: string) {
+    const my = ++searchSeq;
     error = '';
     results = {};
     if (!query) return;
     try {
-      results = await api.get<Results>('/search', { q: query });
+      const res = await api.get<Results>('/search', { q: query });
+      if (my !== searchSeq) return;
+      results = res;
     } catch (e) {
       error = (e as Error).message;
     }

@@ -35,38 +35,48 @@
   }
 
   onMount(async () => {
-    try {
-      const home = await api.get<{
+    // All rows are independent — fetch them concurrently instead of a waterfall.
+    const homeReq = api
+      .get<{
         playlist_of_day: Track[];
         genres: GenreBlock[];
         home_sections: HomeBlock[];
-      }>('/music/home');
-      playlistOfDay = home.playlist_of_day ?? [];
-      genres = home.genres ?? [];
-      homeSections = home.home_sections ?? [];
-    } catch {
-      playlistOfDay = [];
-      genres = [];
-    }
-    try {
-      recentAlbums = (
-        await api.get<{ data: Album[] }>('/albums', { sort: 'recently_added', order: 'desc', limit: 18 })
-      ).data ?? [];
-    } catch {
-      recentAlbums = [];
-    }
-    try {
-      sections = (await api.get<{ data: Section[] }>('/sections', { domain: 'music' })).data ?? [];
-    } catch {
-      sections = [];
-    }
+      }>('/music/home')
+      .then((home) => {
+        playlistOfDay = home.playlist_of_day ?? [];
+        genres = home.genres ?? [];
+        homeSections = home.home_sections ?? [];
+      })
+      .catch(() => {
+        playlistOfDay = [];
+        genres = [];
+      });
+    const albumsReq = api
+      .get<{ data: Album[] }>('/albums', { sort: 'recently_added', order: 'desc', limit: 18 })
+      .then((r) => {
+        recentAlbums = r.data ?? [];
+      })
+      .catch(() => {
+        recentAlbums = [];
+      });
+    const sectionsReq = api
+      .get<{ data: Section[] }>('/sections', { domain: 'music' })
+      .then((r) => {
+        sections = r.data ?? [];
+      })
+      .catch(() => {
+        sections = [];
+      });
     // Personalised / discovery rows from existing endpoints.
-    [recentPlayed, mostPlayed, favorites, discover] = await Promise.all([
+    const rows = Promise.all([
       tracksRow('/sections/recent-played', { limit: 18 }),
       tracksRow('/sections/most-played', { limit: 18 }),
       tracksRow('/favorites/tracks', { limit: 18 }),
       tracksRow('/sections/random', { limit: 18 }),
-    ]);
+    ]).then((r) => {
+      [recentPlayed, mostPlayed, favorites, discover] = r;
+    });
+    await Promise.all([homeReq, albumsReq, sectionsReq, rows]);
   });
 
   // The day's playlist is shown as a single tile; its artwork is the first

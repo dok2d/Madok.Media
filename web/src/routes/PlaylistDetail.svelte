@@ -1,5 +1,4 @@
 <script lang="ts">
-  import { onMount } from 'svelte';
   import { push } from 'svelte-spa-router';
   import { api } from '../api/client';
   import type { Track } from '../api/types';
@@ -96,7 +95,12 @@
     engine.toggleShuffle();
   }
 
-  onMount(load);
+  // Load on param change (router reuses the component between playlists).
+  let loadedId = '';
+  $: if (params.id && params.id !== loadedId) {
+    loadedId = params.id;
+    void load();
+  }
 </script>
 
 {#if error}<p class="err">{error}</p>{/if}

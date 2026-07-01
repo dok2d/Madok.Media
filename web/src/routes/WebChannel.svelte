@@ -1,5 +1,4 @@
 <script lang="ts">
-  import { onMount } from 'svelte';
   import { api } from '../api/client';
   import type { ListResponse, Movie } from '../api/types';
   import Pager from '../lib/Pager.svelte';
@@ -7,7 +6,9 @@
   import Icon from '../lib/Icon.svelte';
 
   export let params: { channel?: string } = {};
-  $: channel = decodeURIComponent(params.channel ?? '');
+  // svelte-spa-router already URL-decodes params; a second decodeURIComponent
+  // threw on channels containing '%'.
+  $: channel = params.channel ?? '';
 
   const LIMIT = 60;
   let videos: Movie[] = [];
@@ -39,15 +40,21 @@
     load();
     window.scrollTo(0, 0);
   }
-  onMount(load);
+  // Load on channel change (router reuses the component between channels).
+  let loadedChannel: string | null = null;
+  $: if (channel !== loadedChannel) {
+    loadedChannel = channel;
+    page = 0;
+    void load();
+  }
 </script>
 
 <p><a href="#/video/web"><Icon name="arrow-left" size={14} /> Каналы</a></p>
 <div class="head">
   <h1>{channel}</h1>
   <div class="views">
-    <button class:active={view === 'grid'} on:click={() => setView('grid')} title="Плитка">▦ Плитка</button>
-    <button class:active={view === 'table'} on:click={() => setView('table')} title="Таблица">≡ Таблица</button>
+    <button class:active={view === 'grid'} on:click={() => setView('grid')} title="Плитка"><Icon name="grid" size={14} /> Плитка</button>
+    <button class:active={view === 'table'} on:click={() => setView('table')} title="Таблица"><Icon name="list" size={14} /> Таблица</button>
   </div>
 </div>
 {#if error}<p class="err">{error}</p>{/if}

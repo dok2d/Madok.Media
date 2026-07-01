@@ -45,8 +45,8 @@
   function copy(text: string) {
     navigator.clipboard?.writeText(text);
   }
+  // The reactive statement already runs once at init — onMount(load) doubled it.
   $: filter, load();
-  onMount(load);
 </script>
 
 <h1>Инвайты</h1>

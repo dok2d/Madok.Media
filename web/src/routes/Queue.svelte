@@ -1,12 +1,16 @@
 <script lang="ts">
   import { player } from '../stores/player';
   import { engine } from '../audio/engine';
+  import { isLeaderStore } from '../audio/crosstab';
   import ArtistLinks from '../lib/ArtistLinks.svelte';
   import Icon from '../lib/Icon.svelte';
 
   // Pointer-based drag reorder — works with mouse cursor AND touch.
+  // Followers mirror the leader's state with ~400 ms latency, so live dragging
+  // would fight the delayed echoes; the queue is reorderable in the leader tab.
   let dragIndex = -1;
   function startDrag(i: number, e: PointerEvent) {
+    if (!$isLeaderStore) return;
     dragIndex = i;
     (e.currentTarget as HTMLElement).setPointerCapture?.(e.pointerId);
   }

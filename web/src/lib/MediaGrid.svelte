@@ -32,7 +32,7 @@
 </script>
 
 {#if entries.length === 0}
-  <p class="muted">Здесь пока пусто.</p>
+  <p class="muted">Здесь пока ничего нет.</p>
 {:else if display === 'table_preview'}
   <table class="tbl">
     <tbody>

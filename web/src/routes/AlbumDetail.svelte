@@ -86,15 +86,24 @@
     push('/music/albums');
   }
 
-  onMount(async () => {
+  // Load on param change (e.g. the player's album link while another album is
+  // open) — the router reuses the component, so onMount alone goes stale.
+  let loadedId = '';
+  $: if (params.id && params.id !== loadedId) {
+    loadedId = params.id;
+    void load(params.id);
+  }
+  async function load(id: string) {
+    error = '';
     try {
-      const res = await api.get<{ album: Album; tracks: Track[] }>('/albums/' + params.id);
+      const res = await api.get<{ album: Album; tracks: Track[] }>('/albums/' + id);
+      if (id !== loadedId) return;
       album = res.album;
       tracks = res.tracks ?? [];
     } catch (e) {
       error = (e as Error).message;
     }
-  });
+  }
 </script>
 
 {#if error}<p class="err">{error}</p>{/if}

@@ -8,6 +8,7 @@
   import { getVideoResume, putVideoResume, markWatched, markWatchedItem } from '../api/history';
   import { player } from '../stores/player';
   import { engine } from '../audio/engine';
+  import Icon from '../lib/Icon.svelte';
   import { push } from 'svelte-spa-router';
   import type HlsJs from 'hls.js';
 
@@ -71,43 +72,47 @@
   let watchedSent = false;
 
   let hideTimer: ReturnType<typeof setTimeout>;
+  let loadGen = 0; // invalidates in-flight loadData on item switch / unmount
+  let destroyed = false;
 
   async function loadData() {
-    const urls = await api.get<{ raw_url: string; hls_url: string }>(
-      `/video/play-url/${mediaType}/${mediaId}`,
-    );
+    const gen = ++loadGen;
+    // The five metadata requests are independent — fetch them concurrently
+    // instead of a serial waterfall that delays playback start.
+    const [urls, subsRes, chapRes, vttText, resume] = await Promise.all([
+      api.get<{ raw_url: string; hls_url: string }>(`/video/play-url/${mediaType}/${mediaId}`),
+      api
+        .get<{ subtitles: typeof subtitles }>(`/video/subtitles/${mediaType}/${mediaId}`)
+        .catch(() => ({ subtitles: [] as typeof subtitles })),
+      api
+        .get<{ chapters: Chapter[] }>(`/video/chapters/${mediaType}/${mediaId}`)
+        .catch(() => ({ chapters: [] as Chapter[] })),
+      fetch(`/api/v1/video/thumbnails/${mediaType}/${mediaId}.vtt`, { credentials: 'include' })
+        .then((r) => (r.ok ? r.text() : ''))
+        .catch(() => ''),
+      getVideoResume(mediaType, mediaId).catch(() => 0),
+    ]);
+    // A newer switchItem/unmount superseded this load — drop it entirely so a
+    // late attachSource can't spawn an orphan Hls instance.
+    if (gen !== loadGen || destroyed) return;
     rawUrl = urls.raw_url;
     hlsUrl = urls.hls_url;
-    subtitles =
-      (await api.get<{ subtitles: typeof subtitles }>(`/video/subtitles/${mediaType}/${mediaId}`))
-        .subtitles ?? [];
-    chapters =
-      (await api.get<{ chapters: Chapter[] }>(`/video/chapters/${mediaType}/${mediaId}`)).chapters ?? [];
-    try {
-      const vtt = await fetch(`/api/v1/video/thumbnails/${mediaType}/${mediaId}.vtt`, {
-        credentials: 'include',
-      });
-      if (vtt.ok) {
-        thumbCues = parseThumbnailVTT(await vtt.text());
-        // Verify the sprite image actually loads before we offer hover previews,
-        // otherwise the preview box renders as a black rectangle (#15).
-        spriteOk = false;
-        if (thumbCues.length) {
-          const probe = new Image();
-          probe.onload = () => (spriteOk = probe.naturalWidth > 0);
-          probe.onerror = () => (spriteOk = false);
-          probe.src = thumbCues[0].url;
-        }
+    subtitles = subsRes.subtitles ?? [];
+    chapters = chapRes.chapters ?? [];
+    if (vttText) {
+      thumbCues = parseThumbnailVTT(vttText);
+      // Verify the sprite image actually loads before we offer hover previews,
+      // otherwise the preview box renders as a black rectangle (#15).
+      spriteOk = false;
+      if (thumbCues.length) {
+        const probe = new Image();
+        probe.onload = () => (spriteOk = probe.naturalWidth > 0);
+        probe.onerror = () => (spriteOk = false);
+        probe.src = thumbCues[0].url;
       }
-    } catch {
-      /* previews optional */
     }
-    try {
-      resumeAt = await getVideoResume(mediaType, mediaId);
-      showResume = resumeAt > 5;
-    } catch {
-      /* no resume */
-    }
+    resumeAt = resume;
+    showResume = resumeAt > 5;
     await attachSource();
   }
 
@@ -115,11 +120,17 @@
   // player — keeps fullscreen and the control bar intact (#2). The parent must
   // NOT wrap this component in {#key mediaId}.
   let loadedMediaId = '';
+  let switching = false; // old <video> may still emit timeupdate until re-attached
   $: if (mediaId && mediaId !== loadedMediaId && video) {
+    const prev = loadedMediaId;
     loadedMediaId = mediaId;
-    void switchItem();
+    void switchItem(prev);
   }
-  async function switchItem() {
+  async function switchItem(prevId: string) {
+    switching = true;
+    // Save the OLD item's final position under the OLD id before resetting.
+    if (video && prevId && position + timeOffset > 0)
+      putVideoResume(mediaType, prevId, position + timeOffset);
     if (hls) {
       hls.destroy();
       hls = null;
@@ -137,6 +148,7 @@
     hover = null;
     playOnLoad = true; // continue watching the next item automatically
     await loadData();
+    switching = false;
   }
 
   function resumePlayback() {
@@ -151,6 +163,7 @@
   }
 
   function onTimeUpdate() {
+    if (switching) return; // the old source's ticks must not write the new item's state
     position = video.currentTime;
     const now = Date.now();
     if (now - lastReport >= 5000) {
@@ -169,6 +182,7 @@
   }
 
   async function attachSource() {
+    if (destroyed) return;
     if (hls) {
       hls.destroy();
       hls = null;
@@ -185,6 +199,7 @@
     const nativeHls = video.canPlayType('application/vnd.apple.mpegurl') !== '';
     if (mode === 'hls' && !nativeHls) {
       const Hls = (await import('hls.js')).default;
+      if (destroyed) return; // unmounted while the module loaded
       if (Hls.isSupported()) {
         hls = new Hls();
         // Auto-recover instead of silently freezing (#17): network → reload,
@@ -412,7 +427,7 @@
       register('video', 'ArrowDown', () => changeVolume(-0.05)),
       register('video', 'c', cycleSubtitle),
       register('video', 'Home', () => (video.currentTime = 0)),
-      register('video', 'End', () => (video.currentTime = duration)),
+      register('video', 'End', () => void seekAbsolute(absDur)),
       register('video', ',', () => frameStep(-1)),
       register('video', '.', () => frameStep(1)),
       register('video', 'Shift+<', () => cycleSpeed(-1)),
@@ -462,12 +477,16 @@
   }
 
   onDestroy(() => {
+    destroyed = true;
+    loadGen++;
     offs.forEach((o) => o());
     hotkeyContext.set('audio');
     document.removeEventListener('fullscreenchange', onFsChange);
     clearTimeout(hideTimer);
     clearInterval(watchdog);
-    if (video && position > 0) putVideoResume(mediaType, mediaId, position, true);
+    // Absolute timeline: after an HLS re-package position is element-local only.
+    if (video && !switching && position + timeOffset > 0)
+      putVideoResume(mediaType, mediaId, position + timeOffset, true);
     if (hls) hls.destroy();
   });
 
@@ -552,20 +571,20 @@
         {/if}
       </div>
       <div class="buttons">
-        <button on:click={togglePlay}>{playing ? '⏸' : '▶'}</button>
+        <button on:click={togglePlay} title="Play/Pause (Space)"><Icon name={playing ? 'pause' : 'play'} size={18} /></button>
         {#if nextHref}
-          <button on:click={goNext} title="Следующее (Shift+N)">⏭</button>
+          <button on:click={goNext} title="Следующее (Shift+N)"><Icon name="skip-forward" size={18} /></button>
         {/if}
         {#if chapters.length >= 2}
-          <button on:click={prevChapter} title="Предыдущая глава">⤓⏮</button>
-          <button on:click={nextChapter} title="Следующая глава">⏭⤓</button>
+          <button on:click={prevChapter} title="Предыдущая глава"><Icon name="chevron-left" size={18} /></button>
+          <button on:click={nextChapter} title="Следующая глава"><Icon name="chevron-right" size={18} /></button>
         {/if}
         <span class="time">{fmt(absPos)} / {fmt(absDur)}</span>
         <span class="spacer"></span>
         <!-- Volume is the single global control in the bottom player panel. -->
-        <button on:click={() => api.download(`/video/download/${mediaType}/${mediaId}`)} title="Скачать">⤓</button>
-        <button on:click={() => (showSettings = !showSettings)} title="Настройки">⚙</button>
-        <button on:click={toggleFullscreen} title="Полный экран (F)">⛶</button>
+        <button on:click={() => api.download(`/video/download/${mediaType}/${mediaId}`)} title="Скачать"><Icon name="download" size={18} /></button>
+        <button on:click={() => (showSettings = !showSettings)} title="Настройки"><Icon name="settings" size={18} /></button>
+        <button on:click={toggleFullscreen} title="Полный экран (F)"><Icon name="maximize" size={18} /></button>
       </div>
 
       {#if showSettings}
@@ -743,6 +762,9 @@
     flex-direction: column;
     gap: 0.5rem;
     color: var(--text-primary);
+    background: var(--bg-elevated);
+    box-shadow: var(--shadow-2);
+    z-index: var(--z-menu);
   }
   .settings label {
     display: flex;

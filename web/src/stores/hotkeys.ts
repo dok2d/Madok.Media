@@ -72,7 +72,10 @@ export function register(context: HotkeyContext, key: string, handler: Handler):
 function isEditable(el: EventTarget | null): boolean {
   if (!(el instanceof HTMLElement)) return false;
   const tag = el.tagName;
-  return tag === 'INPUT' || tag === 'TEXTAREA' || el.isContentEditable;
+  // SELECT: arrows/space must operate the control, not seek/volume.
+  if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || el.isContentEditable) return true;
+  // Inside an open dialog, global hotkeys (d = dislike, space = play) must not fire.
+  return el.closest?.('[role="dialog"]') != null;
 }
 
 let installed = false;

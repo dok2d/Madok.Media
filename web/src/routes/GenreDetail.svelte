@@ -1,5 +1,4 @@
 <script lang="ts">
-  import { onMount } from 'svelte';
   import { push } from 'svelte-spa-router';
   import { api } from '../api/client';
   import type { Album, Track } from '../api/types';
@@ -32,18 +31,26 @@
     push('/music/genres');
   }
 
-  onMount(async () => {
+  // Load on param change (router reuses the component for genre → genre nav).
+  let loadedId = '';
+  $: if (params.id && params.id !== loadedId) {
+    loadedId = params.id;
+    void load(params.id);
+  }
+  async function load(id: string) {
+    error = '';
     try {
       const res = await api.get<{ genre: typeof genre; albums: Album[]; tracks: Track[] }>(
-        '/genres/' + params.id,
+        '/genres/' + id,
       );
+      if (id !== loadedId) return;
       genre = res.genre;
       albums = res.albums ?? [];
       tracks = res.tracks ?? [];
     } catch (e) {
       error = (e as Error).message;
     }
-  });
+  }
 </script>
 
 {#if error}<p class="err">{error}</p>{/if}
