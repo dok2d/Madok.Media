@@ -6,6 +6,7 @@
   import { user } from '../stores/auth';
   import { player } from '../stores/player';
   import { confirmModal } from './modal';
+  import EditModal from './EditModal.svelte';
 
   let stations: RadioStation[] = [];
   let adding = false;
@@ -48,6 +49,22 @@
     await load();
   }
 
+  let editing: RadioStation | null = null;
+  async function saveEdit(e: CustomEvent<Record<string, string | number>>) {
+    if (!editing) return;
+    const v = e.detail;
+    try {
+      await api.put(`/admin/radio/${editing.id}`, {
+        name: String(v.name ?? ''),
+        stream_url: String(v.stream_url ?? ''),
+      });
+      editing = null;
+      await load();
+    } catch (err) {
+      error = (err as Error).message;
+    }
+  }
+
   onMount(load);
 </script>
 
@@ -77,6 +94,7 @@
             <span class="nm">{st.name}</span>
           </button>
           {#if isAdmin}
+            <button class="del" title="Редактировать" on:click={() => (editing = st)}>✎</button>
             <button class="del" title="Удалить" on:click={() => remove(st)}>✕</button>
           {/if}
         </div>
@@ -86,6 +104,18 @@
     <p class="muted">Станций пока нет.</p>
   {/if}
 </section>
+
+{#if editing}
+  <EditModal
+    title="Редактирование станции"
+    fields={[
+      { key: 'name', label: 'Название', value: editing.name },
+      { key: 'stream_url', label: 'URL потока (http/https)', value: editing.stream_url },
+    ]}
+    on:save={saveEdit}
+    on:close={() => (editing = null)}
+  />
+{/if}
 
 <style>
   .section {

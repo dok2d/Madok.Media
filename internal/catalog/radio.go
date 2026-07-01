@@ -211,6 +211,39 @@ func parseStreamTitle(meta string) string {
 	return strings.TrimRight(strings.TrimSpace(rest[:end]), "\x00")
 }
 
+// adminEditRadio updates a station's name and/or stream URL (admin only).
+func (s *Store) adminEditRadio(w http.ResponseWriter, r *http.Request) {
+	id := chi.URLParam(r, "id")
+	var req struct {
+		Name      string `json:"name"`
+		StreamURL string `json:"stream_url"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		writeErr(w, http.StatusBadRequest, "invalid_request", "invalid body")
+		return
+	}
+	req.Name = strings.TrimSpace(req.Name)
+	req.StreamURL = strings.TrimSpace(req.StreamURL)
+	if req.Name == "" || req.StreamURL == "" {
+		writeErr(w, http.StatusBadRequest, "invalid_request", "name and stream_url required")
+		return
+	}
+	if !strings.HasPrefix(req.StreamURL, "http://") && !strings.HasPrefix(req.StreamURL, "https://") {
+		writeErr(w, http.StatusBadRequest, "invalid_request", "stream_url must be http(s)")
+		return
+	}
+	var st RadioStation
+	err := s.pool.QueryRow(r.Context(), `
+		UPDATE radio_stations SET name = $2, stream_url = $3 WHERE id = $1
+		RETURNING id, name, stream_url, created_at`, id, req.Name, req.StreamURL).
+		Scan(&st.ID, &st.Name, &st.StreamURL, &st.CreatedAt)
+	if err != nil {
+		writeErr(w, http.StatusNotFound, "not_found", "station not found")
+		return
+	}
+	writeJSON(w, http.StatusOK, st)
+}
+
 // adminDeleteRadio removes a station (admin only).
 func (s *Store) adminDeleteRadio(w http.ResponseWriter, r *http.Request) {
 	id := chi.URLParam(r, "id")

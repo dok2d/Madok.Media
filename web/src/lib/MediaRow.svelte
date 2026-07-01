@@ -2,7 +2,7 @@
   import type { MediaNode } from '../api/types';
   import Section from './Section.svelte';
   import Card from './Card.svelte';
-  import { nodeCover, nodeHref, playAudioLeaf } from './medianode';
+  import { nodeCover, nodeHref, nodePlaceholder, playAudioLeaf } from './medianode';
 
   // A home-page preview row of unified nodes. Same dispatch as MediaGrid: video
   // nodes navigate, audio leaves play into the queue. Used by both domain homes.
@@ -18,6 +18,7 @@
         title={n.title}
         subtitle={n.subtitle || (n.kind === 'group' && n.count ? `${n.count}` : undefined)}
         cover={nodeCover(n)}
+        placeholder={nodePlaceholder(n)}
         href={nodeHref(n)}
         onClick={nodeHref(n) ? undefined : () => n.media === 'audio' && playAudioLeaf(nodes, n)}
       />

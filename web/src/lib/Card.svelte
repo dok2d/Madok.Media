@@ -4,6 +4,7 @@
   export let href: string | undefined = undefined;
   export let cover: string | undefined = undefined;
   export let onClick: (() => void) | undefined = undefined;
+  export let placeholder = '♪'; // icon shown when there's no cover (e.g. 🎬 for video)
 
   // Fall back to the placeholder if the cover 404s (e.g. a video item whose
   // poster wasn't generated) instead of showing a broken-image icon.
@@ -22,7 +23,7 @@
     {#if cover && !broken}
       <img src={cover} alt="" loading="lazy" on:error={() => (broken = true)} />
     {:else}
-      <div class="placeholder">♪</div>
+      <div class="placeholder">{placeholder}</div>
     {/if}
   </div>
   <div class="title" {title}>{title}</div>

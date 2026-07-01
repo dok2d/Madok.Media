@@ -330,6 +330,24 @@ class AudioEngine {
     await this.loadActive(true);
   }
 
+  // moveInQueue reorders the queue (manual drag), keeping activeIndex pointing at
+  // the same track so playback isn't interrupted.
+  moveInQueue(from: number, to: number): void {
+    player.update((s) => {
+      if (from < 0 || from >= s.queue.length || to < 0 || to >= s.queue.length || from === to) return s;
+      const q = [...s.queue];
+      const [item] = q.splice(from, 1);
+      q.splice(to, 0, item);
+      let a = s.activeIndex;
+      if (a === from) a = to;
+      else {
+        if (from < a) a -= 1;
+        if (to <= a) a += 1;
+      }
+      return { ...s, queue: q, activeIndex: a };
+    });
+  }
+
   async togglePlay(): Promise<void> {
     const s = get(player);
     if (s.isPlaying) this.pause();

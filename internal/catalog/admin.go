@@ -38,6 +38,7 @@ func (s *Store) AdminRoutes(r chi.Router) {
 	r.Post("/api/v1/admin/artist-no-split", s.adminAddNoSplit)
 	r.Delete("/api/v1/admin/artist-no-split", s.adminDelNoSplit)
 	r.Post("/api/v1/radio", s.addRadio) // adding a station is admin-only (SSRF: the server later fetches its URL)
+	r.Put("/api/v1/admin/radio/{id}", s.adminEditRadio)
 	r.Delete("/api/v1/admin/radio/{id}", s.adminDeleteRadio)
 	r.Post("/api/v1/admin/sections", s.adminCreateSection)
 	r.Put("/api/v1/admin/sections/{id}", s.adminUpdateSection)

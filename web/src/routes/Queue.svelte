@@ -3,6 +3,28 @@
   import { engine } from '../audio/engine';
   import ArtistLinks from '../lib/ArtistLinks.svelte';
 
+  // Pointer-based drag reorder — works with mouse cursor AND touch.
+  let dragIndex = -1;
+  function startDrag(i: number, e: PointerEvent) {
+    dragIndex = i;
+    (e.currentTarget as HTMLElement).setPointerCapture?.(e.pointerId);
+  }
+  function onDrag(e: PointerEvent) {
+    if (dragIndex < 0) return;
+    const row = (document.elementFromPoint(e.clientX, e.clientY) as HTMLElement | null)?.closest(
+      'tr[data-idx]',
+    ) as HTMLElement | null;
+    if (!row) return;
+    const target = Number(row.dataset.idx);
+    if (!Number.isNaN(target) && target !== dragIndex) {
+      engine.moveInQueue(dragIndex, target);
+      dragIndex = target;
+    }
+  }
+  function endDrag() {
+    dragIndex = -1;
+  }
+
   function fmt(sec?: number): string {
     if (!sec) return '';
     const m = Math.floor(sec / 60);
@@ -26,7 +48,18 @@
   <table class="tl">
     <tbody>
       {#each $player.queue as t, i (t.id + '-' + i)}
-        <tr class:active={i === $player.activeIndex}>
+        <tr class:active={i === $player.activeIndex} class:dragging={i === dragIndex} data-idx={i}>
+          <td class="grip">
+            <button
+              class="griphandle"
+              title="Перетащите, чтобы изменить порядок"
+              aria-label="Переместить"
+              on:pointerdown={(e) => startDrag(i, e)}
+              on:pointermove={onDrag}
+              on:pointerup={endDrag}
+              on:pointercancel={endDrag}>⠿</button
+            >
+          </td>
           <td class="cov">
             <button class="covbtn" title="Воспроизвести" on:click={() => engine.setActiveIndex(i)}>
               {#if i === $player.activeIndex}<span class="ph">▶</span>
@@ -71,6 +104,24 @@
   }
   tr.active {
     background: var(--bg-secondary);
+  }
+  tr.dragging {
+    background: color-mix(in srgb, var(--accent) 15%, transparent);
+  }
+  .grip {
+    width: 1.6rem;
+  }
+  .griphandle {
+    border: none;
+    background: none;
+    color: var(--text-secondary);
+    cursor: grab;
+    touch-action: none; /* let us handle touch drag without the page scrolling */
+    padding: 0.3rem;
+    font-size: 1rem;
+  }
+  .griphandle:active {
+    cursor: grabbing;
   }
   .cov {
     width: 48px;
