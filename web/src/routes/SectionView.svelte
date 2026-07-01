@@ -3,14 +3,16 @@
   import type { SectionContent, MediaNode } from '../api/types';
   import MediaGrid from '../lib/MediaGrid.svelte';
   import TrackList from '../lib/TrackList.svelte';
-  import { audioTracksOf } from '../lib/medianode';
+  import { audioTracksOf, collectAudioTracks } from '../lib/medianode';
   import { engine } from '../audio/engine';
   import Icon from '../lib/Icon.svelte';
 
   export let params: { id?: string } = {};
 
   let content: SectionContent | null = null;
-  let activeGroup: MediaNode | null = null; // drilled-into audio folder, if any
+  // Drill path into nested audio folders (podcast → season). A stack, so "back"
+  // returns one level, not to the section root.
+  let drillStack: MediaNode[] = [];
   let error = '';
 
   let loadedId = '';
@@ -24,28 +26,35 @@
     const my = ++reqSeq;
     error = '';
     content = null;
-    activeGroup = null;
+    drillStack = [];
     try {
       const res = await api.get<SectionContent>('/sections/' + id);
       if (my !== reqSeq) return; // a newer navigation superseded this load
       content = res;
+      drillStack = [];
     } catch (e) {
       if (my === reqSeq) error = (e as Error).message;
     }
   }
 
-  // Current level: the section root, or a drilled audio folder's children.
-  $: level = activeGroup?.children ?? {
-    groups: content?.groups ?? [],
-    leaves: content?.leaves ?? [],
-  };
+  // Current level: the section root, or the drilled folder's children.
+  $: level = drillStack.length
+    ? (drillStack[drillStack.length - 1].children ?? { groups: [], leaves: [] })
+    : { groups: content?.groups ?? [], leaves: content?.leaves ?? [] };
   $: display = content?.display ?? 'grid';
-  $: levelAudio = audioTracksOf(level.leaves);
+  // Play buttons cover nested folders too (whole podcast across its seasons).
+  $: levelAudio = collectAudioTracks(level);
+  function drillTo(n: MediaNode) {
+    drillStack = [...drillStack, n];
+  }
+  function popTo(depth: number) {
+    drillStack = drillStack.slice(0, depth);
+  }
   // A pure audio level in list/table layout gets the rich TrackList.
   $: asTrackList =
     level.groups.length === 0 &&
-    levelAudio.length === level.leaves.length &&
-    levelAudio.length > 0 &&
+    audioTracksOf(level.leaves).length === level.leaves.length &&
+    level.leaves.length > 0 &&
     (display === 'list' || display === 'table_preview');
 </script>
 
@@ -53,9 +62,18 @@
 {#if content}
   <h1>{content.title}</h1>
 
-  {#if activeGroup}
-    <button class="link" on:click={() => (activeGroup = null)}><Icon name="arrow-left" size={14} /> Все папки</button>
-    <h2>{activeGroup.title}</h2>
+  {#if drillStack.length}
+    <nav class="trail">
+      <button class="link" on:click={() => popTo(0)}><Icon name="arrow-left" size={14} /> Все папки</button>
+      {#each drillStack as g, i (g.title + i)}
+        <span class="tsep"><Icon name="chevron-right" size={12} /></span>
+        {#if i < drillStack.length - 1}
+          <button class="link" on:click={() => popTo(i + 1)}>{g.title}</button>
+        {:else}
+          <span class="tcur">{g.title}</span>
+        {/if}
+      {/each}
+    </nav>
   {/if}
 
   {#if level.groups.length === 0 && level.leaves.length === 0}
@@ -73,7 +91,7 @@
         <button on:click={() => engine.appendToQueue(levelAudio)}>В очередь</button>
       </div>
     {/if}
-    <MediaGrid groups={level.groups} leaves={level.leaves} {display} onDrill={(n) => (activeGroup = n)} />
+    <MediaGrid groups={level.groups} leaves={level.leaves} {display} onDrill={drillTo} />
   {/if}
 {/if}
 
@@ -83,6 +101,21 @@
   }
   .muted {
     color: var(--text-secondary);
+  }
+  .trail {
+    display: flex;
+    align-items: center;
+    gap: 0.35rem;
+    flex-wrap: wrap;
+    margin-bottom: var(--space-2);
+  }
+  .trail .tsep {
+    color: var(--text-secondary);
+    display: inline-flex;
+    opacity: 0.7;
+  }
+  .trail .tcur {
+    font-weight: var(--weight-semibold);
   }
   .actions {
     display: flex;

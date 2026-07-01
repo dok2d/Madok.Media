@@ -149,9 +149,16 @@ func (s *Store) groupTrackNodes(ctx context.Context, sectionID string, tracks []
 	}
 	groups = []MediaNode{}
 	loose = []MediaNode{}
-	idx := map[string]int{} // folder name → index in groups
+	idx := map[string]int{}            // group title → index in groups
+	subIdx := map[string]map[string]int{} // group title → subgroup title → index
+	cover := func(t Track) string {
+		if t.AlbumID != nil {
+			return *t.AlbumID
+		}
+		return ""
+	}
 	for _, t := range tracks {
-		name := groupNameForPath(paths[t.ID], bases)
+		name, sub := groupSegmentsForPath(paths[t.ID], bases)
 		leaf := trackNode(t)
 		if name == "" {
 			loose = append(loose, leaf)
@@ -161,17 +168,35 @@ func (s *Store) groupTrackNodes(ctx context.Context, sectionID string, tracks []
 		if !ok {
 			i = len(groups)
 			idx[name] = i
-			cover := ""
-			if t.AlbumID != nil {
-				cover = *t.AlbumID
+			subIdx[name] = map[string]int{}
+			groups = append(groups, MediaNode{Kind: "group", Title: name, Cover: cover(t),
+				Children: &NodeSet{Groups: []MediaNode{}, Leaves: []MediaNode{}}})
+		}
+		g := &groups[i]
+		if g.Cover == "" {
+			g.Cover = cover(t)
+		}
+		if sub == "" {
+			g.Children.Leaves = append(g.Children.Leaves, leaf)
+		} else {
+			// Second path level (podcast seasons / audiobook parts) becomes a
+			// nested group — previously these folders leaked to the TOP level and
+			// different podcasts' "Season 1" dirs collapsed into one bucket.
+			si, ok := subIdx[name][sub]
+			if !ok {
+				si = len(g.Children.Groups)
+				subIdx[name][sub] = si
+				g.Children.Groups = append(g.Children.Groups, MediaNode{Kind: "group", Title: sub,
+					Cover: cover(t), Children: &NodeSet{Groups: []MediaNode{}, Leaves: []MediaNode{}}})
 			}
-			groups = append(groups, MediaNode{Kind: "group", Title: name, Cover: cover, Children: &NodeSet{Groups: []MediaNode{}, Leaves: []MediaNode{}}})
+			sg := &g.Children.Groups[si]
+			if sg.Cover == "" {
+				sg.Cover = cover(t)
+			}
+			sg.Children.Leaves = append(sg.Children.Leaves, leaf)
+			sg.Count = len(sg.Children.Leaves)
 		}
-		if groups[i].Cover == "" && t.AlbumID != nil {
-			groups[i].Cover = *t.AlbumID
-		}
-		groups[i].Children.Leaves = append(groups[i].Children.Leaves, leaf)
-		groups[i].Count = len(groups[i].Children.Leaves)
+		g.Count++ // total tracks in the group, across nesting
 	}
 	return groups, loose, nil
 }
@@ -220,18 +245,38 @@ func (s *Store) trackPaths(ctx context.Context, sectionID string) (map[string]st
 // book folder itself was the assigned base. Returns "" only for a file not under
 // any assigned base (defensive; shouldn't happen for a section's own tracks).
 func groupNameForPath(p string, bases []string) string {
+	g, _ := groupSegmentsForPath(p, bases)
+	return g
+}
+
+// groupSegmentsForPath maps a track path to its (group, subgroup) titles
+// relative to the section's assigned dirs:
+//   base/file.mp3                → (base folder name, "")   — flat assignment
+//   base/Podcast/ep.mp3          → ("Podcast", "")
+//   base/Podcast/Season 1/e.mp3  → ("Podcast", "Season 1")  — deeper levels fold into the subgroup
+//
+// Grouping by the FIRST segment under the base (not the file's immediate
+// folder) keeps every podcast's season directories inside that podcast.
+func groupSegmentsForPath(p string, bases []string) (group, sub string) {
 	p = path.Clean(strings.ReplaceAll(p, "\\", "/"))
-	under := false
 	for _, b := range bases {
-		if p == b || strings.HasPrefix(p, b+"/") {
-			under = true
-			break
+		if p == b {
+			return "", ""
+		}
+		if !strings.HasPrefix(p, b+"/") {
+			continue
+		}
+		segs := strings.Split(strings.TrimPrefix(p, b+"/"), "/")
+		switch len(segs) {
+		case 1:
+			return path.Base(b), "" // file directly in the assigned dir
+		case 2:
+			return segs[0], ""
+		default:
+			return segs[0], segs[1]
 		}
 	}
-	if !under {
-		return ""
-	}
-	return path.Base(path.Dir(p)) // immediate containing folder name
+	return "", ""
 }
 
 // ── Admin: section CRUD ────────────────────────────────────────────

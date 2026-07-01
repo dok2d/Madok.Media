@@ -21,10 +21,34 @@ func TestGroupNameForPath(t *testing.T) {
 		{"windows", `C:\Media\Audiobooks\Dune\ch1.mp3`, []string{"C:/Media/Audiobooks"}, "Dune"},
 		// Not under any base → ungrouped.
 		{"outside", "/elsewhere/x.mp3", []string{"/audiobooks"}, ""},
+		// Podcast with season subfolders groups by the PODCAST, not the season.
+		{"nested", "/podcasts/МойПодкаст/Сезон 1/ep01.mp3", []string{"/podcasts"}, "МойПодкаст"},
 	}
 	for _, c := range cases {
 		if got := groupNameForPath(c.path, c.bases); got != c.want {
 			t.Errorf("%s: groupNameForPath(%q,%v) = %q, want %q", c.name, c.path, c.bases, got, c.want)
+		}
+	}
+}
+
+func TestGroupSegmentsForPath(t *testing.T) {
+	cases := []struct {
+		path       string
+		bases      []string
+		group, sub string
+	}{
+		{"/podcasts/Пилигрим/ep1.mp3", []string{"/podcasts"}, "Пилигрим", ""},
+		{"/podcasts/Пилигрим/Сезон 1/ep1.mp3", []string{"/podcasts"}, "Пилигрим", "Сезон 1"},
+		// Deeper levels fold into the second-level subgroup.
+		{"/podcasts/Пилигрим/Сезон 1/бонусы/ep9.mp3", []string{"/podcasts"}, "Пилигрим", "Сезон 1"},
+		// Season dirs of DIFFERENT podcasts must not collapse into one bucket.
+		{"/podcasts/Другой/Сезон 1/ep1.mp3", []string{"/podcasts"}, "Другой", "Сезон 1"},
+		{"/podcasts/loose.mp3", []string{"/podcasts"}, "podcasts", ""},
+	}
+	for _, c := range cases {
+		g, sub := groupSegmentsForPath(c.path, c.bases)
+		if g != c.group || sub != c.sub {
+			t.Errorf("groupSegmentsForPath(%q) = (%q,%q), want (%q,%q)", c.path, g, sub, c.group, c.sub)
 		}
 	}
 }

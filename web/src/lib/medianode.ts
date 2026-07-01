@@ -42,6 +42,17 @@ export function audioTracksOf(leaves: MediaNode[]): Track[] {
   return leaves.filter((n) => n.kind === 'leaf' && n.media === 'audio' && n.track).map((n) => n.track as Track);
 }
 
+// collectAudioTracks flattens a level's audio leaves INCLUDING nested groups
+// (podcast → seasons → episodes), preserving order — so "play" at the podcast
+// level queues the whole podcast.
+export function collectAudioTracks(set: { groups: MediaNode[]; leaves: MediaNode[] }): Track[] {
+  const out = audioTracksOf(set.leaves);
+  for (const g of set.groups) {
+    if (g.children) out.push(...collectAudioTracks(g.children));
+  }
+  return out;
+}
+
 // Wrap plain Track rows (from /sections/recent-played, /favorites, etc.) as audio
 // leaf nodes so they render and play through the unified MediaRow/MediaGrid.
 export function tracksToNodes(tracks: Track[]): MediaNode[] {

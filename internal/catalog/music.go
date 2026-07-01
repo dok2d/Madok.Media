@@ -145,16 +145,31 @@ func (s *Store) listAlbums(w http.ResponseWriter, r *http.Request) {
 		where += fmt.Sprintf(" AND al.artist_id = $%d", len(args))
 	}
 	if v := q.Get("genre_id"); v != "" {
+		// Genre lives on TRACKS (the scanner never sets albums.genre_id), and the
+		// facet list is built from tracks too — matching al.genre_id alone made
+		// every genre filter return an empty page.
 		args = append(args, v)
-		where += fmt.Sprintf(" AND al.genre_id = $%d", len(args))
+		where += fmt.Sprintf(` AND (al.genre_id = $%d OR EXISTS (
+			SELECT 1 FROM tracks t WHERE t.album_id = al.id AND t.genre_id = $%d AND t.deleted_at IS NULL))`,
+			len(args), len(args))
 	}
-	if v := q.Get("year_from"); v != "" {
-		args = append(args, atoiOr(v, 0))
-		where += fmt.Sprintf(" AND al.year >= $%d", len(args))
-	}
-	if v := q.Get("year_to"); v != "" {
-		args = append(args, atoiOr(v, 0))
-		where += fmt.Sprintf(" AND al.year <= $%d", len(args))
+	yf, yt := q.Get("year_from"), q.Get("year_to")
+	if yf != "" || yt != "" {
+		// Same story for years: fall back to the album's tracks when the album
+		// row itself has no year. Both bounds apply to the same track.
+		albumCond, trackCond := "true", "t.deleted_at IS NULL"
+		if yf != "" {
+			args = append(args, atoiOr(yf, 0))
+			albumCond += fmt.Sprintf(" AND al.year >= $%d", len(args))
+			trackCond += fmt.Sprintf(" AND t.year >= $%d", len(args))
+		}
+		if yt != "" {
+			args = append(args, atoiOr(yt, 0))
+			albumCond += fmt.Sprintf(" AND al.year <= $%d", len(args))
+			trackCond += fmt.Sprintf(" AND t.year <= $%d", len(args))
+		}
+		where += fmt.Sprintf(` AND ((al.year IS NOT NULL AND %s) OR EXISTS (
+			SELECT 1 FROM tracks t WHERE t.album_id = al.id AND %s))`, albumCond, trackCond)
 	}
 	if p.q != "" {
 		args = append(args, p.q)
