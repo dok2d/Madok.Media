@@ -2,23 +2,22 @@ package metadata
 
 import "testing"
 
-func TestParseEssentiaBPM(t *testing.T) {
-	valid := []byte(`{"rhythm":{"bpm":128.4,"beats_count":420},"tonal":{"key":"A"}}`)
-	got, err := parseEssentiaBPM(valid)
-	if err != nil {
-		t.Fatalf("unexpected error: %v", err)
+func TestParseAubioBPM(t *testing.T) {
+	// `aubio tempo` prints a line like "120.16 bpm".
+	if got, err := parseAubioBPM("120.16 bpm\n"); err != nil || got != 120.16 {
+		t.Fatalf("parseAubioBPM = %v, %v; want 120.16, nil", got, err)
 	}
-	if got != 128.4 {
-		t.Errorf("bpm = %v, want 128.4", got)
+	// Verbose output with trailing bpm line — take the last match.
+	if got, err := parseAubioBPM("something\n94.50 bpm\n"); err != nil || got != 94.50 {
+		t.Fatalf("parseAubioBPM(verbose) = %v, %v; want 94.50, nil", got, err)
 	}
-
 	for name, data := range map[string]string{
-		"no rhythm": `{"tonal":{"key":"A"}}`,
-		"zero bpm":  `{"rhythm":{"bpm":0}}`,
-		"malformed": `{not json`,
-		"empty":     ``,
+		"no bpm":  "no tempo here",
+		"zero":    "0 bpm",
+		"empty":   "",
+		"garbage": "abc bpm",
 	} {
-		if _, err := parseEssentiaBPM([]byte(data)); err == nil {
+		if _, err := parseAubioBPM(data); err == nil {
 			t.Errorf("%s: expected error, got nil", name)
 		}
 	}

@@ -24,12 +24,17 @@ RUN npm run build
 # ── Stage 3: runtime ───────────────────────────────────────────────
 FROM alpine:3.20.3
 
-# Runtime needs only ffmpeg/ffprobe (scanner metadata, HLS, subtitles, thumbnails);
-# the package set is pinned by the alpine:3.20.3 base tag. Tag-write is pure-Go,
-# so taglib is NOT required. essentia (BPM) is not packaged in Alpine and is
-# optional: BPM analysis stays disabled unless you supply ESSENTIA_BIN pointing to
-# an essentia_streaming_extractor_music binary you install/mount separately.
-RUN apk add --no-cache ffmpeg && rm -rf /var/cache/apk/*
+# Runtime needs ffmpeg/ffprobe (scanner metadata, HLS, subtitles, thumbnails) and
+# aubio (BPM analysis: files are decoded with ffmpeg then `aubio tempo` estimates
+# the tempo). Both come from the alpine:3.20.3 repos (aubio is in community).
+# Tag-write is pure-Go, so taglib is NOT required.
+#
+# If a future Alpine drops the aubio package, build it from source pinned to a
+# known version instead, e.g.:
+#   RUN apk add --no-cache --virtual .build git build-base python3 libsndfile-dev \
+#       && git clone --depth 1 --branch 0.4.9 https://github.com/aubio/aubio /tmp/aubio \
+#       && make -C /tmp/aubio && make -C /tmp/aubio install && apk del .build
+RUN apk add --no-cache ffmpeg aubio && rm -rf /var/cache/apk/*
 
 RUN addgroup -g 1000 appuser && \
     adduser -u 1000 -G appuser -s /bin/sh -D appuser

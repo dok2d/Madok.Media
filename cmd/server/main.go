@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"log/slog"
@@ -191,12 +192,33 @@ func main() {
 	// Frontend SPA (stage 07) — serves built assets with index.html fallback.
 	router.NotFound(webui.Handler(cfg.WebDir))
 
-	// Background metadata enrichment + BPM analysis (stage 04).
+	// Background metadata enrichment + BPM analysis (stage 04). The BPM analyzer
+	// is created unconditionally so the admin "recalculate BPM" action works even
+	// with the periodic metadata loop disabled.
+	bpmAnalyzer := metadata.NewBPMAnalyzer(appDB.Pool(), log, cfg.AubioBin, cfg.BPMWorkers)
 	if cfg.MetadataEnabled && coverStore != nil {
-		bpm := metadata.NewBPMAnalyzer(appDB.Pool(), log, cfg.EssentiaBin, cfg.BPMWorkers)
 		enricher := metadata.NewEnricher(appDB.Pool(), log, coverStore, cfg.TMDBAPIKey, cfg.TagBackupDir)
-		go runMetadataLoop(cleanupCtx, log, cfg.MetadataInterval, bpm, enricher)
+		go runMetadataLoop(cleanupCtx, log, cfg.MetadataInterval, bpmAnalyzer, enricher)
 	}
+	// Admin: on-demand BPM recalculation (fills tracks with NULL bpm) + progress,
+	// without needing a rescan.
+	router.Group(func(r chi.Router) {
+		r.Use(authHandler.RequireAuth)
+		r.Use(authHandler.RequireAdmin)
+		r.Post("/api/v1/admin/bpm/analyze", func(w http.ResponseWriter, req *http.Request) {
+			started := bpmAnalyzer.Trigger(cleanupCtx)
+			w.Header().Set("Content-Type", "application/json")
+			_ = json.NewEncoder(w).Encode(map[string]bool{"started": started})
+		})
+		r.Get("/api/v1/admin/bpm/status", func(w http.ResponseWriter, req *http.Request) {
+			running, done, total, available := bpmAnalyzer.Status()
+			pending := countQuery(req.Context(), appDB.Pool(), `SELECT count(*) FROM tracks WHERE bpm IS NULL AND deleted_at IS NULL`)
+			w.Header().Set("Content-Type", "application/json")
+			_ = json.NewEncoder(w).Encode(map[string]interface{}{
+				"running": running, "done": done, "total": total, "available": available, "pending": pending,
+			})
+		})
+	})
 
 	// Background cleanup of expired sessions (task §10).
 	go func() {

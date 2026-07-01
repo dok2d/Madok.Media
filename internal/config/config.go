@@ -33,7 +33,7 @@ type Config struct {
 	// Metadata enrichment (stage 04).
 	CoversDir        string        `mapstructure:"covers_dir"`
 	TagBackupDir     string        `mapstructure:"tag_backup_dir"`
-	EssentiaBin      string        `mapstructure:"essentia_bin"`
+	AubioBin         string        `mapstructure:"aubio_bin"`
 	BPMWorkers       int           `mapstructure:"bpm_workers"`
 	TMDBAPIKey       string        `mapstructure:"tmdb_api_key"`
 	MetadataInterval time.Duration `mapstructure:"metadata_interval"`
@@ -87,7 +87,7 @@ func Load() *Config {
 
 		CoversDir:        envOr("COVERS_DIR", "/var/cache/covers"),
 		TagBackupDir:     envOr("TAGWRITE_BACKUP_DIR", ""),
-		EssentiaBin:      envOr("ESSENTIA_BIN", "essentia_streaming_extractor_music"),
+		AubioBin:         envOr("AUBIO_BIN", "aubio"),
 		BPMWorkers:       envInt("BPM_WORKERS", 2),
 		TMDBAPIKey:       envOr("TMDB_API_KEY", ""),
 		MetadataInterval: parseDuration(envOr("METADATA_INTERVAL", "6h")),

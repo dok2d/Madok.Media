@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { onMount } from 'svelte';
+  import { onMount, onDestroy } from 'svelte';
   import { confirmModal } from '../lib/modal';
   import { api } from '../api/client';
 
@@ -21,6 +21,7 @@
     } catch (e) {
       error = (e as Error).message;
     }
+    await loadBpm();
   });
 
   const cards: [keyof Dash, string][] = [
@@ -33,6 +34,39 @@
     ['unidentified', 'Не опознано'],
     ['pending_scrobbles', 'Pending скроблов'],
   ];
+
+  // ── BPM recalculation (fills tracks with NULL bpm, with progress) ──
+  interface BpmStatus {
+    running: boolean;
+    done: number;
+    total: number;
+    available: boolean;
+    pending: number;
+  }
+  let bpm: BpmStatus | null = null;
+  let bpmPoll: ReturnType<typeof setInterval> | null = null;
+  async function loadBpm() {
+    try {
+      bpm = await api.get<BpmStatus>('/admin/bpm/status');
+      if (bpm.running && !bpmPoll) {
+        bpmPoll = setInterval(loadBpm, 1500);
+      } else if (!bpm.running && bpmPoll) {
+        clearInterval(bpmPoll);
+        bpmPoll = null;
+      }
+    } catch {
+      bpm = null;
+    }
+  }
+  async function recalcBpm() {
+    try {
+      await api.post('/admin/bpm/analyze');
+      await loadBpm();
+    } catch (e) {
+      cleanupMsg = 'BPM: ' + (e as Error).message;
+    }
+  }
+  onDestroy(() => bpmPoll && clearInterval(bpmPoll));
 
   let cleaning = false;
   let cleanupMsg = '';
@@ -76,6 +110,23 @@
         <div class="lbl">{label}</div>
       </div>
     {/each}
+  </div>
+{/if}
+
+{#if bpm}
+  <div class="card maint">
+    <h2>BPM</h2>
+    {#if !bpm.available}
+      <p class="lbl">Анализатор недоступен (нет aubio/ffmpeg в окружении).</p>
+    {:else if bpm.running}
+      <p class="lbl">Идёт анализ: {bpm.done} / {bpm.total}…</p>
+      <progress value={bpm.done} max={bpm.total || 1}></progress>
+    {:else}
+      <p class="lbl">
+        {bpm.pending > 0 ? `Треков без BPM: ${bpm.pending}` : 'У всех треков есть BPM.'}
+      </p>
+      <button class="primary" on:click={recalcBpm} disabled={bpm.pending === 0}>Пересчитать BPM</button>
+    {/if}
   </div>
 {/if}
 
