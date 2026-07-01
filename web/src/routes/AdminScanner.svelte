@@ -128,9 +128,16 @@
     await loadDirInfo();
   }
 
+  let wasRunning = false;
   async function loadStatus() {
     try {
       status = await api.get<Status>('/admin/scan/status');
+      // When a scan/reassign finishes, refresh the (now stale) directory counts.
+      if (wasRunning && !status.is_running) {
+        if (selectedPath) await loadDirInfo();
+        await loadFailed();
+      }
+      wasRunning = status.is_running;
     } catch (e) {
       error = (e as Error).message;
     }

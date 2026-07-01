@@ -16,31 +16,51 @@
       error = (e as Error).message;
     }
   }
+  // Surface failures instead of silently no-op'ing a role change / deactivate.
+  async function guard(fn: () => Promise<void>) {
+    error = '';
+    try {
+      await fn();
+    } catch (e) {
+      error = (e as Error).message;
+      await alertModal('Не удалось: ' + (e as Error).message);
+    }
+  }
   async function create() {
-    await api.post('/admin/users', nu);
-    nu = { username: '', password: '', role: 'user' };
-    await load();
+    await guard(async () => {
+      await api.post('/admin/users', nu);
+      nu = { username: '', password: '', role: 'user' };
+      await load();
+    });
   }
   async function setRole(u: User, role: string) {
-    await api.patch(`/admin/users/${u.id}`, { role });
-    await load();
+    await guard(async () => {
+      await api.patch(`/admin/users/${u.id}`, { role });
+      await load();
+    });
   }
   function onRoleChange(u: User, e: Event) {
     void setRole(u, (e.currentTarget as HTMLSelectElement).value);
   }
   async function toggleActive(u: User) {
-    await api.patch(`/admin/users/${u.id}`, { active: !u.is_active });
-    await load();
+    await guard(async () => {
+      await api.patch(`/admin/users/${u.id}`, { active: !u.is_active });
+      await load();
+    });
   }
   async function remove(u: User) {
     if (await confirmModal(`Удалить ${u.username}?`, { ok: 'Удалить', danger: true })) {
-      await api.del(`/admin/users/${u.id}`);
-      await load();
+      await guard(async () => {
+        await api.del(`/admin/users/${u.id}`);
+        await load();
+      });
     }
   }
   async function resetPw(u: User) {
-    const r = await api.post<{ new_password: string }>(`/admin/users/${u.id}/reset-password`);
-    await alertModal(`Новый пароль для ${u.username}: ${r.new_password}`);
+    await guard(async () => {
+      const r = await api.post<{ new_password: string }>(`/admin/users/${u.id}/reset-password`);
+      await alertModal(`Новый пароль для ${u.username}: ${r.new_password}`);
+    });
   }
   onMount(load);
 </script>

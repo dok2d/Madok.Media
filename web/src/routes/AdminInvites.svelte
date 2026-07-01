@@ -1,6 +1,7 @@
 <script lang="ts">
   import { onMount } from 'svelte';
   import { api } from '../api/client';
+  import { confirmModal } from '../lib/modal';
 
   interface Invite {
     id: string;
@@ -22,13 +23,23 @@
     }
   }
   async function create() {
-    const r = await api.post<{ code: string }>('/admin/invites');
-    lastLink = `${window.location.origin}/#/register?invite=${r.code}`;
-    await load();
+    try {
+      const r = await api.post<{ code: string }>('/admin/invites');
+      lastLink = `${window.location.origin}/#/register?invite=${r.code}`;
+      await load();
+    } catch (e) {
+      error = (e as Error).message;
+    }
   }
   async function revoke(id: string) {
-    await api.del(`/admin/invites/${id}`);
-    await load();
+    if (!(await confirmModal('Отозвать инвайт? Ссылка перестанет работать.', { ok: 'Отозвать', danger: true })))
+      return;
+    try {
+      await api.del(`/admin/invites/${id}`);
+      await load();
+    } catch (e) {
+      error = (e as Error).message;
+    }
   }
   function copy(text: string) {
     navigator.clipboard?.writeText(text);
