@@ -264,7 +264,7 @@ func (e *Engine) upsertAlbum(ctx context.Context, title string, artistID *string
 	var id string
 	err := e.pool.QueryRow(ctx, `
 		INSERT INTO albums (title, artist_id) VALUES ($1, $2)
-		ON CONFLICT (artist_id, title) DO UPDATE SET title = EXCLUDED.title
+		ON CONFLICT (COALESCE(artist_id, '00000000-0000-0000-0000-000000000000'::uuid), title) DO UPDATE SET title = EXCLUDED.title
 		RETURNING id`, title, artistID).Scan(&id)
 	if err != nil {
 		return nil, fmt.Errorf("upsert album: %w", err)
@@ -637,12 +637,8 @@ func (e *Engine) detectRename(ctx context.Context, hashHead []byte) (id, table s
 		return id, "tracks", true
 	}
 	if err := e.pool.QueryRow(ctx,
-		`SELECT id FROM episodes WHERE hash_head = $1 AND deleted_at IS NOT NULL LIMIT 1`, hashHead).Scan(&id); err == nil {
-		return id, "episodes", true
-	}
-	if err := e.pool.QueryRow(ctx,
-		`SELECT id FROM movies WHERE hash_head = $1 AND deleted_at IS NOT NULL LIMIT 1`, hashHead).Scan(&id); err == nil {
-		return id, "movies", true
+		`SELECT id FROM video_item WHERE hash_head = $1 AND deleted_at IS NOT NULL LIMIT 1`, hashHead).Scan(&id); err == nil {
+		return id, "video_item", true
 	}
 	return "", "", false
 }
@@ -653,7 +649,7 @@ func (e *Engine) handleRename(ctx context.Context, table, oldID string, fi *File
 	dbPath := filepath.ToSlash(fi.Path)
 	var query string
 	switch table {
-	case "tracks", "episodes", "movies":
+	case "tracks", "video_item":
 		query = fmt.Sprintf(`UPDATE %s SET path=$1, size=$2, mtime=$3, hash_head=$4, deleted_at=NULL, updated_at=now() WHERE id=$5`, table)
 	default:
 		return fmt.Errorf("unknown rename table %q", table)
@@ -672,8 +668,9 @@ func (e *Engine) removeDeletedFiles(ctx context.Context, rootName string) {
 	case "audio":
 		e.markDeletedInTable(ctx, "tracks", e.cfg.AudioRoot)
 	case "video":
-		e.markDeletedInTable(ctx, "movies", e.cfg.VideoRoot)
-		e.markDeletedInTable(ctx, "episodes", e.cfg.VideoRoot)
+		// The live video catalog is video_item (migration 000031); movies/episodes
+		// are the legacy tables and no longer receive new rows.
+		e.markDeletedInTable(ctx, "video_item", e.cfg.VideoRoot)
 	}
 }
 

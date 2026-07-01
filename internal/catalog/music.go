@@ -395,6 +395,7 @@ func (s *Store) getGenre(w http.ResponseWriter, r *http.Request) {
 func scanAlbums(rows interface {
 	Next() bool
 	Scan(...interface{}) error
+	Err() error
 }) ([]Album, error) {
 	out := []Album{}
 	for rows.Next() {
@@ -406,12 +407,14 @@ func scanAlbums(rows interface {
 		_ = json.Unmarshal(artistsJSON, &a.Artists)
 		out = append(out, a)
 	}
-	return out, nil
+	// A connection drop mid-iteration must not serve a truncated list as 200 OK.
+	return out, rows.Err()
 }
 
 func scanTracks(rows interface {
 	Next() bool
 	Scan(...interface{}) error
+	Err() error
 }) ([]Track, error) {
 	out := []Track{}
 	for rows.Next() {
@@ -425,5 +428,5 @@ func scanTracks(rows interface {
 		_ = json.Unmarshal(artistsJSON, &t.Artists)
 		out = append(out, t)
 	}
-	return out, nil
+	return out, rows.Err()
 }

@@ -69,7 +69,7 @@ func (s *Store) Routes(r chi.Router) {
 	r.Get("/api/v1/video/play-url/{media_type}/{id}", s.videoPlayURL)
 	r.Get("/api/v1/video/raw/{token}", s.videoRaw)
 	r.Get("/api/v1/video/hls/{token}/index.m3u8", s.hlsIndex)
-	r.Get("/api/v1/video/hls/{token}/{segment}", s.hlsSegment)
+	r.Get("/api/v1/video/hls/{token}/{variant}/{segment}", s.hlsSegment)
 	r.Delete("/api/v1/video/hls/{token}", s.hlsDelete)
 
 	r.Get("/api/v1/video/subtitles/{media_type}/{media_id}", s.subtitleList)
@@ -125,7 +125,7 @@ func (s *Store) videoPlayURL(w http.ResponseWriter, r *http.Request) {
 	tok := signToken(s.secret, "video", id, exp)
 	// Build the scrubbing sprite in the background, in parallel with playback, so
 	// the timeline preview is ready by the time the user hovers.
-	if path, dur, err := s.videoPathAndDuration(context.Background(), mtype, id); err == nil {
+	if path, dur, err := s.videoPathAndDuration(r.Context(), mtype, id); err == nil {
 		go func() {
 			if _, gerr := s.thumbs.ensureSprite(context.Background(), mtype, id, path, dur); gerr != nil {
 				s.log.Warn("sprite pre-generation failed", "id", id, "error", gerr)

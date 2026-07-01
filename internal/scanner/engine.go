@@ -148,7 +148,8 @@ func (e *Engine) ScanPath(ctx context.Context, path string) error {
 // hash_head and is treated as a rename.
 func (e *Engine) markPathDeleted(ctx context.Context, path string) error {
 	dbPath := filepath.ToSlash(path)
-	for _, table := range []string{"tracks", "movies", "episodes"} {
+	// tracks + video_item are the live catalog tables (movies/episodes are legacy).
+	for _, table := range []string{"tracks", "video_item"} {
 		if _, err := e.pool.Exec(ctx,
 			fmt.Sprintf(`UPDATE %s SET deleted_at=now(), updated_at=now() WHERE path=$1 AND deleted_at IS NULL`, table),
 			dbPath); err != nil {

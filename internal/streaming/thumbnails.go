@@ -33,8 +33,14 @@ type ThumbStore struct {
 	dir string
 
 	mu       sync.Mutex
-	inflight map[string]*sync.Mutex // per-id locks so a sprite is generated once
-	sem      chan struct{}          // bounds concurrent ffmpeg processes
+	inflight map[string]*lockEntry // per-id locks so a sprite is generated once
+	sem      chan struct{}         // bounds concurrent ffmpeg processes
+}
+
+// lockEntry is a refcounted per-id mutex; freed when the last holder releases.
+type lockEntry struct {
+	mu   sync.Mutex
+	refs int
 }
 
 func NewThumbStore(dir string) *ThumbStore {
@@ -42,19 +48,33 @@ func NewThumbStore(dir string) *ThumbStore {
 		dir = "/var/cache/thumbnails"
 	}
 	_ = os.MkdirAll(dir, 0o755)
-	return &ThumbStore{dir: dir, inflight: make(map[string]*sync.Mutex), sem: make(chan struct{}, spriteConcurrency)}
+	return &ThumbStore{dir: dir, inflight: make(map[string]*lockEntry), sem: make(chan struct{}, spriteConcurrency)}
 }
 
-// lockFor returns the per-id mutex (creating it on first use).
+// lockFor returns the per-id mutex (creating it on first use). Pair every
+// lockFor with releaseLock so entries don't accumulate one per media id forever.
 func (t *ThumbStore) lockFor(key string) *sync.Mutex {
 	t.mu.Lock()
 	defer t.mu.Unlock()
-	m, ok := t.inflight[key]
+	e, ok := t.inflight[key]
 	if !ok {
-		m = &sync.Mutex{}
-		t.inflight[key] = m
+		e = &lockEntry{}
+		t.inflight[key] = e
 	}
-	return m
+	e.refs++
+	return &e.mu
+}
+
+// releaseLock drops a reference taken by lockFor and frees the entry at zero.
+func (t *ThumbStore) releaseLock(key string) {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	if e, ok := t.inflight[key]; ok {
+		e.refs--
+		if e.refs <= 0 {
+			delete(t.inflight, key)
+		}
+	}
 }
 
 func (t *ThumbStore) spritePath(mtype, id string) string {
@@ -70,8 +90,10 @@ func (t *ThumbStore) ensureSprite(ctx context.Context, mtype, id, srcPath string
 		return out, nil
 	}
 
-	lk := t.lockFor(mtype + "/" + id)
+	key := mtype + "/" + id
+	lk := t.lockFor(key)
 	lk.Lock()
+	defer t.releaseLock(key)
 	defer lk.Unlock()
 	if _, err := os.Stat(out); err == nil { // built while we waited
 		return out, nil

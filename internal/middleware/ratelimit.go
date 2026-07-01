@@ -11,6 +11,7 @@ type RateLimiter struct {
 	mu          sync.Mutex
 	ipBuckets   map[string]*tokenBucket // IP → bucket
 	accountLock map[string]accountState // username → state
+	lastSweep   time.Time               // last stale-bucket sweep (see sweepLocked)
 	log         *slog.Logger
 
 	// Config
@@ -102,6 +103,7 @@ func (rl *RateLimiter) AllowAPIRequest(ip string) bool {
 	defer rl.mu.Unlock()
 
 	now := time.Now()
+	rl.sweepLocked(now)
 	tb, exists := rl.ipBuckets["__api:"+ip]
 	if !exists {
 		tb = &tokenBucket{tokens: float64(rl.apiLimitPerIP), last: now}
@@ -117,6 +119,25 @@ func (rl *RateLimiter) AllowAPIRequest(ip string) bool {
 	tb.last = now
 
 	return tb.tokens >= 1
+}
+
+// sweepLocked drops buckets idle long enough to be fully refilled — otherwise
+// the map grows one entry per unique client IP forever. Runs at most every 10
+// minutes; the caller must hold rl.mu.
+func (rl *RateLimiter) sweepLocked(now time.Time) {
+	if now.Sub(rl.lastSweep) < 10*time.Minute {
+		return
+	}
+	rl.lastSweep = now
+	stale := 10 * time.Minute
+	if rl.windowSize > stale {
+		stale = rl.windowSize
+	}
+	for ip, tb := range rl.ipBuckets {
+		if now.Sub(tb.last) > stale {
+			delete(rl.ipBuckets, ip)
+		}
+	}
 }
 
 // RecordFailedLogin records a failed login attempt and returns whether the account is locked.

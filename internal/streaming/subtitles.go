@@ -115,7 +115,10 @@ func (s *Store) subtitleVTT(w http.ResponseWriter, r *http.Request) {
 		vtt, err = ffmpegToVTT(ctx, path, "0:"+idx)
 	case strings.HasPrefix(track, "ext-"):
 		extPath := filepath.Join(filepath.Dir(path), strings.TrimPrefix(track, "ext-"))
-		if !strings.HasPrefix(filepath.Clean(extPath), filepath.Dir(path)) {
+		// Compare against the directory WITH a trailing separator: a bare prefix
+		// check lets "ext-../Show2/x.srt" through when a sibling dir shares the
+		// prefix (/media/Show vs /media/Show2).
+		if !strings.HasPrefix(filepath.Clean(extPath), filepath.Dir(path)+string(os.PathSeparator)) {
 			writeErr(w, http.StatusBadRequest, "bad_path", "invalid subtitle path")
 			return
 		}

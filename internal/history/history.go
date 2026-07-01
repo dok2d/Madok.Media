@@ -51,14 +51,21 @@ func (s *Store) startEvent(ctx context.Context, uid, trackID, ctxType, ctxID str
 		VALUES ($1, $2, $3, $4, 0, false) RETURNING id`,
 		uid, trackID, nullStr(ctxType), nullStr(ctxID)).Scan(&id)
 	if err == nil && s.scrobbler != nil {
-		s.scrobbler.NowPlaying(ctx, uid, trackID) // audio "now playing"
+		// Off the request path: last.fm outages (5s timeout + retry) must not
+		// delay playback start.
+		go s.scrobbler.NowPlaying(context.WithoutCancel(ctx), uid, trackID)
 	}
 	return id, err
 }
 
 func (s *Store) progressEvent(ctx context.Context, uid, eventID string, played float64) error {
+	// listening_events is partitioned by started_at; without a window on the
+	// partition key every 5s ping probes the index of every partition. Live
+	// events are at most hours old — 7 days is a generous bound.
 	_, err := s.pool.Exec(ctx,
-		`UPDATE listening_events SET played_seconds=$3 WHERE id=$1 AND user_id=$2`, eventID, uid, played)
+		`UPDATE listening_events SET played_seconds=$3
+		 WHERE id=$1 AND user_id=$2 AND started_at > now() - interval '7 days'`,
+		eventID, uid, played)
 	return err
 }
 
@@ -72,7 +79,8 @@ func (s *Store) completeEvent(ctx context.Context, uid, eventID string, played f
 	if err := s.pool.QueryRow(ctx, `
 		SELECT t.duration_seconds, le.track_id, le.started_at
 		FROM listening_events le JOIN tracks t ON t.id = le.track_id
-		WHERE le.id=$1 AND le.user_id=$2`, eventID, uid).Scan(&dur, &trackID, &startedAt); err != nil {
+		WHERE le.id=$1 AND le.user_id=$2 AND le.started_at > now() - interval '7 days'`,
+		eventID, uid).Scan(&dur, &trackID, &startedAt); err != nil {
 		return err
 	}
 	completed := false
@@ -80,10 +88,13 @@ func (s *Store) completeEvent(ctx context.Context, uid, eventID string, played f
 		completed = Completed(played, *dur)
 	}
 	_, err := s.pool.Exec(ctx,
-		`UPDATE listening_events SET played_seconds=$3, completed=$4 WHERE id=$1 AND user_id=$2`,
+		`UPDATE listening_events SET played_seconds=$3, completed=$4
+		 WHERE id=$1 AND user_id=$2 AND started_at > now() - interval '7 days'`,
 		eventID, uid, played, completed)
 	if err == nil && s.scrobbler != nil && trackID != "" {
-		s.scrobbler.MaybeScrobble(ctx, uid, trackID, played, startedAt)
+		// Async for the same reason as NowPlaying: the client is done with the
+		// track; a slow last.fm must not block the completion response.
+		go s.scrobbler.MaybeScrobble(context.WithoutCancel(ctx), uid, trackID, played, startedAt)
 	}
 	return err
 }
@@ -102,8 +113,13 @@ func (s *Store) getResumeAudio(ctx context.Context, uid string) (*AudioResume, e
 	err := s.pool.QueryRow(ctx,
 		`SELECT queue, active_index, position_seconds FROM resume_positions WHERE user_id=$1`, uid).
 		Scan(&queue, &r.ActiveIndex, &r.PositionSeconds)
-	if err != nil {
+	if errors.Is(err, pgx.ErrNoRows) {
 		return &AudioResume{Queue: json.RawMessage("[]"), ActiveIndex: -1}, nil
+	}
+	if err != nil {
+		// A transient DB error must not masquerade as "no saved queue": the
+		// client would happily PUT an empty state over the user's real one.
+		return nil, err
 	}
 	if queue == nil {
 		queue = []byte("[]")

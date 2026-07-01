@@ -4,6 +4,7 @@ package admin
 
 import (
 	"context"
+	"fmt"
 	"log/slog"
 	"path/filepath"
 
@@ -141,17 +142,29 @@ func (s *Store) patchTrack(ctx context.Context, id string, e TrackEdit) error {
 	}
 
 	var artistID, albumID, genreID *string
+	var err error
 	if e.Artist != "" {
-		artistID, _ = s.upsertSimple(ctx, `INSERT INTO artists (name, sort_name) VALUES ($1, lower($1)) ON CONFLICT (name) DO UPDATE SET name=EXCLUDED.name RETURNING id`, e.Artist)
+		// The unique index is on lower(name) (migration 000018) — a plain (name)
+		// conflict target has no matching constraint and always errors.
+		artistID, err = s.upsertSimple(ctx, `INSERT INTO artists (name, sort_name) VALUES ($1, lower($1)) ON CONFLICT (lower(name)) DO UPDATE SET name=EXCLUDED.name RETURNING id`, e.Artist)
+		if err != nil {
+			return fmt.Errorf("upsert artist: %w", err)
+		}
 	}
 	if e.Album != "" {
-		albumID, _ = s.upsertAlbum(ctx, e.Album, artistID)
+		albumID, err = s.upsertAlbum(ctx, e.Album, artistID)
+		if err != nil {
+			return fmt.Errorf("upsert album: %w", err)
+		}
 	}
 	if e.Genre != "" {
-		genreID, _ = s.upsertSimple(ctx, `INSERT INTO genres (name) VALUES ($1) ON CONFLICT (name) DO UPDATE SET name=EXCLUDED.name RETURNING id`, e.Genre)
+		genreID, err = s.upsertSimple(ctx, `INSERT INTO genres (name) VALUES ($1) ON CONFLICT (name) DO UPDATE SET name=EXCLUDED.name RETURNING id`, e.Genre)
+		if err != nil {
+			return fmt.Errorf("upsert genre: %w", err)
+		}
 	}
 
-	_, err := s.pool.Exec(ctx, `
+	_, err = s.pool.Exec(ctx, `
 		UPDATE tracks SET
 			title = COALESCE(NULLIF($2,''), title),
 			artist_id = COALESCE($3, artist_id),
@@ -186,7 +199,7 @@ func (s *Store) upsertSimple(ctx context.Context, query, name string) (*string, 
 func (s *Store) upsertAlbum(ctx context.Context, title string, artistID *string) (*string, error) {
 	var id string
 	if err := s.pool.QueryRow(ctx,
-		`INSERT INTO albums (title, artist_id) VALUES ($1,$2) ON CONFLICT (artist_id, title) DO UPDATE SET title=EXCLUDED.title RETURNING id`,
+		`INSERT INTO albums (title, artist_id) VALUES ($1,$2) ON CONFLICT (COALESCE(artist_id, '00000000-0000-0000-0000-000000000000'::uuid), title) DO UPDATE SET title=EXCLUDED.title RETURNING id`,
 		title, artistID).Scan(&id); err != nil {
 		return nil, err
 	}

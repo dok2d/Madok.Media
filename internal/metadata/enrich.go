@@ -51,10 +51,14 @@ func (e *Enricher) RunOnce(ctx context.Context) error {
 }
 
 func (e *Enricher) enrichTracks(ctx context.Context) error {
+	// Least-recently-attempted first: tracks MusicBrainz doesn't know stay
+	// unidentified, and without an order they pinned the batch forever while the
+	// rest of the library never got a turn.
 	rows, err := e.pool.Query(ctx, `
 		SELECT t.id, t.path, t.title, COALESCE(a.name, ''), t.album_id
 		FROM tracks t LEFT JOIN artists a ON a.id = t.artist_id
 		WHERE t.is_identified = false AND t.deleted_at IS NULL
+		ORDER BY t.enrich_attempted_at ASC NULLS FIRST
 		LIMIT $1`, e.batch)
 	if err != nil {
 		return fmt.Errorf("query unidentified tracks: %w", err)
@@ -73,6 +77,17 @@ func (e *Enricher) enrichTracks(ctx context.Context) error {
 		batch = append(batch, r)
 	}
 	rows.Close()
+
+	// Stamp the attempt up front so failures/not-found rotate out of the batch.
+	if len(batch) > 0 {
+		ids := make([]string, len(batch))
+		for i, r := range batch {
+			ids[i] = r.id
+		}
+		if _, err := e.pool.Exec(ctx, `UPDATE tracks SET enrich_attempted_at = now() WHERE id = ANY($1)`, ids); err != nil {
+			e.log.Warn("stamp enrich attempts", "error", err)
+		}
+	}
 
 	for _, r := range batch {
 		if ctx.Err() != nil {
@@ -139,6 +154,17 @@ func (e *Enricher) enrichMovies(ctx context.Context) error {
 		batch = append(batch, r)
 	}
 	rows.Close()
+
+	// Stamp the attempt up front so failures/not-found rotate out of the batch.
+	if len(batch) > 0 {
+		ids := make([]string, len(batch))
+		for i, r := range batch {
+			ids[i] = r.id
+		}
+		if _, err := e.pool.Exec(ctx, `UPDATE tracks SET enrich_attempted_at = now() WHERE id = ANY($1)`, ids); err != nil {
+			e.log.Warn("stamp enrich attempts", "error", err)
+		}
+	}
 
 	for _, r := range batch {
 		if ctx.Err() != nil {

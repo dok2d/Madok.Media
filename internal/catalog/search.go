@@ -210,13 +210,22 @@ func (s *Store) suggest(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusOK, map[string]interface{}{"suggestions": []string{}})
 		return
 	}
+	// Per-table trigram-operator form: % and <-> use the gist trgm indexes, so
+	// each keystroke probes indexes instead of computing similarity() over every
+	// row of three tables. Prefix ILIKE keeps short-query matches the % operator
+	// misses below its similarity threshold.
 	rows, err := s.pool.Query(r.Context(), `
 		SELECT name FROM (
-			SELECT name, similarity(name, $1) AS sim FROM artists
-			UNION ALL SELECT title, similarity(title, $1) FROM albums
-			UNION ALL SELECT title, similarity(title, $1) FROM movies
-		) x WHERE name ILIKE '%' || $1 || '%' OR sim > 0.2
-		ORDER BY sim DESC LIMIT 10`, q)
+			(SELECT name, name <-> $1 AS dist FROM artists
+			 WHERE name % $1 OR name ILIKE $1 || '%' ORDER BY name <-> $1 LIMIT 10)
+			UNION ALL
+			(SELECT title, title <-> $1 FROM albums
+			 WHERE title % $1 OR title ILIKE $1 || '%' ORDER BY title <-> $1 LIMIT 10)
+			UNION ALL
+			(SELECT title, title <-> $1 FROM video_item
+			 WHERE deleted_at IS NULL AND (title % $1 OR title ILIKE $1 || '%')
+			 ORDER BY title <-> $1 LIMIT 10)
+		) x ORDER BY dist LIMIT 10`, q)
 	if err != nil {
 		writeErr(w, http.StatusInternalServerError, "db_error", err.Error())
 		return

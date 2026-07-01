@@ -241,7 +241,7 @@ func (s *Store) adminEditTrack(w http.ResponseWriter, r *http.Request) {
 		var alid string
 		if err := s.pool.QueryRow(ctx,
 			`INSERT INTO albums (title, artist_id) VALUES ($1,$2)
-			 ON CONFLICT (artist_id, title) DO UPDATE SET title=EXCLUDED.title RETURNING id`,
+			 ON CONFLICT (COALESCE(artist_id, '00000000-0000-0000-0000-000000000000'::uuid), title) DO UPDATE SET title=EXCLUDED.title RETURNING id`,
 			req.Album, artistID).Scan(&alid); err != nil {
 			writeErr(w, http.StatusInternalServerError, "db_error", err.Error())
 			return

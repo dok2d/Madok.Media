@@ -16,19 +16,24 @@ import (
 	"github.com/go-chi/chi/v5"
 )
 
-var segmentName = regexp.MustCompile(`^seg\d+\.ts$`)
+var (
+	segmentName = regexp.MustCompile(`^seg\d+\.ts$`)
+	variantName = regexp.MustCompile(`^a-?\d+-t\d+$`)
+	segmentRef  = regexp.MustCompile(`seg\d+\.ts`)
+)
 
 type hlsSession struct {
+	id         string // media id (one media id can have several variants)
 	dir        string
 	cancel     context.CancelFunc
+	done       chan struct{} // closed once the ffmpeg process has exited
 	lastAccess time.Time
-	audio      int // absolute audio stream index this session was packaged with (-1 = default)
-	start      int // input seek offset in seconds the playlist begins at
 }
 
 // hlsFFmpeg starts the HLS packager for srcPath into dir, mapping the chosen
 // audio stream (audio<0 → ffmpeg's default selection) and seeking to start sec.
-func hlsFFmpeg(ctx context.Context, srcPath, dir string, audio, start int) *exec.Cmd {
+// baseURL prefixes segment references in the playlist (the variant subpath).
+func hlsFFmpeg(ctx context.Context, srcPath, dir, baseURL string, audio, start int) *exec.Cmd {
 	args := []string{"-y"}
 	if start > 0 {
 		args = append(args, "-ss", strconv.Itoa(start))
@@ -41,6 +46,7 @@ func hlsFFmpeg(ctx context.Context, srcPath, dir string, audio, start int) *exec
 		"-c:v", "copy", "-c:a", "aac",
 		"-f", "hls", "-hls_time", "6", "-hls_list_size", "0",
 		"-hls_flags", "independent_segments",
+		"-hls_base_url", baseURL,
 		"-hls_segment_filename", filepath.Join(dir, "seg%d.ts"),
 		filepath.Join(dir, "index.m3u8"))
 	return exec.CommandContext(ctx, "ffmpeg", args...)
@@ -64,64 +70,94 @@ func NewHLSManager(baseDir string, log *slog.Logger, idle time.Duration) *HLSMan
 	return &HLSManager{baseDir: baseDir, log: log, idle: idle, sessions: make(map[string]*hlsSession)}
 }
 
-// ensure starts (once) the HLS packaging for id with the given audio stream and
-// waits for the playlist. Switching audio restarts ffmpeg in the same dir.
+// hlsVariant names the (audio, start) packaging of a media id; each variant is
+// its own session with its own directory and ffmpeg.
+func hlsVariant(audio, start int) string {
+	return fmt.Sprintf("a%d-t%d", audio, start)
+}
+
+// maxVariantsPerID bounds abandoned seek leftovers: every seek/audio-switch
+// creates a new variant, and an active viewer touches its variant on every
+// segment request, so evicting the least-recently-used one only drops streams
+// nobody is pulling anymore.
+const maxVariantsPerID = 4
+
+// ensure starts (once) the HLS packaging for the (id, audio, start) variant and
+// waits for the playlist. Sessions are keyed per VARIANT, not per media id:
+// concurrent viewers (or tabs) with different positions/audio tracks no longer
+// clobber each other's segments by restarting one shared packager in place.
 func (m *HLSManager) ensure(id, srcPath string, audio, start int) (string, error) {
+	variant := hlsVariant(audio, start)
+	key := id + "/" + variant
 	m.mu.Lock()
-	if sess, ok := m.sessions[id]; ok {
+	if sess, ok := m.sessions[key]; ok {
 		sess.lastAccess = time.Now()
 		dir := sess.dir
-		if sess.audio == audio && sess.start == start {
-			m.mu.Unlock()
-			return dir, m.waitForPlaylist(dir)
-		}
-		// Audio track or start offset changed → restart the packager in place.
-		sess.cancel()
-		clearSegments(dir)
-		ctx, cancel := context.WithCancel(context.Background())
-		cmd := hlsFFmpeg(ctx, srcPath, dir, audio, start)
-		if err := cmd.Start(); err != nil {
-			cancel()
-			m.mu.Unlock()
-			return "", fmt.Errorf("restart ffmpeg hls: %w", err)
-		}
-		go func() { _ = cmd.Wait() }()
-		sess.cancel = cancel
-		sess.audio = audio
-		sess.start = start
 		m.mu.Unlock()
 		return dir, m.waitForPlaylist(dir)
 	}
 
-	dir := filepath.Join(m.baseDir, id)
+	m.evictVariantsLocked(id)
+
+	dir := filepath.Join(m.baseDir, id, variant)
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		m.mu.Unlock()
 		return "", fmt.Errorf("create hls dir: %w", err)
 	}
 	ctx, cancel := context.WithCancel(context.Background())
-	cmd := hlsFFmpeg(ctx, srcPath, dir, audio, start)
+	cmd := hlsFFmpeg(ctx, srcPath, dir, variant+"/", audio, start)
 	if err := cmd.Start(); err != nil {
 		cancel()
 		m.mu.Unlock()
 		return "", fmt.Errorf("start ffmpeg hls: %w", err)
 	}
-	go func() { _ = cmd.Wait() }()
-	m.sessions[id] = &hlsSession{dir: dir, cancel: cancel, lastAccess: time.Now(), audio: audio, start: start}
+	done := make(chan struct{})
+	go func() { _ = cmd.Wait(); close(done) }()
+	m.sessions[key] = &hlsSession{id: id, dir: dir, cancel: cancel, done: done, lastAccess: time.Now()}
 	m.mu.Unlock()
 
 	return dir, m.waitForPlaylist(dir)
 }
 
-// clearSegments removes the playlist and segments so waitForPlaylist blocks until
-// the restarted packager produces fresh output.
-func clearSegments(dir string) {
-	entries, _ := os.ReadDir(dir)
-	for _, e := range entries {
-		name := e.Name()
-		if name == "index.m3u8" || segmentName.MatchString(name) {
-			_ = os.Remove(filepath.Join(dir, name))
+// evictVariantsLocked drops the least-recently-used variants of id down to the
+// cap before a new one is added. Caller holds m.mu.
+func (m *HLSManager) evictVariantsLocked(id string) {
+	var own []string
+	for key, sess := range m.sessions {
+		if sess.id == id {
+			own = append(own, key)
 		}
 	}
+	for len(own) >= maxVariantsPerID {
+		oldest := ""
+		for _, key := range own {
+			if oldest == "" || m.sessions[key].lastAccess.Before(m.sessions[oldest].lastAccess) {
+				oldest = key
+			}
+		}
+		sess := m.sessions[oldest]
+		delete(m.sessions, oldest)
+		for i, k := range own {
+			if k == oldest {
+				own = append(own[:i], own[i+1:]...)
+				break
+			}
+		}
+		go stopSession(sess)
+	}
+}
+
+// stopSession kills the packager, waits for it to actually exit (bounded) and
+// only then removes the directory — otherwise a dying ffmpeg can re-create
+// files after RemoveAll.
+func stopSession(sess *hlsSession) {
+	sess.cancel()
+	select {
+	case <-sess.done:
+	case <-time.After(3 * time.Second):
+	}
+	_ = os.RemoveAll(sess.dir)
+	_ = os.Remove(filepath.Dir(sess.dir)) // drop the parent id dir if now empty
 }
 
 // waitForPlaylist blocks until index.m3u8 has at least one segment referenced.
@@ -138,7 +174,7 @@ func (m *HLSManager) waitForPlaylist(dir string) error {
 }
 
 func hasSegment(playlist []byte) bool {
-	return regexp.MustCompile(`seg\d+\.ts`).Match(playlist)
+	return segmentRef.Match(playlist) // compiled once — this polls every 150ms
 }
 
 // Count returns the number of active HLS sessions.
@@ -160,25 +196,29 @@ func (m *HLSManager) shutdown() {
 	}
 }
 
-func (m *HLSManager) touch(id string) {
+func (m *HLSManager) touch(key string) {
 	m.mu.Lock()
-	if sess, ok := m.sessions[id]; ok {
+	if sess, ok := m.sessions[key]; ok {
 		sess.lastAccess = time.Now()
 	}
 	m.mu.Unlock()
 }
 
+// remove drops every variant session of the given media id.
 func (m *HLSManager) remove(id string) {
+	var stale []*hlsSession
 	m.mu.Lock()
-	sess, ok := m.sessions[id]
-	if ok {
-		delete(m.sessions, id)
+	for key, sess := range m.sessions {
+		if sess.id == id {
+			stale = append(stale, sess)
+			delete(m.sessions, key)
+		}
 	}
 	m.mu.Unlock()
-	if ok {
-		sess.cancel()
-		_ = os.RemoveAll(sess.dir)
+	for _, sess := range stale {
+		stopSession(sess)
 	}
+	_ = os.RemoveAll(filepath.Join(m.baseDir, id))
 }
 
 // gcLoop removes session directories idle longer than the timeout.
@@ -199,16 +239,15 @@ func (m *HLSManager) collect() {
 	now := time.Now()
 	var stale []*hlsSession
 	m.mu.Lock()
-	for id, sess := range m.sessions {
+	for key, sess := range m.sessions {
 		if now.Sub(sess.lastAccess) > m.idle {
 			stale = append(stale, sess)
-			delete(m.sessions, id)
+			delete(m.sessions, key)
 		}
 	}
 	m.mu.Unlock()
 	for _, sess := range stale {
-		sess.cancel()
-		_ = os.RemoveAll(sess.dir)
+		stopSession(sess)
 		m.log.Info("hls session garbage-collected", "dir", sess.dir)
 	}
 }
@@ -245,13 +284,14 @@ func (s *Store) hlsSegment(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	seg := chi.URLParam(r, "segment")
-	if !segmentName.MatchString(seg) {
+	variant := chi.URLParam(r, "variant")
+	if !segmentName.MatchString(seg) || !variantName.MatchString(variant) {
 		writeErr(w, http.StatusBadRequest, "bad_segment", "invalid segment name")
 		return
 	}
-	s.hls.touch(id)
+	s.hls.touch(id + "/" + variant)
 	w.Header().Set("Content-Type", "video/mp2t")
-	http.ServeFile(w, r, filepath.Join(s.hls.baseDir, id, seg))
+	http.ServeFile(w, r, filepath.Join(s.hls.baseDir, id, variant, seg))
 }
 
 func (s *Store) hlsDelete(w http.ResponseWriter, r *http.Request) {

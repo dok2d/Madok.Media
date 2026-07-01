@@ -309,6 +309,10 @@ func main() {
 	srv := &http.Server{
 		Addr:    addr,
 		Handler: router,
+		// Streaming responses can be long-lived, so no WriteTimeout; header read
+		// and idle keep-alive still get bounds (slowloris protection).
+		ReadHeaderTimeout: 10 * time.Second,
+		IdleTimeout:       120 * time.Second,
 	}
 
 	go func() {

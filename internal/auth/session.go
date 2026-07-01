@@ -74,7 +74,11 @@ func (s *SessionStore) Get(ctx context.Context, token string) (*Session, error) 
 		return nil, fmt.Errorf("session expired")
 	}
 
-	_, _ = s.pool.Exec(ctx, `UPDATE sessions SET last_seen_at = now() WHERE id = $1`, token)
+	// Throttled: every authenticated request hits Get; an unconditional write
+	// generated WAL on every GET. One touch per minute is plenty for "last seen".
+	_, _ = s.pool.Exec(ctx,
+		`UPDATE sessions SET last_seen_at = now() WHERE id = $1 AND last_seen_at < now() - interval '60 seconds'`,
+		token)
 
 	return &sess, nil
 }
