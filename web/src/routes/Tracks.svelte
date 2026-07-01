@@ -83,10 +83,16 @@
     }
   }
 
-  $: filterParams = { q, sort, order, bpm_from: bpmFrom, bpm_to: bpmTo, genre_id: genre, letter };
+  // NOTE: not a `$:` reactive value — reactive statements recompute AFTER the
+  // event handler finishes, so apply() called from on:change would push the
+  // PREVIOUS filter set into the URL and the list lagged one click behind the
+  // select (the "genre switch glitch"). A plain function reads live values.
+  function currentFilters(): Record<string, string> {
+    return { q, sort, order, bpm_from: bpmFrom, bpm_to: bpmTo, genre_id: genre, letter };
+  }
   // Filter change resets to the first page; pagination keeps the filters.
   function apply() {
-    push(buildHash('/music/tracks', filterParams).slice(1));
+    push(buildHash('/music/tracks', currentFilters()).slice(1));
   }
   function onSearch() {
     clearTimeout(debounce);
@@ -110,7 +116,7 @@
   }
   $: hasFilters = !!(q || bpmFrom || bpmTo || genre || letter);
   function onPage(e: CustomEvent<number>) {
-    push(buildHash('/music/tracks', { ...filterParams, page: String(e.detail) }).slice(1));
+    push(buildHash('/music/tracks', { ...currentFilters(), page: String(e.detail) }).slice(1));
     window.scrollTo(0, 0);
   }
 </script>

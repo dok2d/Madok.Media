@@ -30,6 +30,12 @@ func (s *Store) Routes(r chi.Router) {
 	r.Put("/api/v1/users/me/resume/audio", s.handlePutAudioResume)
 	r.Get("/api/v1/users/me/resume/video/{type}/{id}", s.handleGetVideoResume)
 	r.Put("/api/v1/users/me/resume/video/{type}/{id}", s.handlePutVideoResume)
+	// navigator.sendBeacon (tab close / hide) can only issue POST — without
+	// these aliases every beacon bounced with 405 and the final resume position
+	// and event completion were silently lost.
+	r.Post("/api/v1/events/listening/{id}/complete", s.handleComplete)
+	r.Post("/api/v1/users/me/resume/audio", s.handlePutAudioResume)
+	r.Post("/api/v1/users/me/resume/video/{type}/{id}", s.handlePutVideoResume)
 	r.Post("/api/v1/episodes/{id}/watched", s.handleWatched)
 	r.Post("/api/v1/items/{id}/watched", s.handleWatchedItem)
 }
