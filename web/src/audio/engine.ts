@@ -1069,11 +1069,13 @@ class AudioEngine {
   }
 
   private async refreshLiked(trackID: string): Promise<void> {
-    // best-effort; favorites list is small
+    // Single-row existence check — this runs on every track change, and pulling
+    // the favorites list here was both wasteful and wrong past 200 favorites.
     try {
-      const res = await api.get<{ data: Track[] }>('/favorites/tracks', { limit: 200 });
-      const liked = res.data?.some((t) => t.id === trackID) ?? false;
-      player.update((s) => ({ ...s, liked }));
+      const res = await api.get<{ liked: boolean }>(`/favorites/tracks/${trackID}`);
+      // Only apply if the track is still the active one (slow response guard).
+      const cur = currentTrack();
+      if (cur && cur.id === trackID) player.update((s) => ({ ...s, liked: res.liked }));
     } catch {
       /* ignore */
     }

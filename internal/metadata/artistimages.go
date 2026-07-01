@@ -13,30 +13,41 @@ package metadata
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"log/slog"
+	"net"
 	"net/http"
 	"net/url"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	"github.com/jackc/pgx/v5/pgxpool"
 )
 
 const (
-	artistImageBatch   = 400                    // artists per run (6h loop)
-	artistImagePause   = 150 * time.Millisecond // Deezer allows 50 req / 5 s per IP
-	artistImageRetry   = "14 days"              // re-ask for not-found artists after this
+	artistImageBatch = 400 // artists per run (6h loop)
+	// Deezer allows 50 requests per rolling 5 s per IP; 250 ms keeps us at ≤20/5s
+	// even with the portrait download in between — far from the ban threshold.
+	artistImagePause   = 250 * time.Millisecond
+	artistImageRetry   = "14 days" // re-ask for not-found artists after this
 	deezerSearchURL    = "https://api.deezer.com/search/artist"
 	artistImageMaxSize = 8 << 20 // refuse absurd downloads
+	quotaBackoff       = 10 * time.Second
 )
 
+// errQuota marks a rate-limit response — the whole run backs off / aborts
+// instead of burning through the batch and getting the IP banned.
+var errQuota = fmt.Errorf("deezer quota exceeded")
+
 type ArtistImages struct {
-	pool   *pgxpool.Pool
-	log    *slog.Logger
-	covers *CoverStore
-	client *http.Client
+	pool    *pgxpool.Pool
+	log     *slog.Logger
+	covers  *CoverStore
+	client  *http.Client
+	running atomic.Bool // single-flight: admin button + 6h loop must not overlap
 }
 
 func NewArtistImages(pool *pgxpool.Pool, log *slog.Logger, covers *CoverStore) *ArtistImages {
@@ -55,8 +66,15 @@ type deezerArtist struct {
 }
 
 // RunOnce processes one batch of artists without an image, most-listened-to
-// artists first (their cards are the ones users actually see).
+// artists first (their cards are the ones users actually see). Concurrent calls
+// (admin button while the periodic loop runs) collapse into one — doubling the
+// request rate is exactly how an IP gets rate-banned.
 func (a *ArtistImages) RunOnce(ctx context.Context) error {
+	if !a.running.CompareAndSwap(false, true) {
+		a.log.Debug("artist images run already in progress; skipping")
+		return nil
+	}
+	defer a.running.Store(false)
 	rows, err := a.pool.Query(ctx, `
 		SELECT ar.id, ar.name
 		FROM artists ar
@@ -85,16 +103,41 @@ func (a *ArtistImages) RunOnce(ctx context.Context) error {
 		return err
 	}
 
-	fetched := 0
+	fetched, attempted := 0, 0
+	quotaHits := 0
 	for _, r := range batch {
 		if ctx.Err() != nil {
 			return ctx.Err()
 		}
 		ok, err := a.fetchOne(ctx, r.id, r.name)
-		if err != nil {
+		switch {
+		case errors.Is(err, errQuota):
+			// Rate limited: back off once, then abort the run entirely — the
+			// remaining artists keep image_fetched_at NULL and go first next pass.
+			quotaHits++
+			a.log.Warn("deezer quota hit; backing off", "hits", quotaHits)
+			if quotaHits >= 2 {
+				a.log.Warn("deezer quota hit twice; aborting this pass",
+					"attempted", attempted, "fetched", fetched)
+				return nil
+			}
+			select {
+			case <-ctx.Done():
+				return ctx.Err()
+			case <-time.After(quotaBackoff):
+			}
+			continue // do NOT stamp: this artist gets retried next pass
+		case err != nil && isTransportError(err):
+			// Network trouble is about us, not this artist — leave it unstamped
+			// and stop hammering an unreachable API.
+			a.log.Warn("deezer unreachable; aborting this pass", "error", err)
+			return nil
+		case err != nil:
 			a.log.Debug("artist image fetch failed", "artist", r.name, "error", err)
 		}
-		// Stamp the attempt either way so unknown artists rotate out of the batch.
+		attempted++
+		// Stamp the attempt (found or definitively not found) so unknown artists
+		// rotate out of the batch until the retry window elapses.
 		if _, uerr := a.pool.Exec(ctx,
 			`UPDATE artists SET has_image = $2, image_fetched_at = now() WHERE id = $1`,
 			r.id, ok); uerr != nil {
@@ -110,9 +153,19 @@ func (a *ArtistImages) RunOnce(ctx context.Context) error {
 		}
 	}
 	if len(batch) > 0 {
-		a.log.Info("artist images pass finished", "attempted", len(batch), "fetched", fetched)
+		a.log.Info("artist images pass finished", "attempted", attempted, "fetched", fetched)
 	}
 	return nil
+}
+
+// isTransportError reports connection-level failures (DNS, refused, timeout).
+func isTransportError(err error) bool {
+	var ne net.Error
+	if errors.As(err, &ne) {
+		return true
+	}
+	var uerr *url.Error
+	return errors.As(err, &uerr)
 }
 
 func (a *ArtistImages) fetchOne(ctx context.Context, id, name string) (bool, error) {
@@ -142,14 +195,29 @@ func (a *ArtistImages) lookupPicture(ctx context.Context, name string) (string, 
 		return "", err
 	}
 	defer resp.Body.Close()
+	if resp.StatusCode == http.StatusTooManyRequests {
+		return "", errQuota
+	}
 	if resp.StatusCode != http.StatusOK {
 		return "", fmt.Errorf("deezer status %d", resp.StatusCode)
 	}
+	// Deezer reports quota errors as HTTP 200 with an error object
+	// ({"error":{"type":"Exception","code":4,...}}); code 4 = quota exceeded.
 	var body struct {
-		Data []deezerArtist `json:"data"`
+		Data  []deezerArtist `json:"data"`
+		Error *struct {
+			Type string `json:"type"`
+			Code int    `json:"code"`
+		} `json:"error"`
 	}
 	if err := json.NewDecoder(io.LimitReader(resp.Body, 1<<20)).Decode(&body); err != nil {
 		return "", err
+	}
+	if body.Error != nil {
+		if body.Error.Code == 4 || body.Error.Type == "QuotaException" {
+			return "", errQuota
+		}
+		return "", fmt.Errorf("deezer error %d (%s)", body.Error.Code, body.Error.Type)
 	}
 	want := strings.ToLower(strings.TrimSpace(name))
 	for _, d := range body.Data {

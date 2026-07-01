@@ -1,6 +1,7 @@
 <script lang="ts">
   import { onMount } from 'svelte';
   import { api } from '../api/client';
+  import { totalKeeper } from '../lib/pagedList';
   import type { ListResponse, Series } from '../api/types';
   import Pager from '../lib/Pager.svelte';
 
@@ -9,11 +10,16 @@
   let page = 0;
   let total = 0;
   let error = '';
+  const tk = totalKeeper();
   async function load() {
     try {
-      const res = await api.get<ListResponse<Series>>('/series', { limit: LIMIT, offset: page * LIMIT });
+      const res = await api.get<ListResponse<Series>>('/series', {
+        limit: LIMIT,
+        offset: page * LIMIT,
+        ...tk.countParam('series'),
+      });
       series = res.data ?? [];
-      total = res.total ?? 0;
+      total = tk.absorb('series', res.total);
     } catch (e) {
       error = (e as Error).message;
     }

@@ -1,5 +1,6 @@
 <script lang="ts">
   import { api } from '../api/client';
+  import { getAudioLangPriority } from '../lib/userSettings';
   import { confirmModal } from '../lib/modal';
   import type { Movie, UserSettings } from '../api/types';
   import VideoPlayer from '../video/VideoPlayer.svelte';
@@ -70,12 +71,7 @@
       const res = await api.get<{ movie: Movie; audio_tracks: typeof audioTracks }>('/movies/' + id);
       movie = res.movie;
       audioTracks = res.audio_tracks ?? [];
-      try {
-        const s = await api.get<{ settings: UserSettings }>('/users/me/settings');
-        langPriority = s.settings?.audio_lang_priority ?? ['en'];
-      } catch {
-        /* defaults */
-      }
+      langPriority = await getAudioLangPriority(); // cached (5 min TTL)
     } catch (e) {
       error = (e as Error).message;
     }

@@ -1,6 +1,7 @@
 <script lang="ts">
   import { onMount } from 'svelte';
   import { api } from '../api/client';
+  import { totalKeeper } from '../lib/pagedList';
   import type { ListResponse, Artist } from '../api/types';
   import Pager from '../lib/Pager.svelte';
   import AlphabetBar from '../lib/AlphabetBar.svelte';
@@ -17,8 +18,10 @@
   let debounce: ReturnType<typeof setTimeout>;
   let reqSeq = 0; // out-of-order response guard
 
+  const tk = totalKeeper();
   async function load() {
     const my = ++reqSeq;
+    const key = JSON.stringify([sort, q, letter]);
     loading = true;
     try {
       const res = await api.get<ListResponse<Artist>>('/artists', {
@@ -27,10 +30,11 @@
         sort,
         q,
         letter,
+        ...tk.countParam(key),
       });
       if (my !== reqSeq) return;
       artists = res.data ?? [];
-      total = res.total ?? 0;
+      total = tk.absorb(key, res.total);
     } catch (e) {
       if (my === reqSeq) error = (e as Error).message;
     } finally {

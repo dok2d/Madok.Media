@@ -1,6 +1,7 @@
 <script lang="ts">
   import { onMount } from 'svelte';
   import { api } from '../api/client';
+  import { totalKeeper } from '../lib/pagedList';
   import type { ListResponse, Movie } from '../api/types';
   import Pager from '../lib/Pager.svelte';
   import VideoCard from '../lib/VideoCard.svelte';
@@ -10,11 +11,16 @@
   let page = 0;
   let total = 0;
   let error = '';
+  const tk = totalKeeper();
   async function load() {
     try {
-      const res = await api.get<ListResponse<Movie>>('/movies', { limit: LIMIT, offset: page * LIMIT });
+      const res = await api.get<ListResponse<Movie>>('/movies', {
+        limit: LIMIT,
+        offset: page * LIMIT,
+        ...tk.countParam('movies'),
+      });
       movies = res.data ?? [];
-      total = res.total ?? 0;
+      total = tk.absorb('movies', res.total);
     } catch (e) {
       error = (e as Error).message;
     }

@@ -2,6 +2,7 @@
   import { onMount } from 'svelte';
   import { querystring, push } from 'svelte-spa-router';
   import { api } from '../api/client';
+  import { totalKeeper } from '../lib/pagedList';
   import type { ListResponse, Track, Genre } from '../api/types';
   import { engine } from '../audio/engine';
   import TrackList from '../lib/TrackList.svelte';
@@ -24,7 +25,7 @@
   let page = 0;
   let total = 0;
   let reqSeq = 0; // out-of-order response guard
-  let lastFilterKey = ''; // total is recounted only when the filters change
+  const tk = totalKeeper();
   let debounce: ReturnType<typeof setTimeout>;
 
   // Only offer filters that actually match data (no dead filters).
@@ -57,11 +58,10 @@
     // count(*) is the expensive part on big libraries — skip it while paging
     // within the same filters and keep the total we already know.
     const filterKey = JSON.stringify([q, sort, order, bpmFrom, bpmTo, genre, letter]);
-    const needCount = filterKey !== lastFilterKey || total <= 0;
     loading = true;
     error = '';
     try {
-      const params: Record<string, string | number> = {
+      const res = await api.get<ListResponse<Track>>('/tracks', {
         limit: LIMIT,
         offset: page * LIMIT,
         sort,
@@ -71,13 +71,11 @@
         bpm_to: bpmTo,
         genre_id: genre,
         letter,
-      };
-      if (!needCount) params.count = 'no';
-      const res = await api.get<ListResponse<Track>>('/tracks', params);
+        ...tk.countParam(filterKey),
+      });
       if (my !== reqSeq) return;
       tracks = res.data ?? [];
-      if ((res.total ?? -1) >= 0) total = res.total ?? 0;
-      lastFilterKey = filterKey;
+      total = tk.absorb(filterKey, res.total);
     } catch (e) {
       if (my === reqSeq) error = (e as Error).message;
     } finally {

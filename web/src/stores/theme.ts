@@ -1,5 +1,6 @@
 import { writable } from 'svelte/store';
 import { api } from '../api/client';
+import { invalidateUserSettings } from '../lib/userSettings';
 
 export type Theme = 'light' | 'dark' | 'system';
 
@@ -39,6 +40,7 @@ export async function setTheme(t: Theme): Promise<void> {
   theme.set(t);
   try {
     await api.patch('/users/me/settings', { theme: t });
+    invalidateUserSettings();
   } catch {
     /* offline / unauthenticated — localStorage still holds it */
   }

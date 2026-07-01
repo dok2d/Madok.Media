@@ -44,12 +44,12 @@
     }
   }
   async function addAllTo(plID: string) {
-    for (const t of tracks) {
-      try {
-        await api.post(`/playlists/${plID}/tracks`, { track_id: t.id });
-      } catch {
-        /* ignore individual failures */
-      }
+    // Single bulk request — the endpoint accepts track_ids; a POST per track
+    // was N sequential round-trips for one click.
+    try {
+      await api.post(`/playlists/${plID}/tracks`, { track_ids: tracks.map((t) => t.id) });
+    } catch {
+      /* ignore */
     }
     showPlMenu = false;
   }

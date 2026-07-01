@@ -37,6 +37,7 @@ func (s *Store) Routes(r chi.Router) {
 	r.Get("/api/v1/episodes/{id}", s.getEpisode)
 
 	r.Get("/api/v1/favorites/tracks", s.listFavorites)
+	r.Get("/api/v1/favorites/tracks/{id}", s.checkFavorite)
 	r.Post("/api/v1/favorites/tracks/{id}", s.addFavorite)
 	r.Delete("/api/v1/favorites/tracks/{id}", s.removeFavorite)
 	r.Get("/api/v1/dislikes/tracks", s.listDislikes)

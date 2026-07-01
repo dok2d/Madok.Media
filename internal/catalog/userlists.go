@@ -33,6 +33,20 @@ func (s *Store) listFavorites(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, listResponse(out, total, p))
 }
 
+// checkFavorite reports whether one track is favorited — the player asks this
+// on every track change, so it must be a single PK lookup, not a list fetch.
+func (s *Store) checkFavorite(w http.ResponseWriter, r *http.Request) {
+	id := chi.URLParam(r, "id")
+	uid := userID(r)
+	var liked bool
+	if err := s.pool.QueryRow(r.Context(),
+		`SELECT EXISTS(SELECT 1 FROM favorites WHERE user_id=$1 AND track_id=$2)`, uid, id).Scan(&liked); err != nil {
+		writeErr(w, http.StatusInternalServerError, "db_error", err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]bool{"liked": liked})
+}
+
 func (s *Store) addFavorite(w http.ResponseWriter, r *http.Request) {
 	id := chi.URLParam(r, "id")
 	uid := userID(r)

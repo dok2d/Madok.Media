@@ -96,6 +96,18 @@ func writeErr(w http.ResponseWriter, status int, code, msg string) {
 	writeJSON(w, status, map[string]map[string]string{"error": {"code": code, "message": msg}})
 }
 
+// countTotal runs the count query unless the client is paging within unchanged
+// filters and already knows the total (count=no) — the count is often the most
+// expensive part of a list endpoint; -1 tells the client to keep its value.
+func (s *Store) countTotal(r *http.Request, sql string, args ...interface{}) (int64, error) {
+	if r.URL.Query().Get("count") == "no" {
+		return -1, nil
+	}
+	var total int64
+	err := s.pool.QueryRow(r.Context(), sql, args...).Scan(&total)
+	return total, err
+}
+
 func listResponse(data interface{}, total int64, p listParams) map[string]interface{} {
 	return map[string]interface{}{
 		"data":   data,

@@ -50,8 +50,8 @@ func (s *Store) listArtists(w http.ResponseWriter, r *http.Request) {
 	}
 	where += catalogArtistFilter
 
-	var total int64
-	if err := s.pool.QueryRow(ctx, "SELECT count(*) FROM artists "+where, args...).Scan(&total); err != nil {
+	total, err := s.countTotal(r, "SELECT count(*) FROM artists "+where, args...)
+	if err != nil {
 		writeErr(w, http.StatusInternalServerError, "db_error", err.Error())
 		return
 	}
@@ -170,8 +170,8 @@ func (s *Store) listAlbums(w http.ResponseWriter, r *http.Request) {
 	}
 	where += catalogAlbumFilter
 
-	var total int64
-	if err := s.pool.QueryRow(ctx, "SELECT count(*) FROM albums al "+where, args...).Scan(&total); err != nil {
+	total, err := s.countTotal(r, "SELECT count(*) FROM albums al "+where, args...)
+	if err != nil {
 		writeErr(w, http.StatusInternalServerError, "db_error", err.Error())
 		return
 	}
@@ -291,16 +291,13 @@ func (s *Store) listTracks(w http.ResponseWriter, r *http.Request) {
 		where += fmt.Sprintf(" AND NOT EXISTS (SELECT 1 FROM dislikes d WHERE d.track_id = t.id AND d.user_id = $%d)", len(args))
 	}
 
-	// Paging within unchanged filters may reuse the client's known total: the
+	// Paging within unchanged filters reuses the client's known total: the
 	// count(*) with the dislikes anti-join is the most expensive part of this
 	// endpoint on big libraries, and it doesn't change between pages.
-	var total int64 = -1
-	if q.Get("count") != "no" {
-		countSQL := "SELECT count(*) FROM tracks t " + where
-		if err := s.pool.QueryRow(ctx, countSQL, args...).Scan(&total); err != nil {
-			writeErr(w, http.StatusInternalServerError, "db_error", err.Error())
-			return
-		}
+	total, err := s.countTotal(r, "SELECT count(*) FROM tracks t "+where, args...)
+	if err != nil {
+		writeErr(w, http.StatusInternalServerError, "db_error", err.Error())
+		return
 	}
 
 	args = append(args, p.limit, p.offset)

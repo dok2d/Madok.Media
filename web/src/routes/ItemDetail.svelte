@@ -1,5 +1,6 @@
 <script lang="ts">
   import { api } from '../api/client';
+  import { getAudioLangPriority } from '../lib/userSettings';
   import { push } from 'svelte-spa-router';
   import type { UserSettings, VideoContainer, VideoItem } from '../api/types';
   import VideoPlayer from '../video/VideoPlayer.svelte';
@@ -50,12 +51,7 @@
       audioTracks = res.audio_tracks ?? [];
       nextHref = res.next_id ? '/video/items/' + res.next_id : '';
       prevHref = res.prev_id ? '/video/items/' + res.prev_id : '';
-      try {
-        const s = await api.get<{ settings: UserSettings }>('/users/me/settings');
-        langPriority = s.settings?.audio_lang_priority ?? ['en'];
-      } catch {
-        /* defaults */
-      }
+      langPriority = await getAudioLangPriority(); // cached (5 min TTL)
     } catch (e) {
       error = (e as Error).message;
     }

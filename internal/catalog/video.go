@@ -58,10 +58,9 @@ func (s *Store) listWebVideos(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusBadRequest, "invalid_request", "channel required")
 		return
 	}
-	var total int64
-	if err := s.pool.QueryRow(ctx,
-		`SELECT count(*) FROM movies WHERE is_web AND deleted_at IS NULL AND web_channel=$1`, channel).
-		Scan(&total); err != nil {
+	total, err := s.countTotal(r,
+		`SELECT count(*) FROM movies WHERE is_web AND deleted_at IS NULL AND web_channel=$1`, channel)
+	if err != nil {
 		writeErr(w, http.StatusInternalServerError, "db_error", err.Error())
 		return
 	}
@@ -111,8 +110,8 @@ func (s *Store) listMoviesFiltered(w http.ResponseWriter, r *http.Request, music
 		where += fmt.Sprintf(" AND search_tsv @@ plainto_tsquery('russian', $%d)", len(args))
 	}
 
-	var total int64
-	if err := s.pool.QueryRow(ctx, "SELECT count(*) FROM movies "+where, args...).Scan(&total); err != nil {
+	total, err := s.countTotal(r, "SELECT count(*) FROM movies "+where, args...)
+	if err != nil {
 		writeErr(w, http.StatusInternalServerError, "db_error", err.Error())
 		return
 	}
@@ -185,8 +184,8 @@ func (s *Store) listSeries(w http.ResponseWriter, r *http.Request) {
 		args = append(args, p.q)
 		where += fmt.Sprintf(" AND search_tsv @@ plainto_tsquery('russian', $%d)", len(args))
 	}
-	var total int64
-	if err := s.pool.QueryRow(ctx, "SELECT count(*) FROM series "+where, args...).Scan(&total); err != nil {
+	total, err := s.countTotal(r, "SELECT count(*) FROM series "+where, args...)
+	if err != nil {
 		writeErr(w, http.StatusInternalServerError, "db_error", err.Error())
 		return
 	}
