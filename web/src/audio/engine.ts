@@ -68,6 +68,15 @@ class AudioEngine {
       el.addEventListener('timeupdate', () => this.onTimeUpdate(el));
       el.addEventListener('loadedmetadata', () => this.onMeta(el));
       el.addEventListener('ended', () => this.onEnded(el));
+      // TV/embedded browsers pause the media element on backgrounding, focus
+      // loss, screensaver or power-save. Nothing reversed that before (no pause
+      // listener), so the store stayed "playing" while audio was dead. If the
+      // ACTIVE deck is paused while we still intend to play, resume it.
+      el.addEventListener('pause', () => {
+        if (el !== this.activeDeck()?.el) return; // ignore the idle deck during swaps
+        const s = get(player);
+        if (s.isPlaying && !s.radio) void this.resumePlayback();
+      });
     }
 
     // Final state on tab close (SPEC §13): beacon the completion + resume.
@@ -79,19 +88,36 @@ class AudioEngine {
     };
     window.addEventListener('beforeunload', flush);
     document.addEventListener('visibilitychange', () => {
-      if (document.visibilityState === 'hidden') flush();
+      if (document.visibilityState === 'hidden') {
+        flush();
+      } else if (get(player).isPlaying && !get(player).radio) {
+        // Came back to the foreground (TV wake / tab focus): the context may have
+        // been suspended and the element paused — bring both back.
+        void this.resumePlayback();
+      }
     });
 
     // Watchdog (#17): if the track should be playing but isn't advancing, nudge
-    // it (re-play, then hop a stuck spot) instead of freezing silently.
+    // it — including the case where an external actor paused the element or
+    // suspended the AudioContext (the previous version bailed on el.paused and
+    // never recovered).
     let lastPos = 0;
     let stalls = 0;
     setInterval(() => {
       const el = this.activeDeck()?.el;
       const s = get(player);
-      if (!el || !s.isPlaying || el.paused || el.ended || el.seeking || el.readyState < 2) {
+      if (!el || !s.isPlaying || s.radio || el.ended || el.seeking) {
         lastPos = el?.currentTime ?? 0;
         stalls = 0;
+        return;
+      }
+      if (el.paused || this.ctx?.state === 'suspended') {
+        void this.resumePlayback(); // externally paused / context suspended → recover
+        lastPos = el.currentTime;
+        return;
+      }
+      if (el.readyState < 2) {
+        lastPos = el.currentTime;
         return;
       }
       if (Math.abs(el.currentTime - lastPos) < 0.05) {
@@ -106,6 +132,25 @@ class AudioEngine {
       }
       lastPos = el.currentTime;
     }, 3000);
+  }
+
+  // resumePlayback re-resumes the AudioContext and the active deck when the
+  // store still intends to play but the browser/TV paused/suspended us. No-op if
+  // nothing is playing. play() may reject while backgrounded — the
+  // visibilitychange handler retries on focus.
+  private async resumePlayback(): Promise<void> {
+    const s = get(player);
+    if (!s.isPlaying || s.radio) return;
+    try {
+      await this.ctx?.resume();
+    } catch {
+      /* ignore */
+    }
+    try {
+      await this.activeDeck()?.el.play();
+    } catch {
+      /* needs a gesture / still backgrounded */
+    }
   }
 
   // restoreSession reloads the last queue + position without autoplaying.
@@ -133,6 +178,15 @@ class AudioEngine {
       window.AudioContext ||
       (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
     this.ctx = new Ctx();
+    // TV/embedded browsers suspend the context on idle/background; audio is
+    // routed through it, so a suspended context = silence. Re-resume whenever it
+    // drops while we still intend to play.
+    this.ctx.onstatechange = () => {
+      const st = this.ctx?.state as string; // 'interrupted' is Safari-only, outside the TS type
+      if ((st === 'suspended' || st === 'interrupted') && get(player).isPlaying) {
+        void this.resumePlayback();
+      }
+    };
     this.master = this.ctx.createGain();
 
     // EQ chain.
