@@ -1,6 +1,7 @@
 <script lang="ts">
   import { api } from '../api/client';
   import { totalKeeper } from '../lib/pagedList';
+  import Crumbs from '../lib/Crumbs.svelte';
   import type { ListResponse, Movie } from '../api/types';
   import Pager from '../lib/Pager.svelte';
   import VideoCard from '../lib/VideoCard.svelte';
@@ -52,7 +53,7 @@
   }
 </script>
 
-<p><a href="#/video/web"><Icon name="arrow-left" size={14} /> Каналы</a></p>
+<Crumbs items={[{ title: 'Веб-каналы', href: '#/video/web' }]} current={channel} />
 <div class="head">
   <h1>{channel}</h1>
   <div class="views">

@@ -2,6 +2,7 @@
   import { onMount } from 'svelte';
   import { api } from '../api/client';
   import { confirmModal, alertModal } from '../lib/modal';
+  import Crumbs from '../lib/Crumbs.svelte';
   import { user } from '../stores/auth';
   import type { User } from '../api/types';
   import Icon from '../lib/Icon.svelte';
@@ -66,7 +67,7 @@
   onMount(load);
 </script>
 
-<p class="back"><a href="#/admin"><Icon name="arrow-left" size={14} /> Дашборд</a></p>
+<Crumbs items={[{ title: 'Админка', href: '#/admin' }]} current="Пользователи" />
 <h1>Пользователи</h1>
 <p class="muted subtitle">Учётные записи, роли и доступ к серверу.</p>
 {#if error}<p class="err">{error}</p>{/if}
@@ -115,13 +116,6 @@
 {/if}
 
 <style>
-  .back {
-    margin: 0 0 var(--space-2);
-    font-size: var(--fs-sm);
-  }
-  .back a {
-    color: var(--text-secondary);
-  }
   h1 {
     margin-bottom: var(--space-1);
   }

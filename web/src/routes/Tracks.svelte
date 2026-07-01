@@ -158,7 +158,7 @@
 {#if error}<p class="err">{error}</p>{/if}
 {#if loading && !tracks.length}
   <div class="skeletons">
-    {#each Array(10) as _, i (i)}<div class="skel"></div>{/each}
+    {#each Array(10) as _, i (i)}<div class="skeleton skelrow"></div>{/each}
   </div>
 {:else if !tracks.length}
   <p class="muted">Ничего не найдено.</p>
@@ -228,16 +228,8 @@
     gap: 0.5rem;
     margin-top: var(--space-3);
   }
-  .skel {
+  .skelrow {
     height: 52px;
     border-radius: var(--radius-sm);
-    background: linear-gradient(100deg, var(--bg-secondary) 40%, var(--bg-elevated) 50%, var(--bg-secondary) 60%);
-    background-size: 200% 100%;
-    animation: shimmer 1.2s infinite;
-  }
-  @keyframes shimmer {
-    to {
-      background-position: -200% 0;
-    }
   }
 </style>

@@ -4,6 +4,7 @@
   import { isLeaderStore } from '../audio/crosstab';
   import ArtistLinks from '../lib/ArtistLinks.svelte';
   import Icon from '../lib/Icon.svelte';
+  import { fmtDurationBlank } from '../lib/format';
 
   // Pointer-based drag reorder — works with mouse cursor AND touch.
   // Followers mirror the leader's state with ~400 ms latency, so live dragging
@@ -30,14 +31,6 @@
     dragIndex = -1;
   }
 
-  function fmt(sec?: number): string {
-    if (!sec) return '';
-    const m = Math.floor(sec / 60);
-    const s = Math.floor(sec % 60)
-      .toString()
-      .padStart(2, '0');
-    return `${m}:${s}`;
-  }
 </script>
 
 <div class="head">
@@ -79,7 +72,7 @@
                 — <ArtistLinks artists={t.artists} artistId={t.artist_id} artistName={t.artist_name} /></span
               >{/if}
           </td>
-          <td class="muted dur">{fmt(t.duration_seconds)}</td>
+          <td class="muted dur">{fmtDurationBlank(t.duration_seconds)}</td>
           <td class="actions">
             <button class="link" title="Убрать из очереди" on:click={() => engine.removeAt(i)}><Icon name="trash" size={16} /></button>
           </td>

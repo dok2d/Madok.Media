@@ -194,14 +194,5 @@
   }
   .skeleton {
     height: 160px;
-    border-radius: var(--radius-md);
-    background: linear-gradient(100deg, var(--bg-secondary) 40%, var(--bg-elevated) 50%, var(--bg-secondary) 60%);
-    background-size: 200% 100%;
-    animation: shimmer 1.2s infinite;
-  }
-  @keyframes shimmer {
-    to {
-      background-position: -200% 0;
-    }
   }
 </style>

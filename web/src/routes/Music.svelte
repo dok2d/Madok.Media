@@ -369,7 +369,7 @@
     color: var(--accent);
   }
   .albumwrap {
-    width: 160px;
+    width: var(--tile);
     flex: 0 0 auto;
   }
   .muted {

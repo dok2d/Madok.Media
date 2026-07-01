@@ -1,6 +1,7 @@
 <script lang="ts">
   import { api } from '../api/client';
   import { getAudioLangPriority } from '../lib/userSettings';
+  import Crumbs from '../lib/Crumbs.svelte';
   import { push } from 'svelte-spa-router';
   import type { UserSettings } from '../api/types';
   import VideoPlayer from '../video/VideoPlayer.svelte';
@@ -78,21 +79,20 @@
 {#if error}<p class="err">{error}</p>{/if}
 {#if params.id}
   <!-- Breadcrumb: Series / Season N / Episode -->
-  <div class="crumbs">
-    {#if seriesTitle}
-      <a href={'#/video/series/' + seriesId}>{seriesTitle}</a>
-      <span class="sep">/</span>
-      <a href={`#/video/series/${seriesId}`}>Сезон {seasonNum}</a>
-      <span class="sep">/</span>
-    {/if}
-    <span class="cur">{title || 'Эпизод'}</span>
+  <Crumbs
+    items={seriesTitle
+      ? [
+          { title: seriesTitle, href: '#/video/series/' + seriesId },
+          { title: `Сезон ${seasonNum}`, href: '#/video/series/' + seriesId },
+        ]
+      : []}
+    current={title || 'Эпизод'}
+  >
     {#if isAdmin}
-      <span class="adminbtns">
-        <button on:click={() => (editing = true)}>Редактировать</button>
-        <button class="danger" on:click={remove}>Удалить</button>
-      </span>
+      <button on:click={() => (editing = true)}>Редактировать</button>
+      <button class="danger" on:click={remove}>Удалить</button>
     {/if}
-  </div>
+  </Crumbs>
 
   <VideoPlayer
     mediaType="episode"
@@ -121,30 +121,6 @@
 <style>
   .err {
     color: var(--danger);
-  }
-  .crumbs {
-    display: flex;
-    align-items: center;
-    flex-wrap: wrap;
-    gap: 0.4rem;
-    margin-bottom: 0.5rem;
-  }
-  .crumbs a {
-    color: var(--text-secondary);
-  }
-  .crumbs a:hover {
-    color: var(--accent);
-  }
-  .crumbs .sep {
-    color: var(--text-secondary);
-  }
-  .crumbs .cur {
-    font-weight: 600;
-  }
-  .adminbtns {
-    margin-left: auto;
-    display: flex;
-    gap: 0.5rem;
   }
   .danger {
     color: var(--danger);

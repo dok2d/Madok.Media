@@ -7,6 +7,7 @@
   import { VOLUME_MIN, VOLUME_MAX } from '../audio/volume';
   import { register, hotkeyContext } from '../stores/hotkeys';
   import ArtistLinks from './ArtistLinks.svelte';
+  import { fmtDuration } from './format';
   import Menu from './Menu.svelte';
   import Icon from './Icon.svelte';
 
@@ -45,12 +46,6 @@
   }
   $: sleepLeftMin = sleepEndsAt ? Math.max(1, Math.round((sleepEndsAt - Date.now()) / 60000)) : 0;
 
-  function fmt(sec: number): string {
-    if (!sec || isNaN(sec)) return '0:00';
-    const m = Math.floor(sec / 60);
-    const s = Math.floor(sec % 60);
-    return `${m}:${s.toString().padStart(2, '0')}`;
-  }
 
   function onSeek(e: Event) {
     engine.seek(Number((e.target as HTMLInputElement).value));
@@ -252,7 +247,7 @@
       </div>
     </div>
     <div class="progress">
-      <span>{fmt($player.position)}</span>
+      <span>{fmtDuration($player.position)}</span>
       <input
         type="range"
         min="0"
@@ -263,7 +258,7 @@
         aria-label="Прогресс"
         disabled={!track}
       />
-      <span>{fmt($player.duration)}</span>
+      <span>{fmtDuration($player.duration)}</span>
     </div>
   </div>
 

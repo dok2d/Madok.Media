@@ -2,6 +2,7 @@
   import { api } from '../api/client';
   import type { SectionContent } from '../api/types';
   import MediaGrid from '../lib/MediaGrid.svelte';
+  import Crumbs from '../lib/Crumbs.svelte';
   import { confirmModal, promptModal } from '../lib/modal';
   import { user } from '../stores/auth';
 
@@ -66,12 +67,10 @@
 {#if error}<p class="err">{error}</p>{/if}
 {#if container && content}
   {#if crumbs.length}
-    <div class="crumbs">
-      {#each crumbs as c (c.id)}
-        <a href={'#/video/containers/' + c.id}>{c.title}</a><span class="sep">/</span>
-      {/each}
-      <span class="cur">{container.title}</span>
-    </div>
+    <Crumbs
+      items={crumbs.map((c) => ({ title: c.title, href: '#/video/containers/' + c.id }))}
+      current={container.title}
+    />
   {/if}
   <div class="head">
     <h1>{container.title}</h1>
@@ -108,23 +107,5 @@
   }
   .danger {
     color: var(--danger);
-  }
-  .crumbs {
-    font-size: 0.9rem;
-    color: var(--text-secondary);
-    margin-bottom: 0.25rem;
-  }
-  .crumbs a {
-    color: var(--text-secondary);
-    text-decoration: none;
-  }
-  .crumbs a:hover {
-    color: var(--accent);
-  }
-  .crumbs .sep {
-    margin: 0 0.4rem;
-  }
-  .crumbs .cur {
-    color: var(--text-primary);
   }
 </style>

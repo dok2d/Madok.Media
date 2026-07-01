@@ -4,6 +4,7 @@
   import { api } from '../api/client';
   import type { Track } from '../api/types';
   import TrackList from '../lib/TrackList.svelte';
+  import Crumbs from '../lib/Crumbs.svelte';
   import Icon from '../lib/Icon.svelte';
   import { engine } from '../audio/engine';
 
@@ -73,7 +74,7 @@
   }
 </script>
 
-<p><a href="#/music"><Icon name="arrow-left" size={14} /> Музыка</a></p>
+<Crumbs items={[{ title: 'Музыка', href: '#/music' }]} current="Итоги" />
 
 {#if loading}
   <p class="muted">Загрузка…</p>

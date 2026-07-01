@@ -5,6 +5,7 @@
   import type { UserSettings, VideoContainer, VideoItem } from '../api/types';
   import VideoPlayer from '../video/VideoPlayer.svelte';
   import EditModal from '../lib/EditModal.svelte';
+  import Crumbs from '../lib/Crumbs.svelte';
   import FileInfoModal from '../lib/FileInfoModal.svelte';
   import { confirmModal } from '../lib/modal';
   import { user } from '../stores/auth';
@@ -79,19 +80,16 @@
 
 {#if error}<p class="err">{error}</p>{/if}
 {#if item && params.id}
-  <div class="crumbs">
-    {#each crumbs as c (c.id)}
-      <a href={'#/video/containers/' + c.id}>{c.title}</a><span class="sep">/</span>
-    {/each}
-    <span class="cur">{item.title}{#if item.year} ({item.year}){/if}</span>
+  <Crumbs
+    items={crumbs.map((c) => ({ title: c.title, href: '#/video/containers/' + c.id }))}
+    current={item.title + (item.year ? ` (${item.year})` : '')}
+  >
     {#if isAdmin}
-      <span class="adminbtns">
-        <button on:click={showInfo}>О файле</button>
-        <button on:click={() => (editing = true)}>Редактировать</button>
-        <button class="danger" on:click={remove}>Удалить</button>
-      </span>
+      <button on:click={showInfo}>О файле</button>
+      <button on:click={() => (editing = true)}>Редактировать</button>
+      <button class="danger" on:click={remove}>Удалить</button>
     {/if}
-  </div>
+  </Crumbs>
 
   {#if info}
     <FileInfoModal title={info.title} fields={info.fields} on:close={() => (info = null)} />
@@ -125,30 +123,6 @@
 <style>
   .err {
     color: var(--danger);
-  }
-  .crumbs {
-    display: flex;
-    align-items: center;
-    flex-wrap: wrap;
-    gap: 0.4rem;
-    margin-bottom: 0.5rem;
-  }
-  .crumbs a {
-    color: var(--text-secondary);
-  }
-  .crumbs a:hover {
-    color: var(--accent);
-  }
-  .crumbs .sep {
-    color: var(--text-secondary);
-  }
-  .crumbs .cur {
-    font-weight: 600;
-  }
-  .adminbtns {
-    margin-left: auto;
-    display: flex;
-    gap: 0.5rem;
   }
   .danger {
     color: var(--danger);

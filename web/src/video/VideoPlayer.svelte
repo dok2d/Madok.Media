@@ -9,6 +9,7 @@
   import { player } from '../stores/player';
   import { engine } from '../audio/engine';
   import Icon from '../lib/Icon.svelte';
+  import { fmtDuration } from '../lib/format';
   import { push } from 'svelte-spa-router';
   import type HlsJs from 'hls.js';
 
@@ -398,15 +399,6 @@
     hideTimer = setTimeout(() => (showControls = playing ? false : true), 3000);
   }
 
-  function fmt(s: number): string {
-    if (!s || isNaN(s)) return '0:00';
-    const h = Math.floor(s / 3600);
-    const m = Math.floor((s % 3600) / 60);
-    const sec = Math.floor(s % 60)
-      .toString()
-      .padStart(2, '0');
-    return h > 0 ? `${h}:${m.toString().padStart(2, '0')}:${sec}` : `${m}:${sec}`;
-  }
 
   let offs: Array<() => void> = [];
   onMount(() => {
@@ -536,7 +528,7 @@
   {#if showResume}
     <div class="resume">
       <div class="resume-box card">
-        <p>Продолжить с {fmt(resumeAt)}?</p>
+        <p>Продолжить с {fmtDuration(resumeAt)}?</p>
         <div class="resume-actions">
           <button class="primary" on:click={resumePlayback}>Продолжить</button>
           <button on:click={startOver}>С начала</button>
@@ -564,10 +556,10 @@
             class="thumb"
             style={`left:${hover.x}px; background-image:url('${hover.cue.url}'); background-position:-${hover.cue.x}px -${hover.cue.y}px; width:${hover.cue.w}px; height:${hover.cue.h}px`}
           >
-            <span class="thumb-time">{fmt(hover.time)}</span>
+            <span class="thumb-time">{fmtDuration(hover.time)}</span>
           </div>
         {:else if hover}
-          <div class="timebubble" style={`left:${hover.x}px`}>{fmt(hover.time)}</div>
+          <div class="timebubble" style={`left:${hover.x}px`}>{fmtDuration(hover.time)}</div>
         {/if}
       </div>
       <div class="buttons">
@@ -579,7 +571,7 @@
           <button on:click={prevChapter} title="Предыдущая глава"><Icon name="chevron-left" size={18} /></button>
           <button on:click={nextChapter} title="Следующая глава"><Icon name="chevron-right" size={18} /></button>
         {/if}
-        <span class="time">{fmt(absPos)} / {fmt(absDur)}</span>
+        <span class="time">{fmtDuration(absPos)} / {fmtDuration(absDur)}</span>
         <span class="spacer"></span>
         <!-- Volume is the single global control in the bottom player panel. -->
         <button on:click={() => api.download(`/video/download/${mediaType}/${mediaId}`)} title="Скачать"><Icon name="download" size={18} /></button>

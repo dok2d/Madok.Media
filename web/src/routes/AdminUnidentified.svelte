@@ -2,6 +2,7 @@
   import { onMount } from 'svelte';
   import { api } from '../api/client';
   import Icon from '../lib/Icon.svelte';
+  import Crumbs from '../lib/Crumbs.svelte';
 
   interface UT {
     id: string;
@@ -33,7 +34,7 @@
   onMount(load);
 </script>
 
-<p class="back"><a href="#/admin"><Icon name="arrow-left" size={14} /> Дашборд</a></p>
+<Crumbs items={[{ title: 'Админка', href: '#/admin' }]} current="Нераспознанные" />
 <h1>Не опознанные треки</h1>
 <p class="muted subtitle">Треки без распознанных метаданных — заполните поля и сохраните.</p>
 {#if error}<p class="err">{error}</p>{/if}
@@ -60,13 +61,6 @@
 {/if}
 
 <style>
-  .back {
-    margin: 0 0 var(--space-2);
-    font-size: var(--fs-sm);
-  }
-  .back a {
-    color: var(--text-secondary);
-  }
   h1 {
     margin-bottom: var(--space-1);
   }

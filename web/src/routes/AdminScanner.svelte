@@ -2,6 +2,7 @@
   import { onMount, onDestroy } from 'svelte';
   import { api } from '../api/client';
   import { confirmModal, alertModal } from '../lib/modal';
+  import Crumbs from '../lib/Crumbs.svelte';
   import type { Section } from '../api/types';
   import TreeNode from '../lib/TreeNode.svelte';
   import MetaEditor from '../lib/MetaEditor.svelte';
@@ -286,7 +287,7 @@
 </script>
 
 <h1>Сканер</h1>
-<p><a href="#/admin"><Icon name="arrow-left" size={14} /> Дашборд</a></p>
+<Crumbs items={[{ title: 'Админка', href: '#/admin' }]} current="Сканер" />
 {#if error}<p class="err">{error}</p>{/if}
 
 {#if status}

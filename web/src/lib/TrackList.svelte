@@ -8,6 +8,7 @@
   import EditModal from './EditModal.svelte';
   import FileInfoModal from './FileInfoModal.svelte';
   import ArtistLinks from './ArtistLinks.svelte';
+  import { fmtDurationBlank } from './format';
   import Menu from './Menu.svelte';
   import Icon from './Icon.svelte';
   import PlaylistPicker from './PlaylistPicker.svelte';
@@ -39,14 +40,6 @@
   let openMenu: string | null = null;
   let pickingFor: Track | null = null; // track being added via the playlist picker
 
-  function fmt(sec?: number): string {
-    if (!sec) return '';
-    const m = Math.floor(sec / 60);
-    const s = Math.floor(sec % 60)
-      .toString()
-      .padStart(2, '0');
-    return `${m}:${s}`;
-  }
 
   function toggleMenu(id: string) {
     openMenu = openMenu === id ? null : id;
@@ -166,7 +159,7 @@
                 >{:else}{t.album_title ?? ''}{/if}
             </td>
           {/if}
-          <td class="muted dur">{fmt(t.duration_seconds)}</td>
+          <td class="muted dur">{fmtDurationBlank(t.duration_seconds)}</td>
           <td class="actions">
             <button class="link" on:click={() => toggleMenu(t.id)} aria-label="Действия"><Icon name="more" size={18} /></button>
             {#if openMenu === t.id}

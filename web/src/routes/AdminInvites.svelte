@@ -2,6 +2,7 @@
   import { onMount } from 'svelte';
   import { api } from '../api/client';
   import { copyText } from '../lib/clipboard';
+  import Crumbs from '../lib/Crumbs.svelte';
   import { confirmModal } from '../lib/modal';
   import Icon from '../lib/Icon.svelte';
 
@@ -52,7 +53,7 @@
   $: filter, load();
 </script>
 
-<p class="back"><a href="#/admin"><Icon name="arrow-left" size={14} /> Дашборд</a></p>
+<Crumbs items={[{ title: 'Админка', href: '#/admin' }]} current="Инвайты" />
 <h1>Инвайты</h1>
 <p class="muted subtitle">Инвайт-ссылки для регистрации новых пользователей.</p>
 {#if error}<p class="err">{error}</p>{/if}
@@ -109,13 +110,6 @@
 {/if}
 
 <style>
-  .back {
-    margin: 0 0 var(--space-2);
-    font-size: var(--fs-sm);
-  }
-  .back a {
-    color: var(--text-secondary);
-  }
   h1 {
     margin-bottom: var(--space-1);
   }
