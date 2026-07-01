@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/go-chi/chi/v5"
+	"sync"
 )
 
 // RadioStation is a shared internet-radio stream.
@@ -93,7 +94,136 @@ func (s *Store) radioNowPlaying(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	title, _ := fetchICYTitle(r.Context(), streamURL)
-	writeJSON(w, http.StatusOK, map[string]string{"now_playing": title})
+	// ICY carries only "Artist - Title"; album and artwork are enrichment: the
+	// local library first (free + instant covers), then a cached Deezer lookup.
+	info := s.enrichRadioTitle(r.Context(), title)
+	writeJSON(w, http.StatusOK, info)
+}
+
+// radioNowInfo is the enriched now-playing payload for one ICY StreamTitle.
+type radioNowInfo struct {
+	NowPlaying string `json:"now_playing"`
+	Artist     string `json:"artist,omitempty"`
+	Title      string `json:"title,omitempty"`
+	Album      string `json:"album,omitempty"`
+	CoverURL   string `json:"cover_url,omitempty"`
+}
+
+// radioMetaCache remembers enrichment per StreamTitle so each song hits the
+// library/Deezer once, no matter how many listeners poll every 15 s.
+var radioMetaCache = struct {
+	sync.Mutex
+	m map[string]radioNowInfo
+}{m: map[string]radioNowInfo{}}
+
+func (s *Store) enrichRadioTitle(ctx context.Context, streamTitle string) radioNowInfo {
+	info := radioNowInfo{NowPlaying: streamTitle}
+	parts := strings.SplitN(streamTitle, " - ", 2)
+	if len(parts) != 2 {
+		return info
+	}
+	info.Artist = strings.TrimSpace(parts[0])
+	info.Title = strings.TrimSpace(parts[1])
+	if info.Artist == "" || info.Title == "" {
+		return info
+	}
+
+	radioMetaCache.Lock()
+	if cached, ok := radioMetaCache.m[streamTitle]; ok {
+		radioMetaCache.Unlock()
+		return cached
+	}
+	radioMetaCache.Unlock()
+
+	// 1) Local library: exact case-insensitive artist+title match.
+	var album *string
+	var albumID *string
+	err := s.pool.QueryRow(ctx, `
+		SELECT al.title, t.album_id
+		FROM tracks t
+		JOIN artists ar ON ar.id = t.artist_id
+		LEFT JOIN albums al ON al.id = t.album_id
+		WHERE lower(ar.name) = lower($1) AND lower(t.title) = lower($2)
+		  AND t.deleted_at IS NULL
+		LIMIT 1`, info.Artist, info.Title).Scan(&album, &albumID)
+	if err == nil {
+		if album != nil {
+			info.Album = *album
+		}
+		if albumID != nil {
+			info.CoverURL = "/api/v1/covers/" + *albumID + "?size=512"
+		}
+	} else {
+		// 2) Deezer track search (keyless), best-effort with a short timeout.
+		if a, c, derr := deezerTrackLookup(ctx, info.Artist, info.Title); derr == nil {
+			info.Album = a
+			info.CoverURL = c
+		}
+	}
+
+	radioMetaCache.Lock()
+	if len(radioMetaCache.m) > 500 { // crude cap; radio titles churn slowly
+		radioMetaCache.m = map[string]radioNowInfo{}
+	}
+	radioMetaCache.m[streamTitle] = info
+	radioMetaCache.Unlock()
+	return info
+}
+
+// deezerTrackLookup resolves album title + cover for an (artist, title) pair.
+// Serialized + min-interval-throttled so radio polling can never contribute a
+// meaningful load to the shared Deezer quota (artist images use it too).
+var deezerRadioMu sync.Mutex
+var deezerRadioLast time.Time
+
+func deezerTrackLookup(ctx context.Context, artist, title string) (album, cover string, err error) {
+	deezerRadioMu.Lock()
+	defer deezerRadioMu.Unlock()
+	if wait := 500*time.Millisecond - time.Since(deezerRadioLast); wait > 0 {
+		select {
+		case <-ctx.Done():
+			return "", "", ctx.Err()
+		case <-time.After(wait):
+		}
+	}
+	deezerRadioLast = time.Now()
+
+	q := url.QueryEscape(fmt.Sprintf(`artist:"%s" track:"%s"`, artist, title))
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet,
+		"https://api.deezer.com/search/track?limit=1&q="+q, nil)
+	if err != nil {
+		return "", "", err
+	}
+	client := &http.Client{Timeout: 5 * time.Second}
+	resp, err := client.Do(req)
+	if err != nil {
+		return "", "", err
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		return "", "", fmt.Errorf("deezer status %d", resp.StatusCode)
+	}
+	var body struct {
+		Data []struct {
+			Album struct {
+				Title    string `json:"title"`
+				CoverXL  string `json:"cover_xl"`
+				CoverBig string `json:"cover_big"`
+			} `json:"album"`
+		} `json:"data"`
+	}
+	if err := json.NewDecoder(io.LimitReader(resp.Body, 1<<20)).Decode(&body); err != nil {
+		return "", "", err
+	}
+	if len(body.Data) == 0 {
+		return "", "", nil
+	}
+	al := body.Data[0].Album
+	cover = al.CoverXL
+	if cover == "" {
+		cover = al.CoverBig
+	}
+	return al.Title, cover, nil
 }
 
 // fetchICYTitle connects to an Icecast/SHOUTcast stream, asks for inline

@@ -66,53 +66,78 @@
   onMount(load);
 </script>
 
+<p class="back"><a href="#/admin"><Icon name="arrow-left" size={14} /> Дашборд</a></p>
 <h1>Пользователи</h1>
-<p><a href="#/admin"><Icon name="arrow-left" size={14} /> Дашборд</a></p>
+<p class="muted subtitle">Учётные записи, роли и доступ к серверу.</p>
 {#if error}<p class="err">{error}</p>{/if}
 
-<form class="new" on:submit|preventDefault={create}>
+<form class="new card" on:submit|preventDefault={create}>
   <input placeholder="username" bind:value={nu.username} required />
   <input placeholder="пароль (≥8)" bind:value={nu.password} required />
   <select bind:value={nu.role}><option value="user">user</option><option value="admin">admin</option></select>
   <button class="primary" type="submit">Создать</button>
 </form>
 
-<table>
-  <thead><tr><th>Имя</th><th>Роль</th><th>Активен</th><th></th></tr></thead>
-  <tbody>
-    {#each users as u (u.id)}
-      {@const self = u.id === $user?.id}
-      <tr>
-        <td>{u.username}{#if self} <span class="me">(вы)</span>{/if}</td>
-        <td>
-          {#if self}
-            {u.role}
-          {:else}
-            <select value={u.role} on:change={(e) => onRoleChange(u, e)}>
-              <option value="user">user</option><option value="admin">admin</option>
-            </select>
-          {/if}
-        </td>
-        <td>
-          {#if self}да{:else}<button on:click={() => toggleActive(u)}>{u.is_active ? 'да' : 'нет'}</button>{/if}
-        </td>
-        <td>
-          <button on:click={() => resetPw(u)}>Сброс пароля</button>
-          {#if !self}<button class="danger" on:click={() => remove(u)}>Удалить</button>{/if}
-        </td>
-      </tr>
-    {/each}
-  </tbody>
-</table>
+<div class="table-wrap">
+  <table>
+    <thead><tr><th>Имя</th><th>Роль</th><th>Активен</th><th></th></tr></thead>
+    <tbody>
+      {#each users as u (u.id)}
+        {@const self = u.id === $user?.id}
+        <tr>
+          <td>{u.username}{#if self} <span class="me">(вы)</span>{/if}</td>
+          <td>
+            {#if self}
+              <span class="badge {u.role === 'admin' ? 'accent' : ''}">{u.role}</span>
+            {:else}
+              <select value={u.role} on:change={(e) => onRoleChange(u, e)}>
+                <option value="user">user</option><option value="admin">admin</option>
+              </select>
+            {/if}
+          </td>
+          <td>
+            {#if self}<span class="badge accent">да</span>{:else}<button on:click={() => toggleActive(u)}
+                >{u.is_active ? 'да' : 'нет'}</button
+              >{/if}
+          </td>
+          <td class="actions">
+            <button on:click={() => resetPw(u)}>Сброс пароля</button>
+            {#if !self}<button class="danger" on:click={() => remove(u)}>Удалить</button>{/if}
+          </td>
+        </tr>
+      {/each}
+    </tbody>
+  </table>
+</div>
+
+{#if users.length === 0 && !error}
+  <p class="muted empty">Пользователей нет.</p>
+{/if}
 
 <style>
-  .err {
-    color: var(--danger);
+  .back {
+    margin: 0 0 var(--space-2);
+    font-size: var(--fs-sm);
+  }
+  .back a {
+    color: var(--text-secondary);
+  }
+  h1 {
+    margin-bottom: var(--space-1);
+  }
+  .subtitle {
+    margin: 0 0 var(--space-4);
+    font-size: var(--fs-sm);
   }
   .new {
     display: flex;
-    gap: 0.5rem;
-    margin: 1rem 0;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: var(--space-2);
+    margin: 0 0 var(--space-4);
+  }
+  .table-wrap {
+    overflow-x: auto;
   }
   table {
     width: 100%;
@@ -120,15 +145,47 @@
   }
   th,
   td {
-    padding: 0.4rem 0.5rem;
+    padding: 0.5rem 0.6rem;
     border-bottom: 1px solid var(--border);
     text-align: left;
+  }
+  thead th {
+    color: var(--text-secondary);
+    font-size: var(--fs-xs);
+    font-weight: var(--weight-semibold);
+    text-transform: uppercase;
+    letter-spacing: 0.04em;
+  }
+  tbody tr:hover {
+    background: var(--bg-secondary);
+  }
+  .actions {
+    white-space: nowrap;
+  }
+  .actions button {
+    margin-right: var(--space-1);
+  }
+  .badge {
+    display: inline-block;
+    padding: 0.1rem 0.5rem;
+    border-radius: var(--radius-pill);
+    font-size: var(--fs-xs);
+    background: color-mix(in srgb, var(--text-secondary) 15%, transparent);
+    color: var(--text-secondary);
+  }
+  .badge.accent {
+    background: color-mix(in srgb, var(--accent) 15%, transparent);
+    color: var(--accent);
   }
   .danger {
     color: var(--danger);
   }
   .me {
     color: var(--text-secondary);
-    font-size: 0.85em;
+    font-size: var(--fs-xs);
+  }
+  .empty {
+    text-align: center;
+    padding: var(--space-6) 0;
   }
 </style>

@@ -464,18 +464,40 @@ class AudioEngine {
     this.stopRadioMeta();
     const poll = async () => {
       try {
-        const { now_playing } = await api.get<{ now_playing: string }>(
-          `/radio/${id}/now-playing`,
-        );
+        const np = await api.get<{
+          now_playing: string;
+          artist?: string;
+          title?: string;
+          album?: string;
+          cover_url?: string;
+        }>(`/radio/${id}/now-playing`);
         const r = get(player).radio;
         if (!r || r.id !== id) return; // station changed / stopped mid-flight
-        if ((r.nowPlaying ?? '') !== now_playing) {
-          player.update((s) => (s.radio ? { ...s, radio: { ...s.radio, nowPlaying: now_playing } } : s));
-          this.updateMediaSession({
-            id: 'radio:' + r.url,
-            title: now_playing || r.name,
-            artist_name: now_playing ? r.name : 'Радио',
-          } as Track);
+        if ((r.nowPlaying ?? '') !== np.now_playing) {
+          player.update((s) =>
+            s.radio
+              ? {
+                  ...s,
+                  radio: {
+                    ...s.radio,
+                    nowPlaying: np.now_playing,
+                    npArtist: np.artist,
+                    npTitle: np.title,
+                    npAlbum: np.album,
+                    npCover: np.cover_url,
+                  },
+                }
+              : s,
+          );
+          this.updateMediaSession(
+            {
+              id: 'radio:' + r.url,
+              title: np.title || np.now_playing || r.name,
+              artist_name: np.artist || r.name,
+              album_title: np.album ?? '',
+            } as Track,
+            np.cover_url,
+          );
         }
       } catch {
         /* transient stream/network error — keep the last title */
@@ -1081,11 +1103,10 @@ class AudioEngine {
     }
   }
 
-  private updateMediaSession(t: Track): void {
+  private updateMediaSession(t: Track, artworkURL?: string): void {
     if (!('mediaSession' in navigator)) return;
-    const artwork = t.album_id
-      ? [{ src: `/api/v1/covers/${t.album_id}?size=512`, sizes: '512x512', type: 'image/jpeg' }]
-      : [];
+    const src = artworkURL || (t.album_id ? `/api/v1/covers/${t.album_id}?size=512` : '');
+    const artwork = src ? [{ src, sizes: '512x512', type: 'image/jpeg' }] : [];
     navigator.mediaSession.metadata = new MediaMetadata({
       title: t.title,
       artist: t.artist_name ?? '',

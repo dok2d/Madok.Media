@@ -142,36 +142,55 @@
 </div>
 
 <style>
-  .err {
-    color: var(--danger);
-  }
   .tabs {
     display: flex;
-    gap: 1rem;
-    margin: 0.5rem 0 1.5rem;
+    flex-wrap: wrap;
+    gap: var(--space-2);
+    margin: var(--space-2) 0 var(--space-5);
+  }
+  .tabs a {
+    display: inline-block;
+    padding: var(--space-1) var(--space-3);
+    border: 1px solid var(--border);
+    border-radius: var(--radius-pill);
+    font-size: var(--fs-sm);
+    text-decoration: none;
+    background: var(--bg-secondary);
+  }
+  .tabs a:hover {
+    border-color: var(--accent);
+    color: var(--accent);
   }
   .grid {
     display: grid;
-    grid-template-columns: repeat(auto-fill, minmax(150px, 1fr));
-    gap: 1rem;
+    grid-template-columns: repeat(auto-fill, minmax(180px, 1fr));
+    gap: var(--space-3);
   }
   .stat {
     text-align: center;
+    display: flex;
+    flex-direction: column;
+    gap: var(--space-1);
+    justify-content: center;
   }
   .num {
-    font-size: 2rem;
-    font-weight: 700;
+    font-size: var(--fs-xl);
+    font-weight: var(--weight-semibold);
+    line-height: 1.2;
   }
   .lbl {
     color: var(--text-secondary);
-    font-size: 0.85rem;
+    font-size: var(--fs-sm);
   }
   .maint {
-    margin-top: 1.5rem;
+    margin-top: var(--space-5);
     max-width: 560px;
     display: flex;
     flex-direction: column;
-    gap: 0.5rem;
+    gap: var(--space-2);
     align-items: flex-start;
+  }
+  .maint h2 {
+    margin: 0;
   }
 </style>

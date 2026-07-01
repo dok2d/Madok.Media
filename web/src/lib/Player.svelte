@@ -132,10 +132,12 @@
       on:click={() => dispatch('expand')}
       on:keydown={(e) => (e.key === 'Enter' || e.key === ' ') && dispatch('expand')}
     >
-      {#if track?.album_id}
+      {#if $player.radio?.npCover}
+        <img class="mcover" src={$player.radio.npCover} alt="" />
+      {:else if track?.album_id}
         <img class="mcover" src={`/api/v1/covers/${track.album_id}?size=128`} alt="" />
       {:else}
-        <span class="mcover ph"><Icon name="music" size={18} /></span>
+        <span class="mcover ph"><Icon name={$player.radio ? 'radio' : 'music'} size={18} /></span>
       {/if}
       <div class="mnames">
         <div class="mtitle">{track?.title ?? 'Ничего не играет'}</div>
@@ -162,7 +164,9 @@
   {:else}
   <div class="meta">
     {#if track}
-      {#if track.album_id}
+      {#if $player.radio?.npCover}
+        <img class="cover" src={$player.radio.npCover} alt="" />
+      {:else if track.album_id}
         <img class="cover" src={`/api/v1/covers/${track.album_id}?size=128`} alt="" />
       {/if}
       <div class="names">
@@ -176,7 +180,7 @@
             <span class="wavebadge"><Icon name="wave" size={12} /> Волна</span>
           {/if}
           {#if $player.radio}
-            {radioNow || 'Прямой эфир'}
+            {radioNow || 'Прямой эфир'}{#if $player.radio.npAlbum} · <span class="npalbum">{$player.radio.npAlbum}</span>{/if}
           {:else}
             <ArtistLinks artists={track.artists} artistId={track.artist_id} artistName={track.artist_name} />
           {/if}
@@ -416,6 +420,9 @@
   .remote {
     color: var(--accent);
     margin-left: 0.3rem;
+  }
+  .npalbum {
+    font-style: italic;
   }
   .wavebadge {
     display: inline-flex;

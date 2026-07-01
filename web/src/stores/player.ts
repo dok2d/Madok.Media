@@ -21,8 +21,18 @@ export interface PlayerState {
   equalizer: number[]; // 10 band gains in dB
   replayGainMode: ReplayGainMode;
   liked: boolean; // whether the active track is favorited
-  // live internet-radio stream, if any; nowPlaying is the live ICY StreamTitle
-  radio: { id: string; name: string; url: string; nowPlaying?: string } | null;
+  // live internet-radio stream, if any; nowPlaying is the live ICY StreamTitle,
+  // album/cover are server-side enrichment (library match or cached lookup)
+  radio: {
+    id: string;
+    name: string;
+    url: string;
+    nowPlaying?: string;
+    npArtist?: string;
+    npTitle?: string;
+    npAlbum?: string;
+    npCover?: string;
+  } | null;
   // "Моя волна": endless personal radio; the queue holds only tracks the wave
   // has already played (+ the current one), the next is fetched on demand.
   wave: { mood: 'calm' | 'work' | 'drive' } | null;

@@ -8,6 +8,7 @@
   import TrackList from '../lib/TrackList.svelte';
   import Icon from '../lib/Icon.svelte';
   import EditModal from '../lib/EditModal.svelte';
+  import PlaylistPicker from '../lib/PlaylistPicker.svelte';
   import ArtistLinks from '../lib/ArtistLinks.svelte';
   import { user } from '../stores/auth';
   import { push, querystring } from 'svelte-spa-router';
@@ -28,21 +29,10 @@
   $: isAdmin = $user?.role === 'admin';
   let editing = false;
 
-  // "Add to playlist" menu
+  // "Add to playlist": the picker modal handles search/scroll/create — a flat
+  // dropdown stops working once a user has more than a handful of playlists.
   let showPlMenu = false;
-  let playlists: { id: string; name: string }[] = [];
-  let plLoaded = false;
-  async function togglePlMenu() {
-    showPlMenu = !showPlMenu;
-    if (showPlMenu && !plLoaded) {
-      plLoaded = true;
-      try {
-        playlists = (await api.get<{ data: { id: string; name: string }[] }>('/playlists')).data ?? [];
-      } catch {
-        playlists = [];
-      }
-    }
-  }
+  let pickingPl = false;
   async function addAllTo(plID: string) {
     // Single bulk request — the endpoint accepts track_ids; a POST per track
     // was N sequential round-trips for one click.
@@ -51,21 +41,7 @@
     } catch {
       /* ignore */
     }
-    showPlMenu = false;
-  }
-  // Create a new playlist inline, then add all album tracks to it.
-  let creatingPl = false;
-  function startCreatePl() {
-    showPlMenu = false;
-    creatingPl = true;
-  }
-  async function createPlAndAdd(e: CustomEvent<Record<string, string | number>>) {
-    const name = String(e.detail.name ?? '').trim();
-    creatingPl = false;
-    if (!name) return;
-    const res = await api.post<{ id: string }>('/playlists', { name });
-    await addAllTo(res.id);
-    plLoaded = false; // refresh next open
+    pickingPl = false;
   }
 
   async function saveAlbum(e: CustomEvent<Record<string, string | number>>) {
@@ -121,7 +97,7 @@
           ><Icon name="play" size={14} /> Воспроизвести</button
         >
         <div class="plwrap">
-          <button on:click={togglePlMenu} disabled={!tracks.length}>Ещё <Icon name="chevron-down" size={14} /></button>
+          <button on:click={() => (showPlMenu = !showPlMenu)} disabled={!tracks.length}>Ещё <Icon name="chevron-down" size={14} /></button>
           {#if showPlMenu}
             <div class="plmenu card" use:clickOutside={() => (showPlMenu = false)}>
               <button on:click={() => { engine.appendToQueue(tracks); showPlMenu = false; }}>В очередь</button>
@@ -132,9 +108,7 @@
                 <button on:click={() => { editing = true; showPlMenu = false; }}>Редактировать</button>
                 <button class="danger" on:click={() => { showPlMenu = false; deleteAlbum(); }}>Удалить</button>
               {/if}
-              <div class="sep">В плейлист:</div>
-              {#each playlists as p}<button on:click={() => addAllTo(p.id)}>{p.name}</button>{/each}
-              <button on:click={startCreatePl}>+ Добавить плейлист</button>
+              <button on:click={() => { showPlMenu = false; pickingPl = true; }}>В плейлист…</button>
             </div>
           {/if}
         </div>
@@ -157,13 +131,8 @@
   />
 {/if}
 
-{#if creatingPl}
-  <EditModal
-    title="Новый плейлист"
-    fields={[{ key: 'name', label: 'Название', value: '' }]}
-    on:save={createPlAndAdd}
-    on:close={() => (creatingPl = false)}
-  />
+{#if pickingPl}
+  <PlaylistPicker on:pick={(e) => addAllTo(e.detail.id)} on:close={() => (pickingPl = false)} />
 {/if}
 
 <style>
@@ -229,14 +198,6 @@
   }
   .plmenu button:hover {
     background: var(--bg-secondary);
-  }
-  .plmenu .sep {
-    font-size: 0.72rem;
-    text-transform: uppercase;
-    color: var(--text-secondary);
-    padding: 0.35rem 0.5rem 0.15rem;
-    border-top: 1px solid var(--border);
-    margin-top: 0.15rem;
   }
   .plmenu .danger {
     color: var(--danger);

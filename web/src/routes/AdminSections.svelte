@@ -181,77 +181,113 @@
   </div>
 {/if}
 
-<table>
-  <thead>
-    <tr><th>Название</th><th>Область</th><th>Отображение</th><th>Контент</th><th>Автопереход</th><th>Элементов</th><th></th></tr>
-  </thead>
-  <tbody>
-    {#each sections as s (s.id)}
-      <tr>
-        <td>{s.name}</td>
-        <td>{s.domain === 'music' ? 'Музыка' : 'Видео'}</td>
-        <td>{displayLabels[s.display_type] ?? s.display_type}</td>
-        <td>{s.domain === 'video' ? (parserLabels[s.parser ?? 'movie'] ?? s.parser) : (contentLabels[s.content_type] ?? s.content_type)}</td>
-        <td>{s.auto_advance ? (s.shuffle ? 'да (случайно)' : 'да') : '—'}</td>
-        <td>{s.item_count}</td>
-        <td class="actions">
-          <button on:click={() => startEdit(s)}>Изм.</button>
-          <button class="danger" on:click={() => remove(s)}>Удалить</button>
-        </td>
-      </tr>
-    {/each}
-  </tbody>
-</table>
+<div class="tablewrap">
+  <table>
+    <thead>
+      <tr><th>Название</th><th>Область</th><th>Отображение</th><th>Контент</th><th>Автопереход</th><th>Элементов</th><th></th></tr>
+    </thead>
+    <tbody>
+      {#each sections as s (s.id)}
+        <tr>
+          <td class="name">{s.name}</td>
+          <td><span class="pill">{s.domain === 'music' ? 'Музыка' : 'Видео'}</span></td>
+          <td><span class="pill">{displayLabels[s.display_type] ?? s.display_type}</span></td>
+          <td>{s.domain === 'video' ? (parserLabels[s.parser ?? 'movie'] ?? s.parser) : (contentLabels[s.content_type] ?? s.content_type)}</td>
+          <td>{s.auto_advance ? (s.shuffle ? 'да (случайно)' : 'да') : '—'}</td>
+          <td>{s.item_count}</td>
+          <td class="actions">
+            <button on:click={() => startEdit(s)}>Изм.</button>
+            <button class="danger" on:click={() => remove(s)}>Удалить</button>
+          </td>
+        </tr>
+      {:else}
+        <tr><td colspan="7"><p class="muted empty">Разделов пока нет.</p></td></tr>
+      {/each}
+    </tbody>
+  </table>
+</div>
 
 <style>
-  .err {
-    color: var(--danger);
-  }
-  .muted {
-    color: var(--text-secondary);
+  p.muted {
     max-width: 720px;
   }
   .editor {
     max-width: 480px;
     display: flex;
     flex-direction: column;
-    gap: 0.6rem;
-    margin: 1rem 0;
+    gap: var(--space-3);
+    margin: var(--space-4) 0;
+  }
+  .editor h2 {
+    margin: 0 0 var(--space-1);
   }
   .editor label {
     display: flex;
     flex-direction: column;
-    gap: 0.25rem;
-    font-size: 0.9rem;
+    gap: var(--space-1);
+    font-size: var(--fs-sm);
     color: var(--text-secondary);
   }
   .editor label.check {
     flex-direction: row;
     align-items: center;
-    gap: 0.5rem;
+    gap: var(--space-2);
     color: var(--text-primary);
   }
   .row {
     display: flex;
-    gap: 0.5rem;
+    gap: var(--space-2);
+    margin-top: var(--space-1);
+  }
+  .tablewrap {
+    margin-top: var(--space-4);
+    overflow-x: auto;
   }
   table {
     width: 100%;
     border-collapse: collapse;
-    margin-top: 1rem;
   }
   th,
   td {
-    padding: 0.45rem 0.5rem;
+    padding: var(--space-2) var(--space-3);
     border-bottom: 1px solid var(--border);
     text-align: left;
-    font-size: 0.9rem;
+    font-size: var(--fs-sm);
+  }
+  th {
+    font-size: var(--fs-xs);
+    font-weight: var(--weight-semibold);
+    color: var(--text-secondary);
+    text-transform: uppercase;
+    letter-spacing: 0.04em;
+    white-space: nowrap;
+  }
+  tbody tr:hover {
+    background: var(--bg-secondary);
+  }
+  .name {
+    font-weight: var(--weight-semibold);
+  }
+  .pill {
+    display: inline-block;
+    padding: 0 var(--space-2);
+    border: 1px solid var(--border);
+    border-radius: var(--radius-pill);
+    font-size: var(--fs-xs);
+    line-height: 1.6;
+    color: var(--text-secondary);
+    white-space: nowrap;
   }
   .actions {
     display: flex;
-    gap: 0.4rem;
+    gap: var(--space-1);
+    justify-content: flex-end;
   }
   .danger {
     color: var(--danger);
+  }
+  .empty {
+    text-align: center;
+    margin: var(--space-5) 0;
   }
 </style>

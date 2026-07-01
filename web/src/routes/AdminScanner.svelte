@@ -306,7 +306,7 @@
         {/each}
       </div>
 
-      <div class="dirpanel">
+      <div class="card dirpanel">
         {#if !selectedPath}
           <p class="muted">Выберите директорию слева.</p>
         {:else}
@@ -424,7 +424,7 @@
 </div>
 
 <h2>Failed-файлы ({failed.length})</h2>
-<table>
+<table class="failedtbl">
   <tbody>
     {#each failed as f (f.id)}
       <tr>
@@ -445,22 +445,17 @@
 {/if}
 
 <style>
-  .err {
-    color: var(--danger);
-  }
-  .muted {
-    color: var(--text-secondary);
-  }
   .bar {
     display: flex;
-    gap: 0.5rem;
+    gap: var(--space-2);
     flex-wrap: wrap;
+    margin-top: var(--space-3);
   }
   .picker {
-    margin: 0.5rem 0;
+    margin: var(--space-3) 0;
     display: grid;
     grid-template-columns: 1fr 1fr;
-    gap: 1rem;
+    gap: var(--space-4);
     align-items: start;
   }
   @media (max-width: 768px) {
@@ -474,47 +469,48 @@
     max-height: 85vh;
     overflow: auto;
     border: 1px solid var(--border);
-    border-radius: 6px;
-    padding: 0.5rem;
+    border-radius: var(--radius-sm);
+    padding: var(--space-2);
+    background: var(--bg-primary);
     resize: vertical;
   }
   .dirpanel {
-    border: 1px solid var(--border);
-    border-radius: 6px;
-    padding: 0.75rem;
+    background: var(--bg-elevated);
+    box-shadow: var(--shadow-1);
     display: flex;
     flex-direction: column;
-    gap: 0.75rem;
+    gap: var(--space-3);
   }
   .dphead {
     display: flex;
     align-items: center;
-    gap: 0.5rem;
+    gap: var(--space-2);
     justify-content: space-between;
   }
   .dppath {
-    font-size: 0.8rem;
+    font-size: var(--fs-xs);
     word-break: break-all;
   }
   .counts {
     border-collapse: collapse;
   }
   .counts td {
-    padding: 0.2rem 0.6rem 0.2rem 0;
-    font-size: 0.9rem;
+    padding: var(--space-1) var(--space-3) var(--space-1) 0;
+    border-bottom: none;
+    font-size: var(--fs-sm);
   }
   .secassign {
     display: flex;
     flex-wrap: wrap;
     align-items: center;
-    gap: 0.5rem;
-    font-size: 0.9rem;
+    gap: var(--space-2);
+    font-size: var(--fs-sm);
     color: var(--text-secondary);
   }
   .dpactions {
     display: flex;
     flex-wrap: wrap;
-    gap: 0.5rem;
+    gap: var(--space-2);
   }
   .danger {
     color: var(--danger);
@@ -522,7 +518,9 @@
   .link {
     border: none;
     background: none;
+    padding: 0;
     color: var(--accent);
+    font-size: var(--fs-sm);
     cursor: pointer;
   }
   .link.danger {
@@ -530,8 +528,8 @@
   }
   .nsadd {
     display: flex;
-    gap: 0.5rem;
-    margin-bottom: 0.5rem;
+    gap: var(--space-2);
+    margin-bottom: var(--space-2);
   }
   .nsadd input {
     flex: 1;
@@ -545,15 +543,29 @@
     display: flex;
     justify-content: space-between;
     align-items: center;
-    padding: 0.3rem 0;
+    gap: var(--space-2);
+    padding: var(--space-2) 0;
     border-bottom: 1px solid var(--border);
+  }
+  .nslist li:last-child {
+    border-bottom: none;
   }
   table {
     width: 100%;
     border-collapse: collapse;
   }
   td {
-    padding: 0.4rem 0.5rem;
+    padding: var(--space-2) var(--space-3);
     border-bottom: 1px solid var(--border);
+    font-size: var(--fs-sm);
+  }
+  .failedtbl {
+    margin-top: var(--space-2);
+  }
+  .failedtbl tr:hover {
+    background: var(--bg-secondary);
+  }
+  .failedtbl td:last-child {
+    white-space: nowrap;
   }
 </style>

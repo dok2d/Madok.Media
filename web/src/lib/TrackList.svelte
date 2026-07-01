@@ -10,6 +10,7 @@
   import ArtistLinks from './ArtistLinks.svelte';
   import Menu from './Menu.svelte';
   import Icon from './Icon.svelte';
+  import PlaylistPicker from './PlaylistPicker.svelte';
 
   $: isAdmin = $user?.role === 'admin';
   let editing: Track | null = null;
@@ -36,8 +37,7 @@
 
   const dispatch = createEventDispatcher<{ changed: void }>();
   let openMenu: string | null = null;
-  let playlists: { id: string; name: string }[] = [];
-  let playlistsLoaded = false;
+  let pickingFor: Track | null = null; // track being added via the playlist picker
 
   function fmt(sec?: number): string {
     if (!sec) return '';
@@ -50,17 +50,6 @@
 
   function toggleMenu(id: string) {
     openMenu = openMenu === id ? null : id;
-    if (openMenu && !playlistsLoaded) void loadPlaylists();
-  }
-
-  async function loadPlaylists() {
-    playlistsLoaded = true;
-    try {
-      const res = await api.get<{ data: { id: string; name: string }[] }>('/playlists');
-      playlists = res.data ?? [];
-    } catch {
-      playlists = [];
-    }
   }
 
   function play(i: number) {
@@ -98,27 +87,7 @@
     } catch {
       /* stage 11 */
     }
-    openMenu = null;
-  }
-
-  // Create a new playlist inline, then add the track to it.
-  let creatingFor: Track | null = null;
-  function startCreatePlaylist(t: Track) {
-    creatingFor = t;
-    openMenu = null;
-  }
-  async function createAndAdd(e: CustomEvent<Record<string, string | number>>) {
-    const name = String(e.detail.name ?? '').trim();
-    const t = creatingFor;
-    creatingFor = null;
-    if (!name || !t) return;
-    try {
-      const res = await api.post<{ id: string }>('/playlists', { name });
-      await api.post(`/playlists/${res.id}/tracks`, { track_id: t.id });
-      playlistsLoaded = false; // refresh the cached list next open
-    } catch {
-      /* ignore */
-    }
+    pickingFor = null;
   }
 
   function startEdit(t: Track) {
@@ -210,6 +179,7 @@
                 <button on:click={() => { api.download(`/audio/download/${t.id}`); openMenu = null; }}
                   >Скачать</button
                 >
+                <button on:click={() => { openMenu = null; pickingFor = t; }}>В плейлист…</button>
                 {#if t.album_id}<a href={'#/music/albums/' + t.album_id}>К альбому</a>{/if}
                 {#if isAdmin}
                   <div class="sep">Админ:</div>
@@ -217,10 +187,6 @@
                   <button on:click={() => startEdit(t)}>Редактировать</button>
                   <button class="danger" on:click={() => adminDelete(t)}>Удалить из базы</button>
                 {/if}
-                <div class="sep">В плейлист:</div>
-                {#each playlists as p}<button on:click={() => addToPlaylist(t, p.id)}>{p.name}</button
-                  >{/each}
-                <button on:click={() => startCreatePlaylist(t)}>+ Добавить плейлист</button>
               </Menu>
             {/if}
           </td>
@@ -230,12 +196,10 @@
   </table>
 {/if}
 
-{#if creatingFor}
-  <EditModal
-    title="Новый плейлист"
-    fields={[{ key: 'name', label: 'Название', value: '' }]}
-    on:save={createAndAdd}
-    on:close={() => (creatingFor = null)}
+{#if pickingFor}
+  <PlaylistPicker
+    on:pick={(e) => pickingFor && addToPlaylist(pickingFor, e.detail.id)}
+    on:close={() => (pickingFor = null)}
   />
 {/if}
 

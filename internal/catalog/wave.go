@@ -82,24 +82,69 @@ func (s *Store) pickWaveTrack(
 	r *http.Request, uid string, mood waveMood, req waveNextReq,
 	lastID interface{}, artistShift, genreShift, noRepeatHours float64,
 ) (*Track, error) {
-	// One statement: affinity CTEs over the last 180 days, then a scored pick.
+	// Variety window: artists of the last few wave picks get a repeat penalty.
+	lastFew := req.Exclude
+	if len(lastFew) > 5 {
+		lastFew = lastFew[len(lastFew)-5:]
+	}
+
+	// One statement, several affinity sources — this is what makes the wave
+	// usable from a cold start:
+	//   listened  — plays over 180 days (completed listens count double);
+	//   curated   — favorites + the user's OWN playlists: explicit taste that
+	//               exists before any listening history does;
+	//   pop       — global 90-day popularity across all users, a weak prior
+	//               that carries a brand-new user until signals accumulate;
+	//   dec_aff   — preferred decades (an 80s-rock listener stays in era);
+	//   bad_art   — artists the user keeps disliking are demoted early.
 	// random() jitter keeps consecutive waves from being identical.
 	rows, err := s.pool.Query(r.Context(), `
 		WITH last_track AS (
 			SELECT artist_id, genre_id FROM tracks WHERE id = $6::uuid
+		), ev AS (
+			SELECT t.artist_id, t.genre_id, t.year, le.completed
+			FROM listening_events le JOIN tracks t ON t.id = le.track_id
+			WHERE le.user_id = $1 AND le.started_at > now() - interval '180 days'
+		), curated AS (
+			SELECT t.artist_id, t.genre_id, t.year
+			FROM (
+				SELECT track_id FROM favorites WHERE user_id = $1
+				UNION ALL
+				SELECT pt.track_id FROM playlist_tracks pt
+				JOIN playlists p ON p.id = pt.playlist_id AND p.owner_id = $1 AND p.is_smart = false
+			) x JOIN tracks t ON t.id = x.track_id
 		), art_aff AS (
-			SELECT t.artist_id AS id,
-			       ln(1 + count(*) + 2 * count(*) FILTER (WHERE le.completed))::float AS score
-			FROM listening_events le JOIN tracks t ON t.id = le.track_id
-			WHERE le.user_id = $1 AND le.started_at > now() - interval '180 days'
-			  AND t.artist_id IS NOT NULL
-			GROUP BY t.artist_id
+			SELECT id, ln(1 + sum(w))::float AS score FROM (
+				SELECT artist_id AS id, 1 + CASE WHEN completed THEN 2 ELSE 0 END AS w
+				FROM ev WHERE artist_id IS NOT NULL
+				UNION ALL
+				SELECT artist_id, 2 FROM curated WHERE artist_id IS NOT NULL
+			) u GROUP BY id
 		), gen_aff AS (
-			SELECT t.genre_id AS id, ln(1 + count(*))::float AS score
-			FROM listening_events le JOIN tracks t ON t.id = le.track_id
-			WHERE le.user_id = $1 AND le.started_at > now() - interval '180 days'
-			  AND t.genre_id IS NOT NULL
-			GROUP BY t.genre_id
+			SELECT id, ln(1 + sum(w))::float AS score FROM (
+				SELECT genre_id AS id, 1 AS w FROM ev WHERE genre_id IS NOT NULL
+				UNION ALL
+				SELECT genre_id, 2 FROM curated WHERE genre_id IS NOT NULL
+			) u GROUP BY id
+		), dec_aff AS (
+			SELECT dec, ln(1 + count(*))::float AS score FROM (
+				SELECT (year/10)*10 AS dec FROM ev WHERE year IS NOT NULL AND year > 1900
+				UNION ALL
+				SELECT (year/10)*10 FROM curated WHERE year IS NOT NULL AND year > 1900
+			) u GROUP BY dec
+		), pop AS (
+			SELECT track_id AS id, ln(1 + count(*))::float AS score
+			FROM listening_events
+			WHERE started_at > now() - interval '90 days'
+			GROUP BY track_id
+		), bad_art AS (
+			SELECT t.artist_id AS id, ln(1 + count(*))::float AS score
+			FROM dislikes d JOIN tracks t ON t.id = d.track_id
+			WHERE d.user_id = $1 AND t.artist_id IS NOT NULL
+			GROUP BY t.artist_id
+		), recent_artists AS (
+			SELECT DISTINCT artist_id FROM tracks
+			WHERE id = ANY($10::uuid[]) AND artist_id IS NOT NULL
 		), recent AS (
 			SELECT DISTINCT track_id FROM listening_events
 			WHERE user_id = $1 AND started_at > now() - ($9::float * interval '1 hour')
@@ -107,6 +152,9 @@ func (s *Store) pickWaveTrack(
 		`+trackSelect+`
 		LEFT JOIN art_aff aa ON aa.id = t.artist_id
 		LEFT JOIN gen_aff ga ON ga.id = t.genre_id
+		LEFT JOIN dec_aff da ON t.year IS NOT NULL AND da.dec = (t.year/10)*10
+		LEFT JOIN pop pp ON pp.id = t.id
+		LEFT JOIN bad_art ba ON ba.id = t.artist_id
 		LEFT JOIN favorites f ON f.user_id = $1 AND f.track_id = t.id
 		WHERE t.deleted_at IS NULL AND t.section_id IS NULL
 		  AND COALESCE(t.duration_seconds, 240) BETWEEN 60 AND 900
@@ -117,9 +165,13 @@ func (s *Store) pickWaveTrack(
 		ORDER BY (
 			COALESCE(aa.score, 0) * 1.5
 			+ COALESCE(ga.score, 0)
+			+ COALESCE(da.score, 0) * 0.4
+			+ COALESCE(pp.score, 0) * 0.4
+			- COALESCE(ba.score, 0) * 0.8
 			+ CASE WHEN f.track_id IS NOT NULL THEN 1.5 ELSE 0 END
 			+ CASE WHEN t.bpm IS NULL THEN -0.5
 			       ELSE -abs(t.bpm - $4)::float / 30.0 END
+			+ CASE WHEN t.artist_id IN (SELECT artist_id FROM recent_artists) THEN -2.0 ELSE 0 END
 			+ CASE WHEN t.artist_id IS NOT NULL
 			        AND t.artist_id = (SELECT artist_id FROM last_track) THEN $7::float ELSE 0 END
 			+ CASE WHEN t.genre_id IS NOT NULL
@@ -127,7 +179,8 @@ func (s *Store) pickWaveTrack(
 			+ random() * 2.5
 		) DESC
 		LIMIT 1`,
-		uid, mood.lo, mood.hi, mood.center, req.Exclude, lastID, artistShift, genreShift, noRepeatHours)
+		uid, mood.lo, mood.hi, mood.center, req.Exclude, lastID, artistShift, genreShift,
+		noRepeatHours, lastFew)
 	if err != nil {
 		return nil, err
 	}
