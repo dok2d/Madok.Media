@@ -4,6 +4,7 @@
   import type { UserSettings, VideoContainer, VideoItem } from '../api/types';
   import VideoPlayer from '../video/VideoPlayer.svelte';
   import EditModal from '../lib/EditModal.svelte';
+  import FileInfoModal from '../lib/FileInfoModal.svelte';
   import { confirmModal } from '../lib/modal';
   import { user } from '../stores/auth';
 
@@ -18,6 +19,15 @@
   let error = '';
   $: isAdmin = $user?.role === 'admin';
   let editing = false;
+  let info: { title: string; fields: { name: string; value: string }[] } | null = null;
+  async function showInfo() {
+    if (!params.id) return;
+    try {
+      info = await api.get(`/admin/items/${params.id}/info`);
+    } catch (e) {
+      info = { title: item?.title ?? '', fields: [{ name: 'error', value: (e as Error).message }] };
+    }
+  }
 
   let loadedId = '';
   $: if (params.id && params.id !== loadedId) {
@@ -80,11 +90,16 @@
     <span class="cur">{item.title}{#if item.year} ({item.year}){/if}</span>
     {#if isAdmin}
       <span class="adminbtns">
+        <button on:click={showInfo}>О файле</button>
         <button on:click={() => (editing = true)}>Редактировать</button>
         <button class="danger" on:click={remove}>Удалить</button>
       </span>
     {/if}
   </div>
+
+  {#if info}
+    <FileInfoModal title={info.title} fields={info.fields} on:close={() => (info = null)} />
+  {/if}
 
   <VideoPlayer
     mediaType="item"

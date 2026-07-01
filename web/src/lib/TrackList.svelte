@@ -7,10 +7,21 @@
   import { engine } from '../audio/engine';
   import { user } from '../stores/auth';
   import EditModal from './EditModal.svelte';
+  import FileInfoModal from './FileInfoModal.svelte';
   import ArtistLinks from './ArtistLinks.svelte';
 
   $: isAdmin = $user?.role === 'admin';
   let editing: Track | null = null;
+  let info: { title: string; fields: { name: string; value: string }[] } | null = null;
+
+  async function showInfo(t: Track) {
+    openMenu = null;
+    try {
+      info = await api.get(`/admin/tracks/${t.id}/info`);
+    } catch (e) {
+      info = { title: t.title, fields: [{ name: 'error', value: (e as Error).message }] };
+    }
+  }
 
   export let tracks: Track[];
   // context lets dislike physically remove a track from a playlist (scenario B).
@@ -201,6 +212,7 @@
                 {#if t.album_id}<a href={'#/music/albums/' + t.album_id}>К альбому</a>{/if}
                 {#if isAdmin}
                   <div class="sep">Админ:</div>
+                  <button on:click={() => showInfo(t)}>О файле</button>
                   <button on:click={() => startEdit(t)}>Редактировать</button>
                   <button class="danger" on:click={() => adminDelete(t)}>Удалить из базы</button>
                 {/if}
@@ -240,6 +252,10 @@
     on:save={saveEdit}
     on:close={() => (editing = null)}
   />
+{/if}
+
+{#if info}
+  <FileInfoModal title={info.title} fields={info.fields} on:close={() => (info = null)} />
 {/if}
 
 <style>

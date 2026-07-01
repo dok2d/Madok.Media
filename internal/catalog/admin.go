@@ -13,6 +13,7 @@ import (
 func (s *Store) AdminRoutes(r chi.Router) {
 	r.Put("/api/v1/admin/tracks/{id}", s.adminEditTrack)
 	r.Delete("/api/v1/admin/tracks/{id}", s.adminDeleteTrack)
+	r.Get("/api/v1/admin/tracks/{id}/info", s.adminTrackInfo)
 	r.Put("/api/v1/admin/albums/{id}", s.adminEditAlbum)
 	r.Delete("/api/v1/admin/albums/{id}", s.adminDeleteAlbum)
 	r.Put("/api/v1/admin/movies/{id}", s.adminEditMovie)
@@ -24,6 +25,7 @@ func (s *Store) AdminRoutes(r chi.Router) {
 	r.Post("/api/v1/admin/series/{id}/cover", s.adminSetSeriesCover)
 	r.Put("/api/v1/admin/items/{id}", s.adminEditItem)
 	r.Delete("/api/v1/admin/items/{id}", s.adminDeleteItem)
+	r.Get("/api/v1/admin/items/{id}/info", s.adminItemInfo)
 	r.Put("/api/v1/admin/containers/{id}", s.adminEditContainer)
 	r.Delete("/api/v1/admin/containers/{id}", s.adminDeleteContainer)
 	r.Post("/api/v1/admin/containers/{id}/cover", s.adminSetContainerCover)
