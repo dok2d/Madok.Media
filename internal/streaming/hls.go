@@ -45,6 +45,9 @@ func hlsFFmpeg(ctx context.Context, srcPath, dir, baseURL string, audio, start i
 	args = append(args,
 		"-c:v", "copy", "-c:a", "aac",
 		"-f", "hls", "-hls_time", "6", "-hls_list_size", "0",
+		// EVENT: players expose the whole packaged window as seekable (rewind
+		// without a re-package) and ffmpeg closes it with ENDLIST → clean VOD.
+		"-hls_playlist_type", "event",
 		"-hls_flags", "independent_segments",
 		"-hls_base_url", baseURL,
 		"-hls_segment_filename", filepath.Join(dir, "seg%d.ts"),
@@ -92,9 +95,9 @@ func (m *HLSManager) ensure(id, srcPath string, audio, start int) (string, error
 	m.mu.Lock()
 	if sess, ok := m.sessions[key]; ok {
 		sess.lastAccess = time.Now()
-		dir := sess.dir
+		dir, done := sess.dir, sess.done
 		m.mu.Unlock()
-		return dir, m.waitForPlaylist(dir)
+		return dir, m.waitForPlaylist(dir, done)
 	}
 
 	m.evictVariantsLocked(id)
@@ -116,7 +119,7 @@ func (m *HLSManager) ensure(id, srcPath string, audio, start int) (string, error
 	m.sessions[key] = &hlsSession{id: id, dir: dir, cancel: cancel, done: done, lastAccess: time.Now()}
 	m.mu.Unlock()
 
-	return dir, m.waitForPlaylist(dir)
+	return dir, m.waitForPlaylist(dir, done)
 }
 
 // evictVariantsLocked drops the least-recently-used variants of id down to the
@@ -160,15 +163,25 @@ func stopSession(sess *hlsSession) {
 	_ = os.Remove(filepath.Dir(sess.dir)) // drop the parent id dir if now empty
 }
 
-// waitForPlaylist blocks until index.m3u8 has at least one segment referenced.
-func (m *HLSManager) waitForPlaylist(dir string) error {
+// waitForPlaylist blocks until index.m3u8 references at least one segment.
+// If the packager process dies first (unsupported codec for -c:v copy, broken
+// source), it fails immediately instead of burning the whole 15s deadline.
+func (m *HLSManager) waitForPlaylist(dir string, done <-chan struct{}) error {
 	playlist := filepath.Join(dir, "index.m3u8")
 	deadline := time.Now().Add(15 * time.Second)
 	for time.Now().Before(deadline) {
 		if data, err := os.ReadFile(playlist); err == nil && hasSegment(data) {
 			return nil
 		}
-		time.Sleep(150 * time.Millisecond)
+		select {
+		case <-done:
+			// One last look — ffmpeg may have finished a very short file cleanly.
+			if data, err := os.ReadFile(playlist); err == nil && hasSegment(data) {
+				return nil
+			}
+			return fmt.Errorf("hls packager exited before producing a playlist (unsupported codec?)")
+		case <-time.After(150 * time.Millisecond):
+		}
 	}
 	return fmt.Errorf("hls playlist not ready in time")
 }
@@ -291,6 +304,9 @@ func (s *Store) hlsSegment(w http.ResponseWriter, r *http.Request) {
 	}
 	s.hls.touch(id + "/" + variant)
 	w.Header().Set("Content-Type", "video/mp2t")
+	// A produced segment never changes within its variant — cacheable, so
+	// backward seeks replay from the browser cache instead of re-downloading.
+	w.Header().Set("Cache-Control", "private, max-age=86400")
 	http.ServeFile(w, r, filepath.Join(s.hls.baseDir, id, variant, seg))
 }
 

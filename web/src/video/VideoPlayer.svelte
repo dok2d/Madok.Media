@@ -202,7 +202,11 @@
       const Hls = (await import('hls.js')).default;
       if (destroyed) return; // unmounted while the module loaded
       if (Hls.isSupported()) {
-        hls = new Hls();
+        // startPosition 0: a variant is packaged FROM the requested offset, so
+        // element-local 0 is always the intended start. Without it hls.js
+        // treats the still-growing playlist as live and joins at the live edge —
+        // opening a movie someone else is already watching started mid-film.
+        hls = new Hls({ startPosition: 0 });
         // Auto-recover instead of silently freezing (#17): network → reload,
         // media → recover, else rebuild the source.
         hls.on(Hls.Events.ERROR, (_e, data) => {
