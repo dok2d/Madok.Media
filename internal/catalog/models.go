@@ -12,6 +12,8 @@ type Artist struct {
 	AlbumCount   int     `json:"album_count,omitempty"`
 	TrackCount   int     `json:"track_count,omitempty"`
 	CoverAlbumID *string `json:"cover_album_id,omitempty"`
+	// HasImage: a fetched portrait exists in the cover cache under the artist id.
+	HasImage bool `json:"has_image,omitempty"`
 }
 
 // ArtistRef is a lightweight artist reference used in multi-artist lists.

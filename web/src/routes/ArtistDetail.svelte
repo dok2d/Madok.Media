@@ -74,7 +74,9 @@
         </div>
       {/if}
     </div>
-    {#if artId}
+    {#if artist.has_image}
+      <img class="art portrait" src={`/api/v1/covers/${artist.id}?size=512`} alt="" />
+    {:else if artId}
       <img class="art" src={`/api/v1/covers/${artId}?size=512`} alt="" />
     {/if}
   </div>
@@ -146,5 +148,9 @@
     border-radius: 8px;
     object-fit: cover;
     flex: 0 0 auto;
+  }
+  .art.portrait {
+    border-radius: var(--radius-pill);
+    box-shadow: var(--shadow-1);
   }
 </style>

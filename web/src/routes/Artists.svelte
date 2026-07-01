@@ -89,8 +89,10 @@
     {#each artists as a (a.id)}
       <a class="artist" href={'#/music/artists/' + a.id}>
         <span class="face">
-          {#if a.cover_album_id}
-            <img src={`/api/v1/covers/${a.cover_album_id}?size=256`} alt="" loading="lazy" />
+          {#if a.has_image}
+            <img src={`/api/v1/covers/${a.id}?size=512`} alt="" loading="lazy" />
+          {:else if a.cover_album_id}
+            <img src={`/api/v1/covers/${a.cover_album_id}?size=512`} alt="" loading="lazy" />
           {:else}
             <span class="letterface">{initial(a)}</span>
           {/if}

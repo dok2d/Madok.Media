@@ -136,6 +136,7 @@ export interface Artist {
   album_count?: number;
   track_count?: number;
   cover_album_id?: string;
+  has_image?: boolean;
 }
 
 export interface Movie {

@@ -170,6 +170,29 @@
     await loadStatus();
   }
 
+  // Artist portraits: fetch pass over artists without an image (Deezer → cache).
+  let artistImg = { pending: 0, done: 0, running: false };
+  async function loadArtistImgStatus() {
+    try {
+      const r = await api.get<{ pending: number; done: number }>('/admin/artist-images/status');
+      artistImg = { ...artistImg, pending: r.pending ?? 0, done: r.done ?? 0 };
+    } catch {
+      /* optional */
+    }
+  }
+  async function runArtistImages() {
+    artistImg.running = true;
+    try {
+      await api.post('/admin/artist-images/run');
+      await alertModal('Загрузка изображений запущена в фоне. Батч до 400 исполнителей за проход; статус обновится по мере загрузки.');
+    } catch (e) {
+      await alertModal('Не удалось запустить: ' + (e as Error).message);
+    } finally {
+      artistImg.running = false;
+      await loadArtistImgStatus();
+    }
+  }
+
   async function start(type: 'audio' | 'video' | 'all') {
     const q: Record<string, string> = {};
     if (type !== 'all') q.type = type;
@@ -251,6 +274,7 @@
   }
 
   onMount(() => {
+    void loadArtistImgStatus();
     loadStatus();
     loadFailed();
     loadRoots();
@@ -359,6 +383,12 @@
         disabled={status.is_running}
         title="Перечитать теги всех файлов и обновить базу на месте (без пересоздания)"
         >Актуализировать метаданные</button
+      >
+      <button
+        on:click={runArtistImages}
+        disabled={artistImg.running}
+        title={`Загрузить портреты исполнителей (Deezer). Есть: ${artistImg.done}, без изображения: ${artistImg.pending}`}
+        >Изображения исполнителей{#if artistImg.pending} ({artistImg.pending}){/if}</button
       >
       <button on:click={stop} disabled={!status.is_running}>Остановить</button>
     </div>

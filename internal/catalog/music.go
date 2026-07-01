@@ -59,7 +59,7 @@ func (s *Store) listArtists(w http.ResponseWriter, r *http.Request) {
 	args = append(args, p.limit, p.offset)
 	// Card extras per row: album/track counts and the newest album for artwork —
 	// each is an index probe on idx_albums_artist / idx_tracks_artist.
-	q := fmt.Sprintf(`SELECT id, name, sort_name, bio, created_at,
+	q := fmt.Sprintf(`SELECT id, name, sort_name, bio, created_at, has_image,
 			(SELECT count(*) FROM albums al WHERE al.artist_id = artists.id),
 			(SELECT count(*) FROM tracks t WHERE t.artist_id = artists.id AND t.deleted_at IS NULL AND t.section_id IS NULL),
 			(SELECT al.id FROM albums al WHERE al.artist_id = artists.id ORDER BY al.year DESC NULLS LAST, al.created_at DESC LIMIT 1)
@@ -75,7 +75,7 @@ func (s *Store) listArtists(w http.ResponseWriter, r *http.Request) {
 	out := []Artist{}
 	for rows.Next() {
 		var a Artist
-		if err := rows.Scan(&a.ID, &a.Name, &a.SortName, &a.Bio, &a.CreatedAt,
+		if err := rows.Scan(&a.ID, &a.Name, &a.SortName, &a.Bio, &a.CreatedAt, &a.HasImage,
 			&a.AlbumCount, &a.TrackCount, &a.CoverAlbumID); err != nil {
 			writeErr(w, http.StatusInternalServerError, "db_error", err.Error())
 			return
@@ -93,8 +93,8 @@ func (s *Store) getArtist(w http.ResponseWriter, r *http.Request) {
 	id := chi.URLParam(r, "id")
 	ctx := r.Context()
 	var a Artist
-	err := s.pool.QueryRow(ctx, `SELECT id, name, sort_name, bio, created_at FROM artists WHERE id=$1`, id).
-		Scan(&a.ID, &a.Name, &a.SortName, &a.Bio, &a.CreatedAt)
+	err := s.pool.QueryRow(ctx, `SELECT id, name, sort_name, bio, created_at, has_image FROM artists WHERE id=$1`, id).
+		Scan(&a.ID, &a.Name, &a.SortName, &a.Bio, &a.CreatedAt, &a.HasImage)
 	if err != nil {
 		writeErr(w, http.StatusNotFound, "not_found", "artist not found")
 		return
@@ -278,16 +278,29 @@ func (s *Store) listTracks(w http.ResponseWriter, r *http.Request) {
 		args = append(args, p.q)
 		where += fmt.Sprintf(" AND t.search_tsv @@ plainto_tsquery('russian', $%d)", len(args))
 	}
+	if v := q.Get("letter"); v != "" && len([]rune(v)) == 1 {
+		if v == "#" {
+			where += ` AND upper(left(t.title, 1)) !~ '[A-ZА-ЯЁ]'`
+		} else {
+			args = append(args, strings.ToUpper(v))
+			where += fmt.Sprintf(` AND upper(left(t.title, 1)) = $%d`, len(args))
+		}
+	}
 	if q.Get("include_disliked") != "true" {
 		args = append(args, userID(r))
 		where += fmt.Sprintf(" AND NOT EXISTS (SELECT 1 FROM dislikes d WHERE d.track_id = t.id AND d.user_id = $%d)", len(args))
 	}
 
-	var total int64
-	countSQL := "SELECT count(*) FROM tracks t " + where
-	if err := s.pool.QueryRow(ctx, countSQL, args...).Scan(&total); err != nil {
-		writeErr(w, http.StatusInternalServerError, "db_error", err.Error())
-		return
+	// Paging within unchanged filters may reuse the client's known total: the
+	// count(*) with the dislikes anti-join is the most expensive part of this
+	// endpoint on big libraries, and it doesn't change between pages.
+	var total int64 = -1
+	if q.Get("count") != "no" {
+		countSQL := "SELECT count(*) FROM tracks t " + where
+		if err := s.pool.QueryRow(ctx, countSQL, args...).Scan(&total); err != nil {
+			writeErr(w, http.StatusInternalServerError, "db_error", err.Error())
+			return
+		}
 	}
 
 	args = append(args, p.limit, p.offset)

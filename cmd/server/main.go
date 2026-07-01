@@ -196,9 +196,13 @@ func main() {
 	// is created unconditionally so the admin "recalculate BPM" action works even
 	// with the periodic metadata loop disabled.
 	bpmAnalyzer := metadata.NewBPMAnalyzer(appDB.Pool(), log, cfg.AubioTrackBin, cfg.BPMWorkers)
+	var artistImages *metadata.ArtistImages
+	if coverStore != nil {
+		artistImages = metadata.NewArtistImages(appDB.Pool(), log, coverStore)
+	}
 	if cfg.MetadataEnabled && coverStore != nil {
 		enricher := metadata.NewEnricher(appDB.Pool(), log, coverStore, cfg.TMDBAPIKey, cfg.TagBackupDir)
-		go runMetadataLoop(cleanupCtx, log, cfg.MetadataInterval, bpmAnalyzer, enricher)
+		go runMetadataLoop(cleanupCtx, log, cfg.MetadataInterval, bpmAnalyzer, enricher, artistImages)
 	}
 	// Admin: on-demand BPM recalculation (fills tracks with NULL bpm) + progress,
 	// without needing a rescan.
@@ -209,6 +213,25 @@ func main() {
 			started := bpmAnalyzer.Trigger(cleanupCtx)
 			w.Header().Set("Content-Type", "application/json")
 			_ = json.NewEncoder(w).Encode(map[string]bool{"started": started})
+		})
+		// Admin: on-demand artist-image fetch pass (Deezer → cover cache).
+		r.Post("/api/v1/admin/artist-images/run", func(w http.ResponseWriter, req *http.Request) {
+			started := artistImages != nil
+			if started {
+				go func() {
+					if err := artistImages.RunOnce(cleanupCtx); err != nil {
+						log.Warn("artist images run failed", "error", err)
+					}
+				}()
+			}
+			w.Header().Set("Content-Type", "application/json")
+			_ = json.NewEncoder(w).Encode(map[string]bool{"started": started})
+		})
+		r.Get("/api/v1/admin/artist-images/status", func(w http.ResponseWriter, req *http.Request) {
+			pending := countQuery(req.Context(), appDB.Pool(), `SELECT count(*) FROM artists WHERE has_image = false AND name <> '(Unknown Artist)'`)
+			done := countQuery(req.Context(), appDB.Pool(), `SELECT count(*) FROM artists WHERE has_image = true`)
+			w.Header().Set("Content-Type", "application/json")
+			_ = json.NewEncoder(w).Encode(map[string]interface{}{"pending": pending, "done": done})
 		})
 		r.Get("/api/v1/admin/bpm/status", func(w http.ResponseWriter, req *http.Request) {
 			running, done, total, available := bpmAnalyzer.Status()
@@ -362,7 +385,7 @@ func countQuery(ctx context.Context, pool *pgxpool.Pool, q string) int64 {
 
 // runMetadataLoop runs BPM analysis and external enrichment shortly after start
 // and then on a fixed interval, until the context is cancelled.
-func runMetadataLoop(ctx context.Context, log *slog.Logger, interval time.Duration, bpm *metadata.BPMAnalyzer, enricher *metadata.Enricher) {
+func runMetadataLoop(ctx context.Context, log *slog.Logger, interval time.Duration, bpm *metadata.BPMAnalyzer, enricher *metadata.Enricher, artistImages *metadata.ArtistImages) {
 	if interval <= 0 {
 		interval = 6 * time.Hour
 	}
@@ -372,6 +395,11 @@ func runMetadataLoop(ctx context.Context, log *slog.Logger, interval time.Durati
 		}
 		if err := enricher.RunOnce(ctx); err != nil {
 			log.Warn("enrichment run failed", "error", err)
+		}
+		if artistImages != nil {
+			if err := artistImages.RunOnce(ctx); err != nil {
+				log.Warn("artist images run failed", "error", err)
+			}
 		}
 	}
 
