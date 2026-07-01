@@ -172,6 +172,9 @@
           <div class="title">{track.title}</div>
         {/if}
         <div class="sub">
+          {#if $player.wave}
+            <span class="wavebadge"><Icon name="wave" size={12} /> Волна</span>
+          {/if}
           {#if $player.radio}
             {radioNow || 'Прямой эфир'}
           {:else}
@@ -413,6 +416,17 @@
   .remote {
     color: var(--accent);
     margin-left: 0.3rem;
+  }
+  .wavebadge {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.25rem;
+    color: var(--accent);
+    font-size: var(--fs-xs);
+    border: 1px solid var(--accent);
+    border-radius: var(--radius-pill);
+    padding: 0 0.4rem;
+    margin-right: 0.35rem;
   }
   a.title:hover {
     color: var(--accent);

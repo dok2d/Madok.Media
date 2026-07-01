@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"net/http"
+	"time"
 )
 
 // genreHomeBlock is one row on the music home page: a genre and a handful of
@@ -30,10 +31,17 @@ func (s *Store) musicHome(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	// Recap banners (date math only — no extra queries on the home path).
+	wrapped := map[string]string{}
+	for _, wnd := range activeWrappedWindows(time.Now()) {
+		wrapped[wnd.kind] = wnd.label
+	}
+
 	writeJSON(w, http.StatusOK, map[string]interface{}{
 		"playlist_of_day": pod,
 		"genres":          blocks,
 		"home_sections":   s.homeSections(ctx, "music"),
+		"wrapped":         wrapped,
 	})
 }
 

@@ -327,8 +327,78 @@ class AudioEngine {
       activeIndex: start,
       shuffleMode: false,
       radio: null,
+      wave: null,
     }));
     await this.loadActive(true);
+  }
+
+  // ── "Моя волна" ────────────────────────────────────────────────────
+  // Endless personal radio: the server picks one track at a time from the
+  // user's affinity profile + mood; the queue only ever contains tracks the
+  // wave has already played plus the current one.
+  async playWave(mood: 'calm' | 'work' | 'drive'): Promise<void> {
+    if (this.forwardIfFollower('playWave', [mood])) return;
+    this.stopRadio();
+    player.update((s) => ({
+      ...s,
+      queue: [],
+      originalQueue: [],
+      activeIndex: -1,
+      shuffleMode: false,
+      radio: null,
+      wave: { mood },
+    }));
+    const t = await this.fetchWaveNext(null, 0);
+    if (!t) return;
+    player.update((s) => ({ ...s, queue: [t], originalQueue: [t], activeIndex: 0 }));
+    await this.loadActive(true);
+  }
+
+  stopWave(): void {
+    if (this.forwardIfFollower('stopWave', [])) return;
+    player.update((s) => ({ ...s, wave: null }));
+  }
+
+  // fetchWaveNext asks the server for the next wave track, reporting how much
+  // of the previous one was actually listened to (skip feedback).
+  private async fetchWaveNext(last: Track | null, completion: number): Promise<Track | null> {
+    const s = get(player);
+    if (!s.wave) return null;
+    try {
+      const res = await api.post<{ track: Track | null }>('/wave/next', {
+        mood: s.wave.mood,
+        last_track_id: last?.id ?? '',
+        last_completion: completion,
+        exclude: s.queue.map((t) => t.id).slice(-500),
+      });
+      return res.track ?? null;
+    } catch {
+      return null;
+    }
+  }
+
+  // waveAdvance appends the freshly picked track and moves onto it.
+  private async waveAdvance(completion: number): Promise<void> {
+    const cur = currentTrack();
+    const next = await this.fetchWaveNext(cur, completion);
+    if (!next) {
+      this.pause();
+      return;
+    }
+    player.update((st) => ({
+      ...st,
+      queue: [...st.queue, next],
+      originalQueue: [...st.originalQueue, next],
+      activeIndex: st.queue.length,
+    }));
+    await this.loadActive(true);
+  }
+
+  // waveCompletion measures how much of the current track was heard (0..1).
+  private waveCompletion(): number {
+    const s = get(player);
+    if (!s.duration || s.duration <= 0) return 0;
+    return Math.max(0, Math.min(1, s.position / s.duration));
   }
 
   // playRadio streams a live internet-radio station. It plays through a dedicated
@@ -542,7 +612,7 @@ class AudioEngine {
       const t = currentTrack();
       if (t && !this.eventID) {
         try {
-          this.eventID = await startListening(t.id);
+          this.eventID = await startListening(t.id, get(player).wave ? 'wave' : '');
         } catch {
           /* history is best-effort */
         }
@@ -580,6 +650,11 @@ class AudioEngine {
   async next(): Promise<void> {
     if (this.forwardIfFollower('next', [])) return;
     const s = get(player);
+    // Wave: past the last played track there is no queue — ask the server.
+    if (s.wave && s.activeIndex >= s.queue.length - 1) {
+      await this.waveAdvance(this.waveCompletion());
+      return;
+    }
     const i = nextIndex(s.activeIndex, s.queue.length, s.repeatMode === 'track' ? 'queue' : s.repeatMode);
     if (i < 0) {
       this.pause();
@@ -713,6 +788,31 @@ class AudioEngine {
     const t = s.queue[s.activeIndex];
     if (!t) return;
     await api.post(`/dislikes/tracks/${t.id}`);
+    if (s.wave) {
+      // Wave: a dislike is the strongest skip signal; drop the track from the
+      // session and pull a replacement pick.
+      const disliked = t;
+      player.update((st) => ({
+        ...st,
+        queue: st.queue.filter((x) => x.id !== disliked.id),
+        originalQueue: st.originalQueue.filter((x) => x.id !== disliked.id),
+        activeIndex: Math.max(0, st.queue.filter((x) => x.id !== disliked.id).length - 1),
+        liked: false,
+      }));
+      const next = await this.fetchWaveNext(disliked, 0);
+      if (!next) {
+        this.pause();
+        return;
+      }
+      player.update((st) => ({
+        ...st,
+        queue: [...st.queue, next],
+        originalQueue: [...st.originalQueue, next],
+        activeIndex: st.queue.length,
+      }));
+      await this.loadActive(true);
+      return;
+    }
     const newQueue = s.queue.filter((_, i) => i !== s.activeIndex);
     if (newQueue.length === 0) {
       this.clearQueue();
@@ -914,6 +1014,11 @@ class AudioEngine {
     if (s.repeatMode === 'track') {
       this.seek(0);
       void this.play();
+      return;
+    }
+    // Wave at the tail: fetch the next pick (full listen = completion 1).
+    if (s.wave && s.activeIndex >= s.queue.length - 1) {
+      void this.waveAdvance(1);
       return;
     }
     // Gapless / crossfade: if the idle deck already holds the next track, swap

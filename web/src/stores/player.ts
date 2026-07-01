@@ -23,6 +23,9 @@ export interface PlayerState {
   liked: boolean; // whether the active track is favorited
   // live internet-radio stream, if any; nowPlaying is the live ICY StreamTitle
   radio: { id: string; name: string; url: string; nowPlaying?: string } | null;
+  // "Моя волна": endless personal radio; the queue holds only tracks the wave
+  // has already played (+ the current one), the next is fetched on demand.
+  wave: { mood: 'calm' | 'work' | 'drive' } | null;
 }
 
 export const EQ_BANDS = [31, 62, 125, 250, 500, 1000, 2000, 4000, 8000, 16000];
@@ -87,6 +90,7 @@ export const player = writable<PlayerState>({
   replayGainMode: persisted.replayGainMode,
   liked: false,
   radio: null,
+  wave: null,
 });
 
 export function persistVolume(v: number): void {

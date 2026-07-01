@@ -3,6 +3,7 @@ import Login from './routes/Login.svelte';
 import Register from './routes/Register.svelte';
 import Home from './routes/Home.svelte';
 import Music from './routes/Music.svelte';
+import Wrapped from './routes/Wrapped.svelte';
 import Artists from './routes/Artists.svelte';
 import ArtistDetail from './routes/ArtistDetail.svelte';
 import Albums from './routes/Albums.svelte';
@@ -45,6 +46,7 @@ export const routes: Record<string, ComponentType> = {
   '/login': Login,
   '/register': Register,
   '/music': Music,
+  '/music/wrapped': Wrapped,
   '/music/artists': Artists,
   '/music/artists/:id': ArtistDetail,
   '/music/albums': Albums,
