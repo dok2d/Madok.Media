@@ -1,11 +1,10 @@
 <script lang="ts">
   import { onMount } from 'svelte';
   import { api } from '../api/client';
-  import type { Track, Album, Section, HomeBlock, MediaNode } from '../api/types';
+  import type { Track, Album, Section, HomeBlock } from '../api/types';
   import Section_ from '../lib/Section.svelte';
   import AlbumCard from '../lib/AlbumCard.svelte';
   import MediaRow from '../lib/MediaRow.svelte';
-  import { tracksToNodes } from '../lib/medianode';
   import Icon from '../lib/Icon.svelte';
   import { engine } from '../audio/engine';
   import { player } from '../stores/player';
@@ -21,7 +20,41 @@
   let homeSections: HomeBlock[] = [];
   let sections: Section[] = [];
   let recentAlbums: Album[] = [];
+  // Listening-derived rows are shown as ALBUMS: a home tile that opens a track
+  // instead of an album reads as broken navigation — the album page still lets
+  // you play the exact track.
+  let recentPlayedAlbums: Album[] = [];
+  let mostPlayedAlbums: Album[] = [];
+  let favoriteAlbums: Album[] = [];
+  let discoverAlbums: Album[] = [];
   let wrapped: Record<string, string> = {};
+
+  // albumsOf: unique albums of a track list, original order preserved.
+  function albumsOf(tracks: Track[]): Album[] {
+    const seen = new Set<string>();
+    const out: Album[] = [];
+    for (const t of tracks) {
+      if (!t.album_id || seen.has(t.album_id)) continue;
+      seen.add(t.album_id);
+      out.push({
+        id: t.album_id,
+        title: t.album_title ?? '',
+        artist_id: t.artist_id,
+        artist_name: t.artist_name,
+        artists: t.artists,
+        year: t.year,
+      } as Album);
+    }
+    return out;
+  }
+  async function albumsRow(path: string, query?: Record<string, string | number>): Promise<Album[]> {
+    try {
+      const data = (await api.get<{ data: Track[] }>(path, query)).data ?? [];
+      return albumsOf(data);
+    } catch {
+      return [];
+    }
+  }
   // Wave mood: persisted so the tile plays the last chosen mood with one tap.
   type Mood = 'calm' | 'work' | 'drive';
   const MOODS: { key: Mood; label: string }[] = [
@@ -38,20 +71,6 @@
   function toggleWave() {
     if ($player.wave) engine.stopWave();
     else void engine.playWave(mood);
-  }
-  // Extra "feed" rows built from existing endpoints (shown only when non-empty).
-  let recentPlayed: MediaNode[] = [];
-  let mostPlayed: MediaNode[] = [];
-  let favorites: MediaNode[] = [];
-  let discover: MediaNode[] = [];
-
-  async function tracksRow(path: string, query?: Record<string, string | number>): Promise<MediaNode[]> {
-    try {
-      const data = (await api.get<{ data: Track[] }>(path, query)).data ?? [];
-      return tracksToNodes(data);
-    } catch {
-      return [];
-    }
   }
 
   onMount(async () => {
@@ -89,14 +108,14 @@
       .catch(() => {
         sections = [];
       });
-    // Personalised / discovery rows from existing endpoints.
+    // Personalised / discovery rows from existing endpoints — as album tiles.
     const rows = Promise.all([
-      tracksRow('/sections/recent-played', { limit: 18 }),
-      tracksRow('/sections/most-played', { limit: 18 }),
-      tracksRow('/favorites/tracks', { limit: 18 }),
-      tracksRow('/sections/random', { limit: 18 }),
+      albumsRow('/sections/recent-played', { limit: 30 }),
+      albumsRow('/sections/most-played', { limit: 30 }),
+      albumsRow('/favorites/tracks', { limit: 30 }),
+      albumsRow('/sections/random', { limit: 30 }),
     ]).then((r) => {
-      [recentPlayed, mostPlayed, favorites, discover] = r;
+      [recentPlayedAlbums, mostPlayedAlbums, favoriteAlbums, discoverAlbums] = r;
     });
     await Promise.all([homeReq, albumsReq, sectionsReq, rows]);
   });
@@ -154,11 +173,23 @@
   {/if}
 </div>
 
-{#if recentPlayed.length}
-  <MediaRow title="Недавно слушали" nodes={recentPlayed} />
+{#if recentPlayedAlbums.length}
+  <Section_ title="Недавно слушали">
+    {#each recentPlayedAlbums as a (a.id)}
+      <div class="albumwrap">
+        <AlbumCard id={a.id} title={a.title} artistId={a.artist_id} artistName={a.artist_name} artists={a.artists} year={a.year} />
+      </div>
+    {/each}
+  </Section_>
 {/if}
-{#if favorites.length}
-  <MediaRow title="Избранное" nodes={favorites} href="#/favorites" />
+{#if favoriteAlbums.length}
+  <Section_ title="Избранное" href="#/favorites">
+    {#each favoriteAlbums as a (a.id)}
+      <div class="albumwrap">
+        <AlbumCard id={a.id} title={a.title} artistId={a.artist_id} artistName={a.artist_name} artists={a.artists} year={a.year} />
+      </div>
+    {/each}
+  </Section_>
 {/if}
 
 {#if recentAlbums.length}
@@ -178,8 +209,14 @@
   </Section_>
 {/if}
 
-{#if mostPlayed.length}
-  <MediaRow title="Часто слушаете" nodes={mostPlayed} />
+{#if mostPlayedAlbums.length}
+  <Section_ title="Часто слушаете">
+    {#each mostPlayedAlbums as a (a.id)}
+      <div class="albumwrap">
+        <AlbumCard id={a.id} title={a.title} artistId={a.artist_id} artistName={a.artist_name} artists={a.artists} year={a.year} />
+      </div>
+    {/each}
+  </Section_>
 {/if}
 
 {#each genres as g (g.id)}
@@ -203,11 +240,17 @@
   <MediaRow title={hs.section.name} nodes={hs.nodes} href={'#/music/sections/' + hs.section.id} />
 {/each}
 
-{#if discover.length}
-  <MediaRow title="Открыть новое" nodes={discover} />
+{#if discoverAlbums.length}
+  <Section_ title="Открыть новое">
+    {#each discoverAlbums as a (a.id)}
+      <div class="albumwrap">
+        <AlbumCard id={a.id} title={a.title} artistId={a.artist_id} artistName={a.artist_name} artists={a.artists} year={a.year} />
+      </div>
+    {/each}
+  </Section_>
 {/if}
 
-{#if !genres.length && !recentAlbums.length && !playlistOfDay.length && !homeSections.length && !recentPlayed.length && !favorites.length}
+{#if !genres.length && !recentAlbums.length && !playlistOfDay.length && !homeSections.length && !recentPlayedAlbums.length && !favoriteAlbums.length}
   <p class="muted">
     Каталог музыки пуст. Добавьте аудио в Сканере — здесь появятся подборки по вашим жанрам и недавние
     альбомы.

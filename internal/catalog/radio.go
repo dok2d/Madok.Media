@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/go-chi/chi/v5"
+	"os/exec"
 	"sync"
 )
 
@@ -93,11 +94,93 @@ func (s *Store) radioNowPlaying(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusNotFound, "not_found", "station not found")
 		return
 	}
-	title, _ := fetchICYTitle(r.Context(), streamURL)
+	title, icyErr := fetchICYTitle(r.Context(), streamURL)
+	if title == "" {
+		// The raw ICY reader covers classic Icecast/SHOUTcast; ffprobe picks up
+		// what it can't (chunked HTTP/1.1 quirks, AAC containers, HLS radio).
+		title = ffprobeICYTitle(r.Context(), streamURL)
+	}
+	if title == "" && icyErr != nil {
+		s.log.Debug("radio now-playing unavailable", "station", id, "error", icyErr)
+	}
 	// ICY carries only "Artist - Title"; album and artwork are enrichment: the
 	// local library first (free + instant covers), then a cached Deezer lookup.
 	info := s.enrichRadioTitle(r.Context(), title)
 	writeJSON(w, http.StatusOK, info)
+}
+
+// ── ffprobe fallback ────────────────────────────────────────────────
+
+// ffprobeNoMeta remembers stream URLs where ffprobe found nothing, so a
+// metadata-less station doesn't spawn an ffprobe process on every 15s poll.
+var ffprobeNoMeta = struct {
+	sync.Mutex
+	m map[string]time.Time
+}{m: map[string]time.Time{}}
+
+func ffprobeICYTitle(ctx context.Context, streamURL string) string {
+	u, err := url.Parse(streamURL)
+	if err != nil || (u.Scheme != "http" && u.Scheme != "https") {
+		return ""
+	}
+	// Same SSRF stance as the raw reader: only probe hosts that resolve to
+	// public addresses (ffprobe follows redirects/DNS on its own, so this is a
+	// best-effort pre-check; stations are admin-managed).
+	if !resolvesPublic(ctx, u.Hostname()) {
+		return ""
+	}
+
+	ffprobeNoMeta.Lock()
+	if until, ok := ffprobeNoMeta.m[streamURL]; ok && time.Now().Before(until) {
+		ffprobeNoMeta.Unlock()
+		return ""
+	}
+	ffprobeNoMeta.Unlock()
+
+	pctx, cancel := context.WithTimeout(ctx, 10*time.Second)
+	defer cancel()
+	out, err := exec.CommandContext(pctx, "ffprobe",
+		"-v", "error", "-print_format", "json", "-show_format",
+		"-icy", "1", "-user_agent", "Madok/1.0", streamURL).Output()
+	title := ""
+	if err == nil {
+		var probe struct {
+			Format struct {
+				Tags map[string]string `json:"tags"`
+			} `json:"format"`
+		}
+		if json.Unmarshal(out, &probe) == nil {
+			for k, v := range probe.Format.Tags {
+				if strings.EqualFold(k, "StreamTitle") && strings.TrimSpace(v) != "" {
+					title = strings.TrimSpace(v)
+					break
+				}
+			}
+		}
+	}
+	if title == "" {
+		ffprobeNoMeta.Lock()
+		if len(ffprobeNoMeta.m) > 200 {
+			ffprobeNoMeta.m = map[string]time.Time{}
+		}
+		ffprobeNoMeta.m[streamURL] = time.Now().Add(5 * time.Minute)
+		ffprobeNoMeta.Unlock()
+	}
+	return title
+}
+
+// resolvesPublic reports whether every resolved address of host is public.
+func resolvesPublic(ctx context.Context, host string) bool {
+	ips, err := net.DefaultResolver.LookupIP(ctx, "ip", host)
+	if err != nil || len(ips) == 0 {
+		return false
+	}
+	for _, ip := range ips {
+		if isBlockedIP(ip) {
+			return false
+		}
+	}
+	return true
 }
 
 // radioNowInfo is the enriched now-playing payload for one ICY StreamTitle.
@@ -235,6 +318,11 @@ func deezerTrackLookup(ctx context.Context, artist, title string) (album, cover 
 func fetchICYTitle(ctx context.Context, streamURL string) (string, error) {
 	ctx, cancel := context.WithTimeout(ctx, 8*time.Second)
 	defer cancel()
+	// Station URLs are often .m3u/.pls playlist files, not the stream itself —
+	// unwrap one level to the first stream entry before reading ICY.
+	if resolved, ok := unwrapPlaylistURL(ctx, streamURL); ok {
+		streamURL = resolved
+	}
 	for redirects := 0; redirects < 3; redirects++ {
 		u, err := url.Parse(streamURL)
 		if err != nil {
@@ -320,6 +408,52 @@ func readICYStream(ctx context.Context, conn net.Conn, u *url.URL) (title, locat
 		}
 	}
 	return "", "", nil
+}
+
+// unwrapPlaylistURL fetches an .m3u/.m3u8/.pls URL (small text file) and
+// returns the first stream URL inside it.
+func unwrapPlaylistURL(ctx context.Context, streamURL string) (string, bool) {
+	u, err := url.Parse(streamURL)
+	if err != nil {
+		return "", false
+	}
+	lower := strings.ToLower(u.Path)
+	if !strings.HasSuffix(lower, ".m3u") && !strings.HasSuffix(lower, ".pls") {
+		return "", false
+	}
+	conn, err := safeDial(ctx, u)
+	if err != nil {
+		return "", false
+	}
+	defer conn.Close()
+	if dl, ok := ctx.Deadline(); ok {
+		_ = conn.SetDeadline(dl)
+	}
+	if _, err := fmt.Fprintf(conn,
+		"GET %s HTTP/1.0\r\nHost: %s\r\nUser-Agent: Madok/1.0\r\nConnection: close\r\n\r\n",
+		u.RequestURI(), u.Host); err != nil {
+		return "", false
+	}
+	resp, err := http.ReadResponse(bufio.NewReader(conn), nil)
+	if err != nil || resp.StatusCode != http.StatusOK {
+		return "", false
+	}
+	defer resp.Body.Close()
+	body, err := io.ReadAll(io.LimitReader(resp.Body, 64<<10))
+	if err != nil {
+		return "", false
+	}
+	for _, line := range strings.Split(string(body), "\n") {
+		line = strings.TrimSpace(line)
+		// .pls: File1=http://…  |  .m3u: bare URL lines
+		if eq := strings.Index(line, "="); eq >= 0 && strings.HasPrefix(strings.ToLower(line), "file") {
+			line = line[eq+1:]
+		}
+		if strings.HasPrefix(line, "http://") || strings.HasPrefix(line, "https://") {
+			return line, true
+		}
+	}
+	return "", false
 }
 
 // parseStreamTitle extracts the value of StreamTitle='...' from an ICY metadata
