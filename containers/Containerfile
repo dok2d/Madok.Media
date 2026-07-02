@@ -35,7 +35,8 @@ FROM alpine:3.20.3
 #   RUN apk add --no-cache --virtual .build git build-base python3 \
 #       && git clone --depth 1 --branch 0.4.9 https://github.com/aubio/aubio /tmp/aubio \
 #       && make -C /tmp/aubio && make -C /tmp/aubio install && apk del .build
-RUN apk add --no-cache ffmpeg aubio && rm -rf /var/cache/apk/*
+# postgresql16-client: pg_dump for on-demand backups from the admin UI.
+RUN apk add --no-cache ffmpeg aubio postgresql16-client && rm -rf /var/cache/apk/*
 
 RUN addgroup -g 1000 appuser && \
     adduser -u 1000 -G appuser -s /bin/sh -D appuser

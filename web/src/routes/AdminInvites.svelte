@@ -53,8 +53,18 @@
   $: filter, load();
 </script>
 
-<Crumbs items={[{ title: 'Админка', href: '#/admin' }]} current="Инвайты" />
+<Crumbs
+  items={[
+    { title: 'Админка', href: '#/admin' },
+    { title: 'Пользователи', href: '#/admin/users' },
+  ]}
+  current="Инвайты"
+/>
 <h1>Инвайты</h1>
+<nav class="subtabs">
+  <a href="#/admin/users">Учётные записи</a>
+  <a class="on" href="#/admin/invites">Инвайты</a>
+</nav>
 <p class="muted subtitle">Инвайт-ссылки для регистрации новых пользователей.</p>
 {#if error}<p class="err">{error}</p>{/if}
 
@@ -182,5 +192,28 @@
   .empty {
     text-align: center;
     padding: var(--space-6) 0;
+  }
+  .subtabs {
+    display: flex;
+    gap: var(--space-2);
+    margin: var(--space-2) 0 var(--space-4);
+  }
+  .subtabs a {
+    padding: var(--space-1) var(--space-3);
+    border: 1px solid var(--border);
+    border-radius: var(--radius-pill);
+    font-size: var(--fs-sm);
+    background: var(--bg-secondary);
+    text-decoration: none;
+    color: var(--text-primary);
+  }
+  .subtabs a.on {
+    background: var(--accent);
+    color: var(--accent-text);
+    border-color: var(--accent);
+  }
+  .subtabs a:hover:not(.on) {
+    border-color: var(--accent);
+    color: var(--accent);
   }
 </style>

@@ -39,6 +39,7 @@ import PlaylistDetail from './routes/PlaylistDetail.svelte';
 import Profile from './routes/Profile.svelte';
 import Admin from './routes/Admin.svelte';
 import AdminUsers from './routes/AdminUsers.svelte';
+import AdminBackups from './routes/AdminBackups.svelte';
 import AdminInvites from './routes/AdminInvites.svelte';
 import AdminScanner from './routes/AdminScanner.svelte';
 import AdminSections from './routes/AdminSections.svelte';
@@ -88,6 +89,7 @@ export const routes: Record<string, ComponentType> = {
   '/profile': Profile,
   '/admin': Admin,
   '/admin/users': AdminUsers,
+  '/admin/backups': AdminBackups,
   '/admin/invites': AdminInvites,
   '/admin/scanner': AdminScanner,
   '/admin/sections': AdminSections,

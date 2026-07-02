@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"log/slog"
 	"path/filepath"
+	"sync/atomic"
 
 	"github.com/dok/madok-media/internal/metadata"
 	"github.com/jackc/pgx/v5/pgxpool"
@@ -16,11 +17,21 @@ type Store struct {
 	pool        *pgxpool.Pool
 	log         *slog.Logger
 	backupDir   string // tag-write backups
-	dbBackupDir string // pg_dump sidecar output (read-only), for the backups UI
+	dbBackupDir string // pg_dump sidecar output, for the backups UI
+	databaseURL string // for on-demand pg_dump (manual backups)
+	disks       []DiskPath
+	backingUp   atomic.Bool // single-flight for manual pg_dump
 }
 
-func NewStore(pool *pgxpool.Pool, log *slog.Logger, backupDir, dbBackupDir string) *Store {
-	return &Store{pool: pool, log: log, backupDir: backupDir, dbBackupDir: dbBackupDir}
+// DiskPath is a labeled mount whose free space the backups page displays.
+type DiskPath struct {
+	Label string `json:"label"`
+	Path  string `json:"path"`
+}
+
+func NewStore(pool *pgxpool.Pool, log *slog.Logger, backupDir, dbBackupDir, databaseURL string, disks []DiskPath) *Store {
+	return &Store{pool: pool, log: log, backupDir: backupDir, dbBackupDir: dbBackupDir,
+		databaseURL: databaseURL, disks: disks}
 }
 
 type Dashboard struct {

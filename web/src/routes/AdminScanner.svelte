@@ -385,6 +385,12 @@
           title="Найти ОДИНАКОВЫЕ ФАЙЛЫ (по содержимому) в разных папках и скрыть лишние копии"
           >Дубликаты файлов…</a
         >
+        <a
+          class="btnlike"
+          href="#/admin/unidentified"
+          title="Треки с неполной метой: без исполнителя/альбома или с заглушками «(Unknown …)»"
+          >Неопознанные треки…</a
+        >
       </div>
     </div>
 
@@ -628,6 +634,7 @@
     padding: var(--space-2);
     background: var(--bg-primary);
     resize: vertical;
+    margin-bottom: var(--space-4);
   }
   .dirpanel {
     background: var(--bg-elevated);

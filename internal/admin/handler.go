@@ -27,6 +27,7 @@ func (s *Store) Routes(r chi.Router) {
 	r.Patch("/api/v1/admin/tracks/{id}", s.handlePatchTrack)
 	r.Get("/api/v1/admin/backups", s.handleBackups)
 	r.Post("/api/v1/admin/backups", s.handleBackupUpload)
+	r.Post("/api/v1/admin/backups/create", s.handleBackupCreate)
 	r.Get("/api/v1/admin/backups/{name}/download", s.handleBackupDownload)
 }
 

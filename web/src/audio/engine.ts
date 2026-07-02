@@ -428,21 +428,25 @@ class AudioEngine {
     await this.loadActive(true);
   }
 
-  // playWaveFromTrack starts a SEEDED wave: the chosen track plays first, then
-  // the server picks by similarity to it (genre / similar artists / BPM era),
-  // with the seed's own artist deliberately de-emphasised.
+  // playWaveFromTrack starts a SEEDED wave: picks flow by similarity to the
+  // chosen track (genre / similar artists / BPM era), with the seed's own
+  // artist deliberately de-emphasised. The seed itself is NOT replayed — the
+  // user just heard it; the wave opens straight with a similar pick.
   async playWaveFromTrack(t: Track): Promise<void> {
     crosstab.claimOwnership();
     this.stopRadio();
     player.update((s) => ({
       ...s,
-      queue: [t],
-      originalQueue: [t],
-      activeIndex: 0,
+      queue: [],
+      originalQueue: [],
+      activeIndex: -1,
       shuffleMode: false,
       radio: null,
       wave: { mood: 'work', seedTrackId: t.id },
     }));
+    const first = await this.fetchWaveNext(t, 1); // full-listen lean toward the seed
+    if (!first) return;
+    player.update((s) => ({ ...s, queue: [first], originalQueue: [first], activeIndex: 0 }));
     await this.loadActive(true);
   }
 

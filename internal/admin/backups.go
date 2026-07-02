@@ -1,12 +1,15 @@
 package admin
 
 import (
+	"context"
 	"io"
 	"net/http"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"sort"
 	"strings"
+	"syscall"
 	"time"
 
 	"github.com/go-chi/chi/v5"
@@ -45,7 +48,78 @@ func (s *Store) handleBackups(w http.ResponseWriter, r *http.Request) {
 		out = append(out, BackupInfo{Name: e.Name(), SizeBytes: fi.Size(), ModTime: fi.ModTime()})
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].ModTime.After(out[j].ModTime) })
-	writeJSON(w, http.StatusOK, map[string]interface{}{"data": out, "configured": true})
+	writeJSON(w, http.StatusOK, map[string]interface{}{
+		"data": out, "configured": true,
+		"creating": s.backingUp.Load(),
+		"disks":    s.diskStats(),
+	})
+}
+
+// DiskInfo is the free-space picture of one labeled mount.
+type DiskInfo struct {
+	Label      string `json:"label"`
+	Path       string `json:"path"`
+	TotalBytes uint64 `json:"total_bytes"`
+	FreeBytes  uint64 `json:"free_bytes"`
+}
+
+func (s *Store) diskStats() []DiskInfo {
+	out := []DiskInfo{}
+	for _, d := range s.disks {
+		if d.Path == "" {
+			continue
+		}
+		var st syscall.Statfs_t
+		if err := syscall.Statfs(d.Path, &st); err != nil {
+			continue
+		}
+		bs := uint64(st.Bsize)
+		out = append(out, DiskInfo{
+			Label:      d.Label,
+			Path:       d.Path,
+			TotalBytes: st.Blocks * bs,
+			FreeBytes:  st.Bavail * bs, // unprivileged-available, what a write can use
+		})
+	}
+	return out
+}
+
+// handleBackupCreate runs an on-demand pg_dump (manual_<ts>.dump) in the
+// background; single-flight so a double click can't stack dumps. The client
+// polls the list — the file appears (and "creating" drops) when it's done.
+func (s *Store) handleBackupCreate(w http.ResponseWriter, r *http.Request) {
+	if s.dbBackupDir == "" || s.databaseURL == "" {
+		writeErr(w, http.StatusServiceUnavailable, "not_configured", "backup dir or database url missing")
+		return
+	}
+	if _, err := exec.LookPath("pg_dump"); err != nil {
+		writeErr(w, http.StatusServiceUnavailable, "pg_dump_missing", "pg_dump is not available in the app image")
+		return
+	}
+	if !s.backingUp.CompareAndSwap(false, true) {
+		writeJSON(w, http.StatusAccepted, map[string]string{"status": "already_running"})
+		return
+	}
+	go func() {
+		defer s.backingUp.Store(false)
+		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Minute)
+		defer cancel()
+		name := "manual_" + time.Now().UTC().Format("20060102T150405Z") + ".dump"
+		out := filepath.Join(s.dbBackupDir, name)
+		tmp := out + ".part"
+		cmd := exec.CommandContext(ctx, "pg_dump", "-Fc", "-d", s.databaseURL, "-f", tmp)
+		if combined, err := cmd.CombinedOutput(); err != nil {
+			_ = os.Remove(tmp)
+			s.log.Error("manual pg_dump failed", "error", err, "output", string(combined))
+			return
+		}
+		if err := os.Rename(tmp, out); err != nil {
+			s.log.Error("manual pg_dump rename failed", "error", err)
+			return
+		}
+		s.log.Info("manual backup created", "file", name)
+	}()
+	writeJSON(w, http.StatusAccepted, map[string]string{"status": "started"})
 }
 
 // handleBackupDownload streams one dump file. The name is validated to a bare
