@@ -1,12 +1,13 @@
 // Cross-tab playback coordination (BroadcastChannel), v2.
 //
 // Model: OWNERSHIP FOLLOWS THE GESTURE. There is no elected leader. The tab
-// where the user last STARTED playback owns the audio and broadcasts state;
-// every other tab mirrors it and forwards ADJUSTMENT commands (pause / next /
-// seek / volume / …) to the owner — the remote-control UX stays. Starting
-// playback anywhere claims ownership with a timestamped takeover message, and
-// the previous owner goes quiet immediately: sound always comes from the tab
-// the user just clicked in.
+// where the user last acted owns the audio and broadcasts state; other tabs
+// mirror it. TRANSPORT actions (play/pause/next/seek) are never forwarded —
+// in a non-owner tab they ADOPT playback locally (see engine.adoptIfRemote):
+// a timestamped takeover silences the previous owner and the action runs as a
+// plain local one. Only data mutations that cannot start audio (queue edits,
+// likes, volume/EQ/modes) still travel as commands to the owner; the owner
+// additionally refuses transport commands outright (engine.remoteDeny).
 //
 // Why not an elected leader (the previous model): elections ran on heartbeat
 // timers that browsers throttle in background tabs, producing false

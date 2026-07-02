@@ -169,18 +169,45 @@ class AudioEngine {
   }
 
   // ── Cross-tab coordination (see crosstab.ts) ────────────────────────
-  // Ownership follows the gesture: STARTING playback always happens in the
-  // current tab (claiming ownership); ADJUSTMENTS (pause/next/seek/volume/…)
-  // are forwarded to the owner when the sound lives in another tab.
-  // forwardIfRemote returns true (and posts the command) in that case.
+  // Ownership follows the gesture. TRANSPORT actions (play/pause/next/seek/…)
+  // are NEVER forwarded between tabs: a transport command executing in two
+  // places is exactly how audio ends up playing from both. Instead, a
+  // transport action in a non-owner tab ADOPTS playback locally first
+  // (adoptIfRemote) — the mirrored queue/position become local, the previous
+  // owner goes quiet on takeover — and then runs as a plain local action.
+  // Forwarding remains only for data-ish mutations (queue edits, likes,
+  // volume/EQ/modes) that can never start audio on their own.
   private forwardIfRemote(cmd: string, args: unknown[]): boolean {
     if (!crosstab.hasRemoteOwner()) return false;
     crosstab.sendCommand(cmd, args);
     return true;
   }
 
-  // applyCommand runs a command the OWNER received from another tab.
+  // adoptIfRemote pulls playback into THIS tab (paused, at the mirrored
+  // position). Returns true when an adoption happened. Radio state is adopted
+  // without rebuilding the live element — play() rebuilds it on demand.
+  private async adoptIfRemote(): Promise<boolean> {
+    if (!crosstab.hasRemoteOwner()) return false;
+    const s = get(player);
+    crosstab.claimOwnership();
+    player.update((x) => ({ ...x, isPlaying: false }));
+    if (!s.radio && s.queue.length > 0) {
+      this.pendingSeek = s.position || 0;
+      await this.loadActive(false);
+    }
+    return true;
+  }
+
+  // Transport must not be runnable via the command channel — defense in depth
+  // against any stray/echoed message re-starting audio on a second tab.
+  private static remoteDeny = new Set([
+    'play', 'pause', 'togglePlay', 'seek', 'seekBy', 'next', 'previous',
+    'playQueue', 'playWave', 'playRadio', 'setActiveIndex', 'playHere',
+  ]);
+
+  // applyCommand runs a forwarded data command on the owning tab.
   applyCommand(cmd: string, args: unknown[]): void {
+    if (AudioEngine.remoteDeny.has(cmd)) return;
     const fn = (this as unknown as Record<string, (...a: unknown[]) => unknown>)[cmd];
     if (typeof fn === 'function') void fn.apply(this, args);
   }
@@ -198,18 +225,10 @@ class AudioEngine {
     }
   }
 
-  // playHere pulls the sound into THIS tab: claim ownership and continue the
-  // mirrored queue (or radio) from the mirrored position.
+  // playHere pulls the sound into THIS tab and continues from the mirrored
+  // position (the hint button next to «в другой вкладке»).
   async playHere(): Promise<void> {
-    const s = get(player);
-    if (s.radio) {
-      await this.playRadio(s.radio.id, s.radio.name, s.radio.url);
-      return;
-    }
-    if (!s.queue.length) return;
-    crosstab.claimOwnership();
-    this.pendingSeek = s.position || 0;
-    await this.loadActive(false);
+    await this.adoptIfRemote();
     await this.play();
   }
 
@@ -656,14 +675,19 @@ class AudioEngine {
   }
 
   async togglePlay(): Promise<void> {
-    if (this.forwardIfRemote('togglePlay', [])) return;
-    const s = get(player);
-    if (s.isPlaying) this.pause();
+    const wasPlaying = get(player).isPlaying;
+    if (await this.adoptIfRemote()) {
+      // Adoption lands paused with everything silenced. Mirrored "playing" +
+      // toggle = the user meant PAUSE — done. Mirrored "paused" = play here.
+      if (!wasPlaying) await this.play();
+      return;
+    }
+    if (wasPlaying) this.pause();
     else await this.play();
   }
 
   async play(): Promise<void> {
-    if (this.forwardIfRemote('play', [])) return;
+    await this.adoptIfRemote();
     crosstab.claimOwnership(); // resuming locally makes this tab the owner
     if (get(player).radio) {
       const r = get(player).radio!;
@@ -704,7 +728,11 @@ class AudioEngine {
   }
 
   pause(): void {
-    if (this.forwardIfRemote('pause', [])) return;
+    if (crosstab.hasRemoteOwner()) {
+      // Silence everywhere: adopt (which lands paused) — no command is sent.
+      void this.adoptIfRemote();
+      return;
+    }
     if (get(player).radio) {
       this.radioEl?.pause();
       player.update((s) => ({ ...s, isPlaying: false }));
@@ -716,20 +744,31 @@ class AudioEngine {
   }
 
   seek(seconds: number): void {
-    if (this.forwardIfRemote('seek', [seconds])) return;
+    if (crosstab.hasRemoteOwner()) {
+      const wasPlaying = get(player).isPlaying;
+      void this.adoptIfRemote().then(async () => {
+        const d = this.activeDeck();
+        if (d) d.el.currentTime = Math.max(0, seconds);
+        if (wasPlaying) await this.play();
+      });
+      return;
+    }
     this.cancelCrossfade(); // seeking away from the tail aborts the hand-off
     const d = this.activeDeck();
     if (d) d.el.currentTime = Math.max(0, seconds);
   }
 
   seekBy(delta: number): void {
-    if (this.forwardIfRemote('seekBy', [delta])) return;
+    if (crosstab.hasRemoteOwner()) {
+      this.seek(Math.max(0, get(player).position + delta));
+      return;
+    }
     const d = this.activeDeck();
     if (d) this.seek(d.el.currentTime + delta);
   }
 
   async next(): Promise<void> {
-    if (this.forwardIfRemote('next', [])) return;
+    await this.adoptIfRemote(); // sound follows the tab the user acts in
     const s = get(player);
     // Wave: past the last played track there is no queue — ask the server.
     if (s.wave && s.activeIndex >= s.queue.length - 1) {
@@ -752,7 +791,7 @@ class AudioEngine {
   }
 
   async previous(): Promise<void> {
-    if (this.forwardIfRemote('previous', [])) return;
+    await this.adoptIfRemote();
     const s = get(player);
     // Restart current track if more than 3s in.
     if (this.activeDeck() && this.activeDeck().el.currentTime > 3) {
