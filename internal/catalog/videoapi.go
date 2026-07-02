@@ -129,6 +129,25 @@ func (s *Store) videoHome(w http.ResponseWriter, r *http.Request) {
 
 // videoItemRows runs a query selecting the standard VideoItem columns and returns
 // the rows (best-effort; errors yield an empty slice).
+// videoItemRowsErr is videoItemRows with error propagation (for handlers that
+// must distinguish "empty" from "failed").
+func (s *Store) videoItemRowsErr(ctx context.Context, sql string, args ...interface{}) ([]VideoItem, error) {
+	out := []VideoItem{}
+	rows, err := s.pool.Query(ctx, sql, args...)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var v VideoItem
+		if err := rows.Scan(&v.ID, &v.ContainerID, &v.Title, &v.Ordinal, &v.Year, &v.DurationSeconds, &v.PosterPath, &v.Description); err != nil {
+			return nil, err
+		}
+		out = append(out, v)
+	}
+	return out, rows.Err()
+}
+
 func (s *Store) videoItemRows(ctx context.Context, sql string, args ...interface{}) []VideoItem {
 	out := []VideoItem{}
 	rows, err := s.pool.Query(ctx, sql, args...)

@@ -21,6 +21,7 @@ export function nodePlaceholder(n: MediaNode): string {
 // groups return undefined — they act via play / drill instead.
 export function nodeHref(n: MediaNode): string | undefined {
   if (n.kind === 'group' && n.target === 'container') return '#/video/containers/' + n.id;
+  if (n.kind === 'group' && n.target === 'franchise') return '#/video/franchises/' + n.id;
   // Home preview of a folder-grouped music section: open the section drilled
   // into this folder (?g= is picked up by SectionView).
   if (n.kind === 'group' && n.target === 'section' && n.section_id)

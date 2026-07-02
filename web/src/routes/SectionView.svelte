@@ -8,8 +8,11 @@
   import { engine } from '../audio/engine';
   import Icon from '../lib/Icon.svelte';
   import Crumbs from '../lib/Crumbs.svelte';
+  import { user } from '../stores/auth';
+  import { alertModal } from '../lib/modal';
 
   export let params: { id?: string } = {};
+  $: isAdmin = $user?.role === 'admin';
 
   let content: SectionContent | null = null;
   // Drill path into nested audio folders (podcast → season). A stack, so "back"
@@ -65,6 +68,43 @@
     audioTracksOf(level.leaves).length === level.leaves.length &&
     level.leaves.length > 0 &&
     (display === 'list' || display === 'table_preview');
+
+  // Client-side title filter over the current level (all nodes are already
+  // loaded, so no extra requests).
+  let filter = '';
+  $: fl = filter.trim().toLowerCase();
+  $: shownGroups = fl ? level.groups.filter((n) => n.title.toLowerCase().includes(fl)) : level.groups;
+  $: shownLeaves = fl ? level.leaves.filter((n) => n.title.toLowerCase().includes(fl)) : level.leaves;
+  $: levelCount = level.groups.length + level.leaves.length;
+
+  // Admin franchise grouping (video sections): tick items, name the franchise.
+  $: isVideo = content?.section?.domain === 'video';
+  let grouping = false;
+  let picked = new Set<string>();
+  let groupName = '';
+  let groupBusy = false;
+  function togglePick(n: MediaNode) {
+    if (!n.id) return;
+    if (picked.has(n.id)) picked.delete(n.id);
+    else picked.add(n.id);
+    picked = picked;
+  }
+  async function createFranchise() {
+    const name = groupName.trim();
+    if (!name || !picked.size || groupBusy) return;
+    groupBusy = true;
+    try {
+      await api.post('/admin/franchises', { title: name, item_ids: [...picked] });
+      grouping = false;
+      picked = new Set();
+      groupName = '';
+      if (loadedId) await load(loadedId);
+    } catch (e) {
+      await alertModal('Ошибка: ' + (e as Error).message);
+    } finally {
+      groupBusy = false;
+    }
+  }
 </script>
 
 {#if error}<p class="err">{error}</p>{/if}
@@ -79,11 +119,34 @@
     />
     <h1>{drillStack[drillStack.length - 1].title}</h1>
   {:else}
-    <h1>{content.title}</h1>
+    <div class="head">
+      <h1>{content.title} {#if levelCount}<span class="count">{levelCount}</span>{/if}</h1>
+      <div class="tools">
+        {#if levelCount > 8}
+          <input type="search" placeholder="Фильтр по названию" bind:value={filter} />
+        {/if}
+        {#if isAdmin && isVideo}
+          <button class:on={grouping} on:click={() => { grouping = !grouping; picked = new Set(); }}>
+            {grouping ? 'Отменить' : 'Группировать'}
+          </button>
+        {/if}
+      </div>
+    </div>
+  {/if}
+  {#if grouping}
+    <div class="groupbar card">
+      <span class="muted">Отметьте фильмы одной франшизы ({picked.size})</span>
+      <input placeholder="Название франшизы" bind:value={groupName} />
+      <button class="primary" on:click={createFranchise} disabled={!groupName.trim() || !picked.size || groupBusy}>
+        {groupBusy ? 'Сохранение…' : 'Собрать во франшизу'}
+      </button>
+    </div>
   {/if}
 
   {#if level.groups.length === 0 && level.leaves.length === 0}
     <p class="muted">В этом разделе пока пусто.</p>
+  {:else if fl && shownGroups.length === 0 && shownLeaves.length === 0}
+    <p class="muted">По фильтру «{filter}» ничего не найдено.</p>
   {:else if asTrackList}
     <div class="actions">
       <button class="primary" on:click={() => engine.playQueue(levelAudio, 0)}><Icon name="play" size={14} /> Воспроизвести</button>
@@ -97,7 +160,15 @@
         <button on:click={() => engine.appendToQueue(levelAudio)}>В очередь</button>
       </div>
     {/if}
-    <MediaGrid groups={level.groups} leaves={level.leaves} {display} onDrill={drillTo} />
+    <MediaGrid
+      groups={shownGroups}
+      leaves={shownLeaves}
+      {display}
+      onDrill={drillTo}
+      selectable={grouping}
+      selected={picked}
+      onToggleSelect={togglePick}
+    />
   {/if}
 {/if}
 
@@ -112,5 +183,46 @@
     display: flex;
     gap: 0.5rem;
     margin: 0.5rem 0 1rem;
+  }
+  .head {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: var(--space-2);
+  }
+  .head h1 {
+    margin: 0;
+  }
+  .count {
+    font-size: var(--fs-sm);
+    font-weight: 400;
+    color: var(--text-secondary);
+    margin-left: 0.35rem;
+  }
+  .tools {
+    display: flex;
+    gap: var(--space-2);
+    align-items: center;
+    flex-wrap: wrap;
+  }
+  .tools input[type='search'] {
+    min-width: 13rem;
+  }
+  .tools button.on {
+    background: var(--accent);
+    color: var(--accent-text);
+    border-color: var(--accent);
+  }
+  .groupbar {
+    display: flex;
+    align-items: center;
+    gap: var(--space-3);
+    flex-wrap: wrap;
+    margin: var(--space-3) 0;
+    padding: var(--space-2) var(--space-3);
+  }
+  .groupbar input {
+    min-width: 16rem;
   }
 </style>

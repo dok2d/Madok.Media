@@ -124,19 +124,25 @@ func (s *Store) getSection(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	// Video section: top level is its containers (parent NULL) as groups plus
-	// loose items (no container) as leaves.
+	// Video section: top level is franchises (manual movie groups) and the
+	// section's containers as groups, plus loose UNFRANCHISED items as leaves —
+	// franchise members are folded behind their card.
+	frNodes, err := s.sectionFranchiseNodes(ctx, id)
+	if err != nil {
+		writeErr(w, http.StatusInternalServerError, "db_error", err.Error())
+		return
+	}
 	conts, err := s.videoContainers(ctx, id, nil)
 	if err != nil {
 		writeErr(w, http.StatusInternalServerError, "db_error", err.Error())
 		return
 	}
-	items, err := s.videoItems(ctx, id, nil)
+	items, err := s.looseUnfranchisedItems(ctx, id)
 	if err != nil {
 		writeErr(w, http.StatusInternalServerError, "db_error", err.Error())
 		return
 	}
-	content.Groups = containerNodes(conts)
+	content.Groups = append(frNodes, containerNodes(conts)...)
 	content.Leaves = itemNodes(items)
 	writeJSON(w, http.StatusOK, content)
 }

@@ -62,7 +62,6 @@ func (s *Store) Routes(r chi.Router) {
 
 	r.Get("/api/v1/music/home", s.musicHome)
 	r.Get("/api/v1/music/discover", s.musicDiscover)
-	r.Get("/api/v1/video/franchises", s.listFranchises)
 	r.Get("/api/v1/video/franchises/{id}", s.getFranchise)
 	r.Get("/api/v1/tracks/{id}/lyrics", s.trackLyrics)
 	r.Post("/api/v1/wave/next", s.waveNext)

@@ -66,7 +66,7 @@ export interface MediaNode {
   cover?: string; // cover-store id
   year?: number;
   count?: number; // group child count
-  target?: 'container' | 'item' | 'section';
+  target?: 'container' | 'item' | 'section' | 'franchise';
   media?: 'audio' | 'video';
   track?: Track; // audio leaf payload (for the queue)
   children?: NodeSet; // audio group: inlined folder contents

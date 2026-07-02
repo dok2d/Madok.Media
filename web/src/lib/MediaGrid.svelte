@@ -11,15 +11,28 @@
   export let display: string = 'grid'; // grid | tiles | table_preview | list
   // Called when an audio folder group is activated (caller owns drill state).
   export let onDrill: (n: MediaNode) => void = () => {};
+  // Selection mode (admin franchise grouping): video leaves toggle instead of
+  // navigating; everything else is inert.
+  export let selectable = false;
+  export let selected: Set<string> = new Set();
+  export let onToggleSelect: (n: MediaNode) => void = () => {};
 
   $: entries = [...groups, ...leaves];
 
   function href(n: MediaNode): string | undefined {
+    if (selectable) return undefined; // selection mode: clicks toggle, not navigate
     return nodeHref(n);
   }
   function activate(n: MediaNode): void {
+    if (selectable) {
+      if (n.kind === 'leaf' && n.media === 'video' && n.id) onToggleSelect(n);
+      return;
+    }
     if (n.kind === 'group' && isDrillGroup(n)) onDrill(n);
     else if (n.kind === 'leaf' && n.media === 'audio') playAudioLeaf(leaves, n);
+  }
+  function selectableCell(n: MediaNode): boolean {
+    return selectable && n.kind === 'leaf' && n.media === 'video' && !!n.id;
   }
   function caption(n: MediaNode): string {
     let c = n.title;
@@ -80,9 +93,14 @@
         href={href(n)}
         on:click={() => !href(n) && activate(n)}
       >
-        <div class="art" class:wide={display === 'tiles'}>
+        <div class="art" class:wide={display === 'tiles'} class:picked={selectableCell(n) && selected.has(n.id ?? '')}>
           {#if nodeCover(n)}<img src={nodeCover(n)} alt="" loading="lazy" on:error={hideBroken} />{/if}
           {#if n.kind === 'group'}<span class="badge"><Icon name="folder" size={14} /></span>{/if}
+          {#if selectableCell(n)}
+            <span class="pick" class:on={selected.has(n.id ?? '')}>
+              {#if selected.has(n.id ?? '')}<Icon name="check" size={14} />{/if}
+            </span>
+          {/if}
         </div>
         <span class="cap">{caption(n)}</span>
         {#if n.subtitle || n.count}<span class="capsub">{n.subtitle || `${n.count}`}</span>{/if}
@@ -210,5 +228,26 @@
     object-fit: cover;
     border-radius: 6px;
     display: block;
+  }
+  .art.picked {
+    outline: 2px solid var(--accent);
+    outline-offset: 2px;
+  }
+  .pick {
+    position: absolute;
+    top: 0.4rem;
+    right: 0.4rem;
+    width: 26px;
+    height: 26px;
+    border-radius: var(--radius-pill);
+    border: 2px solid #fff;
+    background: var(--overlay);
+    color: #fff;
+    display: grid;
+    place-items: center;
+  }
+  .pick.on {
+    background: var(--accent);
+    border-color: var(--accent);
   }
 </style>
