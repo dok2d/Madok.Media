@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"net/http"
 	"strings"
+	"time"
 
 	"github.com/go-chi/chi/v5"
 )
@@ -126,55 +127,103 @@ func (s *Store) trackLyrics(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]string{"lyrics": out})
 }
 
-// similarArtists ranks artists sharing this artist's genre profile, weighted by
-// how much of the library they cover (simple, fast, no listening data needed).
+type simArtist struct {
+	ID           string  `json:"id"`
+	Name         string  `json:"name"`
+	HasImage     bool    `json:"has_image"`
+	CoverAlbumID *string `json:"cover_album_id,omitempty"`
+}
+
+const simArtistCols = `ar.id, ar.name, ar.has_image,
+	COALESCE(
+		(SELECT al.id FROM albums al WHERE al.artist_id = ar.id ORDER BY al.year DESC NULLS LAST LIMIT 1),
+		(SELECT aa.album_id FROM album_artists aa WHERE aa.artist_id = ar.id LIMIT 1),
+		(SELECT t2.album_id FROM tracks t2
+		 WHERE t2.artist_id = ar.id AND t2.album_id IS NOT NULL AND t2.deleted_at IS NULL LIMIT 1)
+	)`
+
+// similarArtists: the artist_similar cache (Deezer related-artists, matched
+// against the local library) ranked first, topped up to 12 with the genre
+// heuristic. A stale/empty cache triggers a background refresh (single-flight;
+// visible on the NEXT page view) — the response itself never waits on the
+// external API.
 func (s *Store) similarArtists(w http.ResponseWriter, r *http.Request) {
 	id := chi.URLParam(r, "id")
-	rows, err := s.pool.Query(r.Context(), `
-		WITH my_genres AS (
-			SELECT DISTINCT genre_id FROM tracks
-			WHERE artist_id = $1 AND genre_id IS NOT NULL AND deleted_at IS NULL
-		)
-		SELECT ar.id, ar.name, ar.has_image,
-			COALESCE(
-				(SELECT al.id FROM albums al WHERE al.artist_id = ar.id ORDER BY al.year DESC NULLS LAST LIMIT 1),
-				(SELECT aa.album_id FROM album_artists aa WHERE aa.artist_id = ar.id LIMIT 1),
-				(SELECT t2.album_id FROM tracks t2
-				 WHERE t2.artist_id = ar.id AND t2.album_id IS NOT NULL AND t2.deleted_at IS NULL LIMIT 1)
-			),
-			count(*) AS score
-		FROM tracks t
-		JOIN artists ar ON ar.id = t.artist_id
-		WHERE t.genre_id IN (SELECT genre_id FROM my_genres)
-		  AND t.artist_id <> $1 AND t.deleted_at IS NULL AND t.section_id IS NULL
-		GROUP BY ar.id, ar.name, ar.has_image
-		ORDER BY score DESC
-		LIMIT 12`, id)
+	ctx := r.Context()
+
+	out := []simArtist{}
+	seen := map[string]bool{id: true}
+
+	rows, err := s.pool.Query(ctx, `
+		SELECT `+simArtistCols+`
+		FROM artist_similar sim JOIN artists ar ON ar.id = sim.similar_id
+		WHERE sim.artist_id = $1
+		ORDER BY sim.rank LIMIT 12`, id)
 	if err != nil {
 		writeErr(w, http.StatusInternalServerError, "db_error", err.Error())
 		return
 	}
-	defer rows.Close()
-	type simArtist struct {
-		ID           string  `json:"id"`
-		Name         string  `json:"name"`
-		HasImage     bool    `json:"has_image"`
-		CoverAlbumID *string `json:"cover_album_id,omitempty"`
-	}
-	out := []simArtist{}
 	for rows.Next() {
 		var a simArtist
-		var score int
-		if err := rows.Scan(&a.ID, &a.Name, &a.HasImage, &a.CoverAlbumID, &score); err != nil {
+		if err := rows.Scan(&a.ID, &a.Name, &a.HasImage, &a.CoverAlbumID); err != nil {
+			rows.Close()
 			writeErr(w, http.StatusInternalServerError, "db_error", err.Error())
 			return
 		}
+		seen[a.ID] = true
 		out = append(out, a)
 	}
-	if err := rows.Err(); err != nil {
-		writeErr(w, http.StatusInternalServerError, "db_error", err.Error())
-		return
+	rows.Close()
+
+	// Top up with the genre heuristic (also the cold-start answer).
+	if len(out) < 12 {
+		grows, err := s.pool.Query(ctx, `
+			WITH my_genres AS (
+				SELECT DISTINCT genre_id FROM tracks
+				WHERE artist_id = $1 AND genre_id IS NOT NULL AND deleted_at IS NULL
+			)
+			SELECT `+simArtistCols+`, count(*) AS score
+			FROM tracks t
+			JOIN artists ar ON ar.id = t.artist_id
+			WHERE t.genre_id IN (SELECT genre_id FROM my_genres)
+			  AND t.artist_id <> $1 AND t.deleted_at IS NULL AND t.section_id IS NULL
+			GROUP BY ar.id, ar.name, ar.has_image
+			ORDER BY score DESC
+			LIMIT 12`, id)
+		if err != nil {
+			writeErr(w, http.StatusInternalServerError, "db_error", err.Error())
+			return
+		}
+		for grows.Next() && len(out) < 12 {
+			var a simArtist
+			var score int
+			if err := grows.Scan(&a.ID, &a.Name, &a.HasImage, &a.CoverAlbumID, &score); err != nil {
+				grows.Close()
+				writeErr(w, http.StatusInternalServerError, "db_error", err.Error())
+				return
+			}
+			if seen[a.ID] {
+				continue
+			}
+			seen[a.ID] = true
+			out = append(out, a)
+		}
+		grows.Close()
 	}
+
+	// Lazy refresh: only artists whose pages are actually opened hit Deezer,
+	// at most once per 30 days.
+	if s.similar != nil {
+		var name string
+		var fetchedAt *time.Time
+		if s.pool.QueryRow(ctx, `SELECT name, similar_fetched_at FROM artists WHERE id=$1`, id).
+			Scan(&name, &fetchedAt) == nil {
+			if fetchedAt == nil || time.Since(*fetchedAt) > 30*24*time.Hour {
+				s.similar.FetchAsync(id, name)
+			}
+		}
+	}
+
 	writeJSON(w, http.StatusOK, map[string]interface{}{"data": out})
 }
 

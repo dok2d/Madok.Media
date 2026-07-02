@@ -30,8 +30,9 @@ type Reindexer interface {
 type Store struct {
 	pool      *pgxpool.Pool
 	log       *slog.Logger
-	covers    CoverSink // optional; set via SetCovers
-	reindexer Reindexer // optional; set via SetReindexer
+	covers    CoverSink      // optional; set via SetCovers
+	similar   SimilarFetcher // optional; set via SetSimilarFetcher
+	reindexer Reindexer      // optional; set via SetReindexer
 }
 
 func NewStore(pool *pgxpool.Pool, log *slog.Logger) *Store {
@@ -40,6 +41,14 @@ func NewStore(pool *pgxpool.Pool, log *slog.Logger) *Store {
 
 // SetCovers wires the cover store so admins can upload series cover art.
 func (s *Store) SetCovers(c CoverSink) { s.covers = c }
+
+// SimilarFetcher refreshes the similar-artists cache in the background
+// (*metadata.ArtistSimilar satisfies it).
+type SimilarFetcher interface {
+	FetchAsync(artistID, name string)
+}
+
+func (s *Store) SetSimilarFetcher(f SimilarFetcher) { s.similar = f }
 
 // SetReindexer wires the scanner so directory→section changes re-parse in place.
 func (s *Store) SetReindexer(r Reindexer) { s.reindexer = r }

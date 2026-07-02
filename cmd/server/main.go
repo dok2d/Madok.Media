@@ -168,6 +168,9 @@ func main() {
 	} else {
 		coverStore.Routes(router)
 		catalogStore.SetCovers(coverStore) // enable admin series cover uploads
+		// Similar artists: Deezer related-artists cache, refreshed lazily when an
+		// artist page is opened (keyless API, same pacing as portraits).
+		catalogStore.SetSimilarFetcher(metadata.NewArtistSimilar(appDB.Pool(), log))
 	}
 
 	// Playlists (stage 11) — require a session.
