@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { querystring } from 'svelte-spa-router';
   import { api } from '../api/client';
   import type { SectionContent, MediaNode } from '../api/types';
   import MediaGrid from '../lib/MediaGrid.svelte';
@@ -33,6 +34,12 @@
       if (my !== reqSeq) return; // a newer navigation superseded this load
       content = res;
       drillStack = [];
+      // ?g=<folder> (home-page podcast/audiobook cards) → open drilled into it.
+      const g = new URLSearchParams($querystring).get('g');
+      if (g) {
+        const target = (res.groups ?? []).find((n) => n.title === g);
+        if (target) drillStack = [target];
+      }
       localStorage.setItem('secSeen:' + id, String(Date.now())); // clears the "new" badge
     } catch (e) {
       if (my === reqSeq) error = (e as Error).message;

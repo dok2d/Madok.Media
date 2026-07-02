@@ -66,10 +66,11 @@ export interface MediaNode {
   cover?: string; // cover-store id
   year?: number;
   count?: number; // group child count
-  target?: 'container' | 'item';
+  target?: 'container' | 'item' | 'section';
   media?: 'audio' | 'video';
   track?: Track; // audio leaf payload (for the queue)
   children?: NodeSet; // audio group: inlined folder contents
+  section_id?: string; // 'section'-target group: link into this section
 }
 
 export interface NodeSet {

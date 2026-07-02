@@ -70,7 +70,12 @@ func (s *Store) homeSections(ctx context.Context, domain string) []HomeBlock {
 	for _, se := range secs {
 		nodes := []MediaNode{}
 		if se.Domain == "music" && se.ContentType != "clips" {
-			if tr, err := s.pool.Query(ctx, trackSelect+`
+			if se.Parser == "channel" {
+				// Folder-grouped sections (podcasts / audiobooks) preview as
+				// folder CARDS linking into the section — not as a flat spill
+				// of individual episode tracks.
+				nodes = s.homeChannelNodes(ctx, se.ID, 18)
+			} else if tr, err := s.pool.Query(ctx, trackSelect+`
 				WHERE t.section_id=$1 AND t.deleted_at IS NULL
 				ORDER BY al.title NULLS LAST, t.disc_no NULLS FIRST, t.track_no NULLS FIRST, t.title LIMIT 18`, se.ID); err == nil {
 				tracks, _ := scanTracks(tr)
@@ -88,6 +93,74 @@ func (s *Store) homeSections(ctx context.Context, domain string) []HomeBlock {
 		out = append(out, HomeBlock{Section: se, Nodes: nodes})
 	}
 	return out
+}
+
+// homeChannelNodes builds the home-page preview of a folder-grouped music
+// section: one card per audio folder (podcast / audiobook), same grouping
+// rules as getSection, but without materializing the episode lists — only
+// id/path/album_id are read, so big sections stay cheap on the home path.
+// Loose files sitting directly in an assigned dir fill the remaining slots as
+// playable track leaves.
+func (s *Store) homeChannelNodes(ctx context.Context, sectionID string, cap int) []MediaNode {
+	bases, err := s.sectionDirBases(ctx, sectionID)
+	if err != nil {
+		return nil
+	}
+	rows, err := s.pool.Query(ctx, `
+		SELECT id, path, album_id FROM tracks
+		WHERE section_id = $1 AND deleted_at IS NULL ORDER BY path`, sectionID)
+	if err != nil {
+		return nil
+	}
+	defer rows.Close()
+
+	asCard := basesAsCards(bases)
+	groups := []MediaNode{}
+	idx := map[string]int{}
+	var looseIDs []string
+	for rows.Next() {
+		var id, p string
+		var albumID *string
+		if rows.Scan(&id, &p, &albumID) != nil {
+			return nil
+		}
+		name, _ := groupSegmentsForPath(p, bases, asCard)
+		if name == "" {
+			if len(looseIDs) < cap {
+				looseIDs = append(looseIDs, id)
+			}
+			continue
+		}
+		i, ok := idx[name]
+		if !ok {
+			i = len(groups)
+			idx[name] = i
+			groups = append(groups, MediaNode{Kind: "group", Title: name, Target: "section", SectionID: sectionID})
+		}
+		groups[i].Count++
+		if groups[i].Cover == "" && albumID != nil {
+			groups[i].Cover = *albumID
+		}
+	}
+	if rows.Err() != nil {
+		return nil
+	}
+	if len(groups) > cap {
+		groups = groups[:cap]
+	}
+	nodes := groups
+	if room := cap - len(nodes); room > 0 && len(looseIDs) > 0 {
+		if len(looseIDs) > room {
+			looseIDs = looseIDs[:room]
+		}
+		if tr, err := s.pool.Query(ctx, trackSelect+`
+			WHERE t.id = ANY($1::uuid[]) AND t.deleted_at IS NULL ORDER BY t.path`, looseIDs); err == nil {
+			tracks, _ := scanTracks(tr)
+			tr.Close()
+			nodes = append(nodes, trackNodes(tracks)...)
+		}
+	}
+	return nodes
 }
 
 // topGenres ranks genres for a user by a weighted score of plays + likes (likes

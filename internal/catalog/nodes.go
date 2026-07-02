@@ -17,10 +17,13 @@ type MediaNode struct {
 	Cover    string   `json:"cover,omitempty"` // cover-store id (album/container/item)
 	Year     *int     `json:"year,omitempty"`
 	Count    int      `json:"count,omitempty"`    // group child count (subtitle nicety)
-	Target   string   `json:"target,omitempty"`   // "container" | "item" — drill/open target type
+	Target   string   `json:"target,omitempty"`   // "container" | "item" | "section" — drill/open target type
 	Media    string   `json:"media,omitempty"`    // leaf: "audio" | "video"
 	Track    *Track   `json:"track,omitempty"`    // audio leaf: full payload for the play queue
 	Children *NodeSet `json:"children,omitempty"` // audio group: inlined folder contents
+	// SectionID is set on "section"-target groups (home previews of
+	// folder-grouped music sections): the card links into that section.
+	SectionID string `json:"section_id,omitempty"`
 }
 
 // NodeSet is a level of content: drill-in groups plus direct leaves.
