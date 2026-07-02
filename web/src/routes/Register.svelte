@@ -29,7 +29,7 @@
   {#if error}<p class="err" role="alert">{error}</p>{/if}
   <label>Код приглашения<input bind:value={inviteCode} required /></label>
   <label>Имя пользователя (3–32)<input bind:value={username} required /></label>
-  <label>Пароль (≥ 12 символов)<input type="password" bind:value={password} required /></label>
+  <label>Пароль (≥ 8 символов)<input type="password" bind:value={password} required /></label>
   <button class="primary" type="submit" disabled={busy}>{busy ? '…' : 'Создать аккаунт'}</button>
   <a href="#/login">Уже есть аккаунт? Войти</a>
 </form>

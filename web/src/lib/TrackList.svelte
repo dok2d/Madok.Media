@@ -192,6 +192,7 @@
 
 {#if pickingFor}
   <PlaylistPicker
+    trackId={pickingFor.id}
     on:pick={(e) => pickingFor && addToPlaylist(pickingFor, e.detail.id)}
     on:close={() => (pickingFor = null)}
   />

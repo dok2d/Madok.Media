@@ -6,6 +6,7 @@ import (
 	"io"
 	"net/http"
 	"path/filepath"
+	"regexp"
 	"strings"
 
 	"github.com/dok/madok-media/internal/auth"
@@ -64,8 +65,15 @@ func (s *Store) requireOwner(w http.ResponseWriter, r *http.Request, plID string
 	return true
 }
 
+var uuidRe = regexp.MustCompile(`^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$`)
+
 func (s *Store) handleList(w http.ResponseWriter, r *http.Request) {
-	out, err := s.list(r.Context(), uid(r))
+	// ?has_track=<uuid> → mark playlists already containing the track (picker).
+	hasTrack := r.URL.Query().Get("has_track")
+	if !uuidRe.MatchString(hasTrack) {
+		hasTrack = ""
+	}
+	out, err := s.list(r.Context(), uid(r), hasTrack)
 	if err != nil {
 		writeErr(w, http.StatusInternalServerError, "db_error", err.Error())
 		return

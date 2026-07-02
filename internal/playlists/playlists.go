@@ -32,6 +32,9 @@ type Playlist struct {
 	IsSmart    bool    `json:"is_smart"`
 	Shared     bool    `json:"shared"` // true when listed via a share, not ownership
 	TrackCount int     `json:"track_count"`
+	// HasTrack is filled only when the list is requested with ?has_track=<id>
+	// (the "add to playlist" picker marks playlists already containing it).
+	HasTrack *bool `json:"has_track,omitempty"`
 }
 
 // ── Access control ─────────────────────────────────────────────────
@@ -60,15 +63,20 @@ func (s *Store) canView(ctx context.Context, plID, uid string) (bool, error) {
 // ── Queries ────────────────────────────────────────────────────────
 
 // list returns the user's own playlists plus playlists shared with them.
-func (s *Store) list(ctx context.Context, uid string) ([]Playlist, error) {
+// A non-empty hasTrack id additionally reports, per playlist, whether that
+// track is already in it (one indexed EXISTS per row).
+func (s *Store) list(ctx context.Context, uid, hasTrack string) ([]Playlist, error) {
 	rows, err := s.pool.Query(ctx, `
 		SELECT p.id, p.owner_id, p.name, p.cover_path, p.position, p.is_smart,
 			(p.owner_id <> $1) AS shared,
-			(SELECT count(*) FROM playlist_tracks pt WHERE pt.playlist_id = p.id) AS cnt
+			(SELECT count(*) FROM playlist_tracks pt WHERE pt.playlist_id = p.id) AS cnt,
+			CASE WHEN $2 = '' THEN NULL
+			     ELSE EXISTS (SELECT 1 FROM playlist_tracks pt2 WHERE pt2.playlist_id = p.id AND pt2.track_id = $2::uuid)
+			END AS has_track
 		FROM playlists p
 		LEFT JOIN playlist_shares sh ON sh.playlist_id = p.id AND sh.shared_with_user_id = $1
 		WHERE p.owner_id = $1 OR sh.shared_with_user_id IS NOT NULL
-		ORDER BY shared, p.position, p.name`, uid)
+		ORDER BY shared, p.position, p.name`, uid, hasTrack)
 	if err != nil {
 		return nil, err
 	}
@@ -76,7 +84,7 @@ func (s *Store) list(ctx context.Context, uid string) ([]Playlist, error) {
 	out := []Playlist{}
 	for rows.Next() {
 		var p Playlist
-		if err := rows.Scan(&p.ID, &p.OwnerID, &p.Name, &p.CoverPath, &p.Position, &p.IsSmart, &p.Shared, &p.TrackCount); err != nil {
+		if err := rows.Scan(&p.ID, &p.OwnerID, &p.Name, &p.CoverPath, &p.Position, &p.IsSmart, &p.Shared, &p.TrackCount, &p.HasTrack); err != nil {
 			return nil, err
 		}
 		out = append(out, p)

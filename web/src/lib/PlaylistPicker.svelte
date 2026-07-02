@@ -9,11 +9,16 @@
 
   const dispatch = createEventDispatcher<{ pick: { id: string; name: string }; close: void }>();
 
+  // When picking a destination for one specific track, playlists that already
+  // contain it get a check mark (adding again stays possible).
+  export let trackId: string | undefined = undefined;
+
   interface PL {
     id: string;
     name: string;
     is_smart?: boolean;
     track_count?: number;
+    has_track?: boolean;
   }
   let playlists: PL[] = [];
   let loading = true;
@@ -25,7 +30,7 @@
 
   onMount(async () => {
     try {
-      const res = await api.get<{ data: PL[] }>('/playlists');
+      const res = await api.get<{ data: PL[] }>('/playlists', trackId ? { has_track: trackId } : undefined);
       // Smart playlists are rule-driven — you can't add a track by hand.
       playlists = (res.data ?? []).filter((p) => !p.is_smart);
     } catch (e) {
@@ -75,6 +80,7 @@
         <button class="row" on:click={() => dispatch('pick', p)}>
           <Icon name="list-music" size={15} />
           <span class="nm">{p.name}</span>
+          {#if p.has_track}<span class="have" title="Трек уже есть в этом плейлисте"><Icon name="check" size={13} /> есть</span>{/if}
           {#if p.track_count != null}<span class="cnt muted">{p.track_count}</span>{/if}
         </button>
       {/each}
@@ -122,6 +128,14 @@
   }
   .row .cnt {
     font-size: var(--fs-xs);
+  }
+  .row .have {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.2rem;
+    flex: 0 0 auto;
+    font-size: var(--fs-xs);
+    color: var(--success);
   }
   .create {
     display: flex;
