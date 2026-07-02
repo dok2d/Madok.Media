@@ -100,6 +100,7 @@
           <button on:click={resetAvatar} disabled={avatarBusy}>Сбросить</button>
         {/if}
         <a class="histlink" href="#/history"><Icon name="timer" size={14} /> История прослушиваний</a>
+        <a class="histlink" href="#/dislikes/tracks"><Icon name="thumbs-down" size={14} /> Дизлайкнутое</a>
       </div>
       <input
         type="file"

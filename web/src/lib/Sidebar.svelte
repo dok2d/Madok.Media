@@ -30,7 +30,6 @@
         { href: '#/queue', label: 'Очередь' },
         { href: '#/favorites/tracks', label: 'Избранное' },
         { href: '#/history', label: 'История' },
-        { href: '#/dislikes/tracks', label: 'Дизлайкнутое' },
         { href: '#/playlists', label: 'Плейлисты' },
       ],
     },
