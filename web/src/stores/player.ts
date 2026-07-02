@@ -18,6 +18,8 @@ export interface PlayerState {
   shuffleMode: boolean;
   playbackMode: PlaybackMode;
   crossfadeSeconds: number;
+  // When the queue (album/playlist) ends, keep playing similar tracks (wave).
+  autoPlaySimilar: boolean;
   equalizer: number[]; // 10 band gains in dB
   replayGainMode: ReplayGainMode;
   liked: boolean; // whether the active track is favorited
@@ -49,6 +51,8 @@ interface PersistedSettings {
   shuffleMode: boolean;
   playbackMode: PlaybackMode;
   crossfadeSeconds: number;
+  // When the queue (album/playlist) ends, keep playing similar tracks (wave).
+  autoPlaySimilar: boolean;
   equalizer: number[];
   replayGainMode: ReplayGainMode;
 }
@@ -60,6 +64,7 @@ const settingsDefaults: PersistedSettings = {
   crossfadeSeconds: 3,
   equalizer: new Array(EQ_BANDS.length).fill(0),
   replayGainMode: 'track',
+  autoPlaySimilar: false,
 };
 
 function loadSettings(): PersistedSettings {
@@ -98,6 +103,7 @@ export const player = writable<PlayerState>({
   crossfadeSeconds: persisted.crossfadeSeconds,
   equalizer: persisted.equalizer,
   replayGainMode: persisted.replayGainMode,
+  autoPlaySimilar: persisted.autoPlaySimilar,
   liked: false,
   radio: null,
   wave: null,
@@ -116,6 +122,7 @@ export function persistSettings(s: PlayerState): void {
     crossfadeSeconds: s.crossfadeSeconds,
     equalizer: s.equalizer,
     replayGainMode: s.replayGainMode,
+    autoPlaySimilar: s.autoPlaySimilar,
   };
   localStorage.setItem(SETTINGS_KEY, JSON.stringify(out));
 }

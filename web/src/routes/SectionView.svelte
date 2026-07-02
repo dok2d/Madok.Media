@@ -32,6 +32,7 @@
       if (my !== reqSeq) return; // a newer navigation superseded this load
       content = res;
       drillStack = [];
+      localStorage.setItem('secSeen:' + id, String(Date.now())); // clears the "new" badge
     } catch (e) {
       if (my === reqSeq) error = (e as Error).message;
     }

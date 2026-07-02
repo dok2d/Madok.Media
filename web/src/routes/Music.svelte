@@ -28,6 +28,13 @@
   let favoriteAlbums: Album[] = [];
   let discoverAlbums: Album[] = [];
   let wrapped: Record<string, string> = {};
+  // "new" badge: the section gained items since the user last opened it
+  // (SectionView stamps localStorage secSeen:<id> on visit).
+  function hasNew(sec: Section): boolean {
+    if (!sec.latest_added) return false;
+    const seen = localStorage.getItem('secSeen:' + sec.id);
+    return !seen || new Date(sec.latest_added).getTime() > Number(seen);
+  }
 
   // albumsOf: unique albums of a track list, original order preserved.
   function albumsOf(tracks: Track[]): Album[] {
@@ -130,7 +137,10 @@
 {#if sections.filter((s) => !s.is_builtin).length}
   <div class="chips">
     {#each sections.filter((s) => !s.is_builtin) as sec (sec.id)}
-      <a class="chip" href={'#/music/sections/' + sec.id}>{sec.name} <span class="cnt">{sec.item_count}</span></a>
+      <a class="chip" href={'#/music/sections/' + sec.id}>
+        {sec.name} <span class="cnt">{sec.item_count}</span>
+        {#if hasNew(sec)}<span class="newbadge">новое</span>{/if}
+      </a>
     {/each}
   </div>
 {/if}
@@ -281,6 +291,13 @@
   .chip .cnt {
     color: var(--text-secondary);
     font-size: 0.8rem;
+  }
+  .newbadge {
+    font-size: var(--fs-xs);
+    background: var(--accent);
+    color: var(--accent-text);
+    padding: 0 0.4rem;
+    border-radius: var(--radius-pill);
   }
   .featured {
     margin-bottom: 1.5rem;

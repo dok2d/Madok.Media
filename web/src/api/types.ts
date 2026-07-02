@@ -14,6 +14,7 @@ export interface RadioStation {
   name: string;
   stream_url: string;
   created_at: string;
+  favorite?: boolean;
 }
 
 export interface Section {
@@ -29,6 +30,7 @@ export interface Section {
   show_on_home?: boolean;
   position: number;
   item_count: number;
+  latest_added?: string;
 }
 
 export interface VideoContainer {

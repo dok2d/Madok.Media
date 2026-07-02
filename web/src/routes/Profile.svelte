@@ -86,11 +86,9 @@
   onMount(loadLastfm);
 </script>
 
-<h1>Профиль</h1>
-
 {#if $user}
-  <div class="hero card">
-    <Avatar userId={$user.id} username={$user.username} hasAvatar={$user.has_avatar} size={88} />
+  <div class="hero">
+    <Avatar userId={$user.id} username={$user.username} hasAvatar={$user.has_avatar} size={96} />
     <div class="whoinfo">
       <span class="uname">{$user.username}</span>
       <span class="badge" class:admin={$user.role === 'admin'}>
@@ -101,7 +99,7 @@
         {#if $user.has_avatar}
           <button on:click={resetAvatar} disabled={avatarBusy}>Сбросить</button>
         {/if}
-        <button class="out" on:click={logout}>Выйти</button>
+        <a class="histlink" href="#/history"><Icon name="timer" size={14} /> История прослушиваний</a>
       </div>
       <input
         type="file"
@@ -111,50 +109,66 @@
         style="display:none"
       />
     </div>
+    <button class="out" on:click={logout}>Выйти</button>
   </div>
 {/if}
 
-<div class="cards">
-  <div class="card">
-    <h2>Интерфейс</h2>
-    <label>
-      <span class="lbl">Тема</span>
-      <select value={$theme} on:change={onThemeChange}>
-        <option value="light">Светлая</option>
-        <option value="dark">Тёмная</option>
-        <option value="system">Как в системе</option>
-      </select>
-    </label>
-  </div>
-
-  <div class="card">
-    <h2>Воспроизведение</h2>
-    <label>
-      <span class="lbl">Режим перехода</span>
-      <select value={$player.playbackMode} on:change={onPlaybackMode}>
-        <option value="normal">Обычный (пауза между треками)</option>
-        <option value="gapless">Без пауз (gapless)</option>
-        <option value="crossfade">Кроссфейд</option>
-      </select>
-    </label>
-    {#if $player.playbackMode === 'crossfade'}
+<div class="sheet">
+  <section>
+    <h2><Icon name="settings" size={16} /> Интерфейс</h2>
+    <div class="grid2">
       <label>
-        <span class="lbl">Кроссфейд: {$player.crossfadeSeconds} с</span>
-        <input type="range" min="1" max="12" step="1" value={$player.crossfadeSeconds} on:input={onCrossfade} />
+        <span class="lbl">Тема</span>
+        <select value={$theme} on:change={onThemeChange}>
+          <option value="light">Светлая</option>
+          <option value="dark">Тёмная</option>
+          <option value="system">Как в системе</option>
+        </select>
       </label>
-    {/if}
-    <label>
-      <span class="lbl">ReplayGain (нормализация громкости)</span>
-      <select value={$player.replayGainMode} on:change={onReplayGain}>
-        <option value="off">Выключено</option>
-        <option value="track">По треку</option>
-        <option value="album">По альбому</option>
-      </select>
-    </label>
-  </div>
+    </div>
+  </section>
 
-  <div class="card">
-    <h2>Last.fm</h2>
+  <section>
+    <h2><Icon name="music" size={16} /> Воспроизведение</h2>
+    <div class="grid2">
+      <label>
+        <span class="lbl">Режим перехода</span>
+        <select value={$player.playbackMode} on:change={onPlaybackMode}>
+          <option value="normal">Обычный (пауза между треками)</option>
+          <option value="gapless">Без пауз (gapless)</option>
+          <option value="crossfade">Кроссфейд</option>
+        </select>
+      </label>
+      {#if $player.playbackMode === 'crossfade'}
+        <label>
+          <span class="lbl">Кроссфейд: {$player.crossfadeSeconds} с</span>
+          <input type="range" min="1" max="12" step="1" value={$player.crossfadeSeconds} on:input={onCrossfade} />
+        </label>
+      {/if}
+      <label>
+        <span class="lbl">ReplayGain (нормализация громкости)</span>
+        <select value={$player.replayGainMode} on:change={onReplayGain}>
+          <option value="off">Выключено</option>
+          <option value="track">По треку</option>
+          <option value="album">По альбому</option>
+        </select>
+      </label>
+      <label class="check">
+        <input
+          type="checkbox"
+          checked={$player.autoPlaySimilar}
+          on:change={(e) => engine.setAutoPlaySimilar(e.currentTarget.checked)}
+        />
+        <span>
+          <span class="lbl big">Продолжать похожим</span>
+          <span class="hint muted">Когда альбом или плейлист закончится — плавно перейти в волну с похожими треками.</span>
+        </span>
+      </label>
+    </div>
+  </section>
+
+  <section>
+    <h2><Icon name="cast" size={16} /> Last.fm</h2>
     {#if !lastfm.enabled}
       <p class="muted">
         Скробблинг не настроен на сервере. Задайте <code>LASTFM_API_KEY</code> и
@@ -167,17 +181,20 @@
       <p class="muted">Подключите аккаунт, чтобы отправлять скроблы.</p>
       <div><button class="primary" on:click={connectLastfm}>Подключить Last.fm</button></div>
     {/if}
-  </div>
+  </section>
 </div>
 
 <style>
+  /* Full-bleed hero strip instead of a floating island. */
   .hero {
     display: flex;
     gap: var(--space-4);
     align-items: center;
-    max-width: 640px;
-    margin-bottom: var(--space-4);
-    background: var(--bg-elevated);
+    padding: var(--space-5);
+    margin: calc(-1 * var(--space-4)) 0 var(--space-5);
+    border-radius: var(--radius-md);
+    background: linear-gradient(135deg, color-mix(in srgb, var(--accent) 18%, var(--bg-elevated)), var(--bg-elevated));
+    border: 1px solid var(--border);
     box-shadow: var(--shadow-1);
   }
   .whoinfo {
@@ -185,10 +202,12 @@
     flex-direction: column;
     gap: var(--space-1);
     min-width: 0;
+    flex: 1;
   }
   .uname {
-    font-size: var(--fs-lg);
+    font-size: var(--fs-xl);
     font-weight: var(--weight-semibold);
+    line-height: var(--leading-tight);
   }
   .badge {
     align-self: flex-start;
@@ -209,29 +228,50 @@
     gap: var(--space-2);
     margin-top: var(--space-2);
     flex-wrap: wrap;
+    align-items: center;
   }
-  .avbtns .out {
-    margin-left: auto;
+  .histlink {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.35rem;
+    font-size: var(--fs-sm);
+  }
+  .out {
+    flex: 0 0 auto;
     color: var(--danger);
+    align-self: flex-start;
   }
-  .cards {
+
+  /* One continuous sheet with section separators — no more card islands. */
+  .sheet {
+    max-width: 860px;
+    background: var(--bg-elevated);
+    border: 1px solid var(--border);
+    border-radius: var(--radius-md);
+    box-shadow: var(--shadow-1);
+    overflow: hidden;
+  }
+  .sheet section {
+    padding: var(--space-5);
+  }
+  .sheet section + section {
+    border-top: 1px solid var(--border);
+  }
+  .sheet h2 {
+    display: flex;
+    align-items: center;
+    gap: var(--space-2);
+    font-size: var(--fs-base);
+    margin: 0 0 var(--space-4);
+    color: var(--text-primary);
+  }
+  .grid2 {
     display: grid;
-    grid-template-columns: repeat(auto-fit, minmax(300px, 440px));
-    gap: var(--space-4);
+    grid-template-columns: repeat(auto-fit, minmax(280px, 1fr));
+    gap: var(--space-4) var(--space-6);
     align-items: start;
   }
-  .card {
-    display: flex;
-    flex-direction: column;
-    gap: var(--space-3);
-    background: var(--bg-elevated);
-    box-shadow: var(--shadow-1);
-  }
-  .card h2 {
-    margin: 0;
-    font-size: var(--fs-base);
-  }
-  label {
+  label:not(.check) {
     display: flex;
     flex-direction: column;
     gap: 0.3rem;
@@ -240,11 +280,42 @@
     font-size: var(--fs-sm);
     color: var(--text-secondary);
   }
+  .lbl.big {
+    color: var(--text-primary);
+    font-weight: var(--weight-semibold);
+    display: block;
+  }
+  label.check {
+    display: flex;
+    gap: var(--space-3);
+    align-items: flex-start;
+    cursor: pointer;
+  }
+  label.check input {
+    margin-top: 0.2rem;
+    width: 1.1rem;
+    height: 1.1rem;
+  }
+  .hint {
+    display: block;
+    font-size: var(--fs-xs);
+    margin-top: 0.15rem;
+    max-width: 420px;
+  }
   .lfmstate.on {
     display: flex;
     align-items: center;
     gap: 0.4rem;
     color: var(--success);
-    margin: 0;
+    margin: 0 0 var(--space-3);
+  }
+  @media (max-width: 640px) {
+    .hero {
+      flex-direction: column;
+      align-items: flex-start;
+    }
+    .out {
+      align-self: flex-end;
+    }
   }
 </style>

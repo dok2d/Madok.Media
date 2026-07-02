@@ -24,12 +24,17 @@ type RadioStation struct {
 	Name      string    `json:"name"`
 	StreamURL string    `json:"stream_url"`
 	CreatedAt time.Time `json:"created_at"`
+	Favorite  bool      `json:"favorite"`
 }
 
-// listRadio returns the shared station list (available to every user).
+// listRadio returns the shared station list; the caller's favorites first.
 func (s *Store) listRadio(w http.ResponseWriter, r *http.Request) {
 	rows, err := s.pool.Query(r.Context(),
-		`SELECT id, name, stream_url, created_at FROM radio_stations ORDER BY created_at`)
+		`SELECT rs.id, rs.name, rs.stream_url, rs.created_at,
+		        (rf.station_id IS NOT NULL) AS favorite
+		 FROM radio_stations rs
+		 LEFT JOIN radio_favorites rf ON rf.station_id = rs.id AND rf.user_id = $1
+		 ORDER BY favorite DESC, rs.created_at`, userID(r))
 	if err != nil {
 		writeErr(w, http.StatusInternalServerError, "db_error", err.Error())
 		return
@@ -38,13 +43,36 @@ func (s *Store) listRadio(w http.ResponseWriter, r *http.Request) {
 	out := []RadioStation{}
 	for rows.Next() {
 		var st RadioStation
-		if err := rows.Scan(&st.ID, &st.Name, &st.StreamURL, &st.CreatedAt); err != nil {
+		if err := rows.Scan(&st.ID, &st.Name, &st.StreamURL, &st.CreatedAt, &st.Favorite); err != nil {
 			writeErr(w, http.StatusInternalServerError, "db_error", err.Error())
 			return
 		}
 		out = append(out, st)
 	}
 	writeJSON(w, http.StatusOK, map[string]interface{}{"data": out})
+}
+
+// favoriteRadio / unfavoriteRadio toggle the caller's per-user star.
+func (s *Store) favoriteRadio(w http.ResponseWriter, r *http.Request) {
+	_, err := s.pool.Exec(r.Context(),
+		`INSERT INTO radio_favorites (user_id, station_id) VALUES ($1, $2) ON CONFLICT DO NOTHING`,
+		userID(r), chi.URLParam(r, "id"))
+	if err != nil {
+		writeErr(w, http.StatusInternalServerError, "db_error", err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]string{"status": "ok"})
+}
+
+func (s *Store) unfavoriteRadio(w http.ResponseWriter, r *http.Request) {
+	_, err := s.pool.Exec(r.Context(),
+		`DELETE FROM radio_favorites WHERE user_id = $1 AND station_id = $2`,
+		userID(r), chi.URLParam(r, "id"))
+	if err != nil {
+		writeErr(w, http.StatusInternalServerError, "db_error", err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]string{"status": "ok"})
 }
 
 // addRadio lets any authenticated user add a station to the shared list.

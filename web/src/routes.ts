@@ -28,6 +28,7 @@ import ContainerView from './routes/ContainerView.svelte';
 import ItemDetail from './routes/ItemDetail.svelte';
 import Search from './routes/Search.svelte';
 import Favorites from './routes/Favorites.svelte';
+import History from './routes/History.svelte';
 import Dislikes from './routes/Dislikes.svelte';
 import Playlists from './routes/Playlists.svelte';
 import SmartBuilder from './routes/SmartBuilder.svelte';
@@ -73,6 +74,7 @@ export const routes: Record<string, ComponentType> = {
   '/video/items/:id': ItemDetail,
   '/search': Search,
   '/favorites/tracks': Favorites,
+  '/history': History,
   '/dislikes/tracks': Dislikes,
   '/playlists': Playlists,
   '/playlists/new-smart': SmartBuilder,

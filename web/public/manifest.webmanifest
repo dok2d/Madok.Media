@@ -1,0 +1,13 @@
+{
+  "name": "Madok.Media",
+  "short_name": "Madok",
+  "description": "Домашний медиасервер: музыка, видео, подкасты, радио",
+  "start_url": "/",
+  "display": "standalone",
+  "background_color": "#121316",
+  "theme_color": "#121316",
+  "icons": [
+    { "src": "/icon.svg", "sizes": "any", "type": "image/svg+xml", "purpose": "any" },
+    { "src": "/icon-maskable.svg", "sizes": "any", "type": "image/svg+xml", "purpose": "maskable" }
+  ]
+}

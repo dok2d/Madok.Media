@@ -10,11 +10,32 @@
   import { fmtDuration } from './format';
   import Menu from './Menu.svelte';
   import Icon from './Icon.svelte';
+  import Modal from './Modal.svelte';
+  import { api } from '../api/client';
+  import { promptModal, confirmModal } from './modal';
 
   // mini: compact one-line bar for mobile; clicking it dispatches 'expand'.
   export let mini = false;
   const dispatch = createEventDispatcher<{ expand: void }>();
   let showEq = false;
+  // Lyrics panel: fetched lazily for the current track.
+  let showLyrics = false;
+  let lyricsText = '';
+  let lyricsLoading = false;
+  async function openLyrics() {
+    if (!track) return;
+    showLyrics = true;
+    lyricsLoading = true;
+    lyricsText = '';
+    try {
+      const r = await api.get<{ lyrics: string }>(`/tracks/${track.id}/lyrics`);
+      lyricsText = r.lyrics ?? '';
+    } catch {
+      lyricsText = '';
+    } finally {
+      lyricsLoading = false;
+    }
+  }
   let showOrder = false; // play-order popover
   let showSleep = false; // sleep-timer popover
 
@@ -79,13 +100,36 @@
     'Высокие+': [0, 0, 0, 0, 0, 1, 3, 5, 6, 7],
     Вокал: [-2, -1, 0, 2, 4, 4, 3, 1, 0, -1],
   };
+  // User presets live in localStorage next to the built-in ones.
+  let userPresets: Record<string, number[]> = (() => {
+    try {
+      return JSON.parse(localStorage.getItem('eqUserPresets') ?? '{}');
+    } catch {
+      return {};
+    }
+  })();
+  $: allPresets = { ...eqPresets, ...userPresets } as Record<string, number[]>;
   function onPreset(e: Event) {
     const name = (e.target as HTMLSelectElement).value;
-    if (eqPresets[name]) engine.setEq(eqPresets[name]);
+    if (allPresets[name]) engine.setEq(allPresets[name]);
+  }
+  async function saveUserPreset() {
+    const name = await promptModal('Название пресета:');
+    if (!name?.trim()) return;
+    userPresets = { ...userPresets, [name.trim()]: [...$player.equalizer] };
+    localStorage.setItem('eqUserPresets', JSON.stringify(userPresets));
+  }
+  async function deleteUserPreset() {
+    if (!currentPreset || !(currentPreset in userPresets)) return;
+    if (!(await confirmModal(`Удалить пресет «${currentPreset}»?`, { ok: 'Удалить', danger: true }))) return;
+    const next = { ...userPresets };
+    delete next[currentPreset];
+    userPresets = next;
+    localStorage.setItem('eqUserPresets', JSON.stringify(userPresets));
   }
   // Reflect the current bands against known presets (else "—" custom).
   $: currentPreset =
-    Object.entries(eqPresets).find(([, v]) =>
+    Object.entries(allPresets).find(([, v]) =>
       v.every((g, i) => g === $player.equalizer[i]),
     )?.[0] ?? '';
 
@@ -263,6 +307,9 @@
   </div>
 
   <div class="right">
+    {#if track && !$player.radio}
+      <button class="icon" title="Текст песни" on:click={openLyrics}><Icon name="text" /></button>
+    {/if}
     <button class="icon" class:on={showEq} title="Эквалайзер" on:click={() => (showEq = !showEq)}
       ><Icon name="sliders" /></button
     >
@@ -290,7 +337,20 @@
         <select value={currentPreset} on:change={onPreset}>
           <option value="" disabled>— своё —</option>
           {#each Object.keys(eqPresets) as name}<option value={name}>{name}</option>{/each}
+          {#if Object.keys(userPresets).length}
+            <optgroup label="Мои">
+              {#each Object.keys(userPresets) as name}<option value={name}>{name}</option>{/each}
+            </optgroup>
+          {/if}
         </select>
+        <button class="icon" title="Сохранить текущие настройки как пресет" on:click={saveUserPreset}
+          ><Icon name="plus" size={14} /></button
+        >
+        {#if currentPreset && currentPreset in userPresets}
+          <button class="icon" title="Удалить пресет" on:click={deleteUserPreset}
+            ><Icon name="trash" size={14} /></button
+          >
+        {/if}
       </label>
       <div class="bands">
         {#each EQ_BANDS as band, i}
@@ -314,6 +374,18 @@
   {/if}
   {/if}
 </footer>
+
+{#if showLyrics}
+  <Modal title={`Текст — ${track?.title ?? ''}`} width="560px" on:close={() => (showLyrics = false)}>
+    {#if lyricsLoading}
+      <p class="muted">Загрузка…</p>
+    {:else if lyricsText}
+      <pre class="lyrics">{lyricsText}</pre>
+    {:else}
+      <p class="muted">В тегах файла нет текста песни.</p>
+    {/if}
+  </Modal>
+{/if}
 
 <style>
   .player {
@@ -418,6 +490,15 @@
   }
   .npalbum {
     font-style: italic;
+  }
+  .lyrics {
+    white-space: pre-wrap;
+    font-family: inherit;
+    font-size: var(--fs-base);
+    line-height: 1.7;
+    margin: 0;
+    max-height: 60vh;
+    overflow-y: auto;
   }
   .wavebadge {
     display: inline-flex;

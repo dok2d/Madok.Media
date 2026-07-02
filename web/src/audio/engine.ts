@@ -406,6 +406,17 @@ class AudioEngine {
     await this.loadActive(true);
   }
 
+  // startSimilarFlow switches into wave mode seeded by the just-finished queue:
+  // its tracks are excluded, the mood follows the last track's BPM.
+  private async startSimilarFlow(): Promise<void> {
+    const s = get(player);
+    const last = s.queue[s.queue.length - 1] ?? null;
+    const bpm = last?.bpm ?? null;
+    const mood: 'calm' | 'work' | 'drive' = bpm == null ? 'work' : bpm < 100 ? 'calm' : bpm < 125 ? 'work' : 'drive';
+    player.update((st) => ({ ...st, wave: { mood } }));
+    await this.waveAdvance(1);
+  }
+
   // waveCompletion measures how much of the current track was heard (0..1).
   private waveCompletion(): number {
     const s = get(player);
@@ -691,6 +702,12 @@ class AudioEngine {
     }
     const i = nextIndex(s.activeIndex, s.queue.length, s.repeatMode === 'track' ? 'queue' : s.repeatMode);
     if (i < 0) {
+      // Album/playlist finished. Optionally flow into the wave seeded by the
+      // last track (mood inferred from its BPM) instead of stopping.
+      if (s.autoPlaySimilar && !s.radio) {
+        await this.startSimilarFlow();
+        return;
+      }
       this.pause();
       return;
     }
@@ -757,6 +774,12 @@ class AudioEngine {
     if (this.forwardIfFollower('setReplayGainMode', [mode])) return;
     player.update((s) => ({ ...s, replayGainMode: mode }));
     this.applyReplayGain();
+    persistSettings(get(player));
+  }
+
+  setAutoPlaySimilar(on: boolean): void {
+    if (this.forwardIfFollower('setAutoPlaySimilar', [on])) return;
+    player.update((s) => ({ ...s, autoPlaySimilar: on }));
     persistSettings(get(player));
   }
 
@@ -913,6 +936,19 @@ class AudioEngine {
     this.prefetched = -1;
     this.lastResumeQueue = null; // force the next resume PUT to carry the new index
     player.update((s) => ({ ...s, position: 0 }));
+    // Long tracks (audiobooks / podcast episodes) auto-resume where the user
+    // left off — the per-track position comes from listening history.
+    const dur = t.duration_seconds ?? 0;
+    if (dur > 600 && this.pendingSeek === 0) {
+      try {
+        const r = await api.get<{ position_seconds: number }>(`/tracks/${t.id}/last-position`);
+        if (my !== this.loadSeq) return; // superseded while fetching
+        const pos = r.position_seconds ?? 0;
+        if (pos > 60 && pos < dur - 30) this.pendingSeek = pos;
+      } catch {
+        /* best-effort */
+      }
+    }
     if (autoplay) await this.play();
   }
 

@@ -3,6 +3,7 @@ package history
 import (
 	"encoding/json"
 	"net/http"
+	"strconv"
 
 	"github.com/dok/madok-media/internal/auth"
 	"github.com/go-chi/chi/v5"
@@ -38,6 +39,8 @@ func (s *Store) Routes(r chi.Router) {
 	r.Post("/api/v1/users/me/resume/video/{type}/{id}", s.handlePutVideoResume)
 	r.Post("/api/v1/episodes/{id}/watched", s.handleWatched)
 	r.Post("/api/v1/items/{id}/watched", s.handleWatchedItem)
+	r.Get("/api/v1/users/me/history", s.handleHistory)
+	r.Get("/api/v1/tracks/{id}/last-position", s.handleLastPosition)
 }
 
 func (s *Store) handleStart(w http.ResponseWriter, r *http.Request) {
@@ -181,4 +184,27 @@ func (s *Store) handleWatchedItem(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]string{"status": "watched"})
+}
+
+func (s *Store) handleHistory(w http.ResponseWriter, r *http.Request) {
+	limit, _ := strconv.Atoi(r.URL.Query().Get("limit"))
+	if limit <= 0 || limit > 200 {
+		limit = 100
+	}
+	offset, _ := strconv.Atoi(r.URL.Query().Get("offset"))
+	out, err := s.listHistory(r.Context(), uid(r), limit, offset)
+	if err != nil {
+		writeErr(w, http.StatusInternalServerError, "db_error", err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]interface{}{"data": out})
+}
+
+func (s *Store) handleLastPosition(w http.ResponseWriter, r *http.Request) {
+	pos, err := s.lastPosition(r.Context(), uid(r), chi.URLParam(r, "id"))
+	if err != nil {
+		writeErr(w, http.StatusInternalServerError, "db_error", err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]float64{"position_seconds": pos})
 }

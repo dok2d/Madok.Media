@@ -50,6 +50,16 @@
     await load();
   }
 
+  async function toggleFavorite(st: RadioStation) {
+    try {
+      if (st.favorite) await api.del(`/radio/${st.id}/favorite`);
+      else await api.post(`/radio/${st.id}/favorite`);
+      await load(); // backend re-sorts favorites first
+    } catch {
+      /* ignore */
+    }
+  }
+
   let editing: RadioStation | null = null;
   async function saveEdit(e: CustomEvent<Record<string, string | number>>) {
     if (!editing) return;
@@ -94,6 +104,12 @@
             <span class="ico"><Icon name={nowUrl === st.stream_url ? 'play' : 'radio'} size={16} /></span>
             <span class="nm">{st.name}</span>
           </button>
+          <button
+            class="del star"
+            class:on={st.favorite}
+            title={st.favorite ? 'Убрать из избранного' : 'В избранное'}
+            on:click={() => toggleFavorite(st)}><Icon name="star" size={15} /></button
+          >
           {#if isAdmin}
             <button class="del" title="Редактировать" on:click={() => (editing = st)}><Icon name="edit" size={15} /></button>
             <button class="del" title="Удалить" on:click={() => remove(st)}><Icon name="trash" size={15} /></button>
@@ -189,5 +205,14 @@
   }
   .del:hover {
     color: var(--danger);
+  }
+  .star.on {
+    color: var(--warning);
+  }
+  .star.on :global(svg) {
+    fill: currentColor;
+  }
+  .star:hover {
+    color: var(--warning);
   }
 </style>

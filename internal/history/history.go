@@ -177,3 +177,63 @@ func (s *Store) markWatched(ctx context.Context, uid, episodeID string, pos floa
 		uid, episodeID, pos)
 	return err
 }
+
+// ── Listening history page + long-track resume ─────────────────────
+
+// HistoryEntry is one listening event with its track denormalized for the UI.
+type HistoryEntry struct {
+	StartedAt     time.Time `json:"started_at"`
+	PlayedSeconds float64   `json:"played_seconds"`
+	Completed     bool      `json:"completed"`
+	ContextType   *string   `json:"context_type,omitempty"`
+	TrackID       string    `json:"track_id"`
+	Title         string    `json:"title"`
+	ArtistID      *string   `json:"artist_id,omitempty"`
+	ArtistName    *string   `json:"artist_name,omitempty"`
+	AlbumID       *string   `json:"album_id,omitempty"`
+	Duration      *float64  `json:"duration_seconds,omitempty"`
+}
+
+func (s *Store) listHistory(ctx context.Context, uid string, limit, offset int) ([]HistoryEntry, error) {
+	rows, err := s.pool.Query(ctx, `
+		SELECT le.started_at, le.played_seconds, le.completed, le.context_type,
+		       t.id, t.title, t.artist_id, ar.name, t.album_id, t.duration_seconds
+		FROM listening_events le
+		JOIN tracks t ON t.id = le.track_id
+		LEFT JOIN artists ar ON ar.id = t.artist_id
+		WHERE le.user_id = $1 AND le.played_seconds >= 10
+		ORDER BY le.started_at DESC
+		LIMIT $2 OFFSET $3`, uid, limit, offset)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := []HistoryEntry{}
+	for rows.Next() {
+		var e HistoryEntry
+		if err := rows.Scan(&e.StartedAt, &e.PlayedSeconds, &e.Completed, &e.ContextType,
+			&e.TrackID, &e.Title, &e.ArtistID, &e.ArtistName, &e.AlbumID, &e.Duration); err != nil {
+			return nil, err
+		}
+		out = append(out, e)
+	}
+	return out, rows.Err()
+}
+
+// lastPosition returns where the user left off in a track: the newest
+// non-completed event with meaningful progress. Used to auto-resume long
+// tracks (audiobooks / podcasts); returns 0 when there is nothing to resume.
+func (s *Store) lastPosition(ctx context.Context, uid, trackID string) (float64, error) {
+	var pos float64
+	err := s.pool.QueryRow(ctx, `
+		SELECT played_seconds FROM listening_events
+		WHERE user_id = $1 AND track_id = $2 AND started_at > now() - interval '180 days'
+		ORDER BY started_at DESC LIMIT 1`, uid, trackID).Scan(&pos)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return 0, nil
+	}
+	if err != nil {
+		return 0, err
+	}
+	return pos, nil
+}

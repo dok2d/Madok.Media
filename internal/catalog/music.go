@@ -89,6 +89,71 @@ func (s *Store) listArtists(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, listResponse(out, total, p))
 }
 
+// trackLyrics returns the embedded lyrics of one track (extracted from tags at
+// scan time; empty string when the file has none).
+func (s *Store) trackLyrics(w http.ResponseWriter, r *http.Request) {
+	var lyrics *string
+	err := s.pool.QueryRow(r.Context(),
+		`SELECT lyrics FROM tracks WHERE id = $1 AND deleted_at IS NULL`,
+		chi.URLParam(r, "id")).Scan(&lyrics)
+	if err != nil {
+		writeErr(w, http.StatusNotFound, "not_found", "track not found")
+		return
+	}
+	out := ""
+	if lyrics != nil {
+		out = *lyrics
+	}
+	writeJSON(w, http.StatusOK, map[string]string{"lyrics": out})
+}
+
+// similarArtists ranks artists sharing this artist's genre profile, weighted by
+// how much of the library they cover (simple, fast, no listening data needed).
+func (s *Store) similarArtists(w http.ResponseWriter, r *http.Request) {
+	id := chi.URLParam(r, "id")
+	rows, err := s.pool.Query(r.Context(), `
+		WITH my_genres AS (
+			SELECT DISTINCT genre_id FROM tracks
+			WHERE artist_id = $1 AND genre_id IS NOT NULL AND deleted_at IS NULL
+		)
+		SELECT ar.id, ar.name, ar.has_image,
+			(SELECT al.id FROM albums al WHERE al.artist_id = ar.id ORDER BY al.year DESC NULLS LAST LIMIT 1),
+			count(*) AS score
+		FROM tracks t
+		JOIN artists ar ON ar.id = t.artist_id
+		WHERE t.genre_id IN (SELECT genre_id FROM my_genres)
+		  AND t.artist_id <> $1 AND t.deleted_at IS NULL AND t.section_id IS NULL
+		GROUP BY ar.id, ar.name, ar.has_image
+		ORDER BY score DESC
+		LIMIT 12`, id)
+	if err != nil {
+		writeErr(w, http.StatusInternalServerError, "db_error", err.Error())
+		return
+	}
+	defer rows.Close()
+	type simArtist struct {
+		ID           string  `json:"id"`
+		Name         string  `json:"name"`
+		HasImage     bool    `json:"has_image"`
+		CoverAlbumID *string `json:"cover_album_id,omitempty"`
+	}
+	out := []simArtist{}
+	for rows.Next() {
+		var a simArtist
+		var score int
+		if err := rows.Scan(&a.ID, &a.Name, &a.HasImage, &a.CoverAlbumID, &score); err != nil {
+			writeErr(w, http.StatusInternalServerError, "db_error", err.Error())
+			return
+		}
+		out = append(out, a)
+	}
+	if err := rows.Err(); err != nil {
+		writeErr(w, http.StatusInternalServerError, "db_error", err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]interface{}{"data": out})
+}
+
 func (s *Store) getArtist(w http.ResponseWriter, r *http.Request) {
 	id := chi.URLParam(r, "id")
 	ctx := r.Context()

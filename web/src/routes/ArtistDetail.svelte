@@ -13,6 +13,13 @@
   let artist: Artist | null = null;
   let albums: Album[] = [];
   let tracks: Track[] = [];
+  interface SimArtist {
+    id: string;
+    name: string;
+    has_image: boolean;
+    cover_album_id?: string;
+  }
+  let similar: SimArtist[] = [];
   let error = '';
   $: isAdmin = $user?.role === 'admin';
   let editing = false;
@@ -55,6 +62,13 @@
       artist = res.artist;
       albums = res.albums ?? [];
       tracks = res.tracks ?? [];
+      // Similar artists load independently — never block the page on them.
+      api
+        .get<{ data: SimArtist[] }>(`/artists/${id}/similar`)
+        .then((r) => {
+          if (id === loadedId) similar = r.data ?? [];
+        })
+        .catch(() => (similar = []));
     } catch (e) {
       error = (e as Error).message;
     }
@@ -104,6 +118,26 @@
   {#if tracks.length}
     <h2>Треки</h2>
     <TrackList {tracks} compact />
+
+{#if similar.length}
+  <h2>Похожие исполнители</h2>
+  <div class="simrow">
+    {#each similar as a (a.id)}
+      <a class="sim" href={'#/music/artists/' + a.id}>
+        <span class="simface">
+          {#if a.has_image}
+            <img src={`/api/v1/covers/${a.id}?size=256`} alt="" loading="lazy" />
+          {:else if a.cover_album_id}
+            <img src={`/api/v1/covers/${a.cover_album_id}?size=256`} alt="" loading="lazy" />
+          {:else}
+            <span class="simletter">{a.name.charAt(0).toUpperCase()}</span>
+          {/if}
+        </span>
+        <span class="simname">{a.name}</span>
+      </a>
+    {/each}
+  </div>
+{/if}
   {/if}
 {/if}
 
@@ -152,5 +186,52 @@
   .art.portrait {
     border-radius: var(--radius-pill);
     box-shadow: var(--shadow-1);
+  }
+  .simrow {
+    display: flex;
+    gap: var(--space-4);
+    overflow-x: auto;
+    padding-bottom: var(--space-2);
+  }
+  .sim {
+    flex: 0 0 auto;
+    width: 96px;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    text-align: center;
+    color: var(--text-primary);
+    text-decoration: none;
+  }
+  .simface {
+    width: 80px;
+    height: 80px;
+    border-radius: var(--radius-pill);
+    overflow: hidden;
+    background: var(--bg-secondary);
+    display: grid;
+    place-items: center;
+    box-shadow: var(--shadow-1);
+  }
+  .simface img {
+    width: 100%;
+    height: 100%;
+    object-fit: cover;
+  }
+  .simletter {
+    font-size: var(--fs-lg);
+    font-weight: var(--weight-bold);
+    color: var(--text-secondary);
+  }
+  .simname {
+    margin-top: 0.35rem;
+    font-size: var(--fs-xs);
+    max-width: 100%;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .sim:hover .simname {
+    color: var(--accent);
   }
 </style>

@@ -18,6 +18,7 @@ func userID(r *http.Request) string {
 func (s *Store) Routes(r chi.Router) {
 	r.Get("/api/v1/artists", s.listArtists)
 	r.Get("/api/v1/artists/{id}", s.getArtist)
+	r.Get("/api/v1/artists/{id}/similar", s.similarArtists)
 	r.Get("/api/v1/albums", s.listAlbums)
 	r.Get("/api/v1/albums/{id}", s.getAlbum)
 	r.Get("/api/v1/tracks", s.listTracks)
@@ -48,10 +49,13 @@ func (s *Store) Routes(r chi.Router) {
 	r.Get("/api/v1/search/suggest", s.suggest)
 
 	r.Get("/api/v1/music/home", s.musicHome)
+	r.Get("/api/v1/tracks/{id}/lyrics", s.trackLyrics)
 	r.Post("/api/v1/wave/next", s.waveNext)
 	r.Get("/api/v1/music/wrapped", s.getWrapped)
 	r.Post("/api/v1/music/wrapped/save", s.saveWrapped)
 	r.Get("/api/v1/radio", s.listRadio)
+	r.Post("/api/v1/radio/{id}/favorite", s.favoriteRadio)
+	r.Delete("/api/v1/radio/{id}/favorite", s.unfavoriteRadio)
 	r.Get("/api/v1/radio/{id}/now-playing", s.radioNowPlaying)
 	r.Get("/api/v1/sections", s.listSections)
 	r.Get("/api/v1/sections/{id}", s.getSection)

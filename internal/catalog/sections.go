@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"path"
 	"strings"
+	"time"
 
 	"github.com/go-chi/chi/v5"
 )
@@ -24,6 +25,9 @@ type Section struct {
 	ShowOnHome  bool   `json:"show_on_home"`
 	Position    int    `json:"position"`
 	ItemCount   int    `json:"item_count"`
+	// LatestAdded: newest item timestamp — the frontend shows a "new" badge
+	// when it is later than the user's last visit to the section.
+	LatestAdded *time.Time `json:"latest_added,omitempty"`
 }
 
 // ── Public reads ───────────────────────────────────────────────────
@@ -42,7 +46,12 @@ func (s *Store) listSections(w http.ResponseWriter, r *http.Request) {
 		            WHEN se.domain = 'music' AND se.content_type <> 'clips'
 		                 THEN (SELECT count(*) FROM tracks t WHERE t.section_id = se.id AND t.deleted_at IS NULL)
 		            ELSE (SELECT count(*) FROM video_item vi WHERE vi.section_id = se.id AND vi.deleted_at IS NULL)
-		       END AS item_count
+		       END AS item_count,
+		       CASE
+		            WHEN se.domain = 'music' AND se.content_type <> 'clips'
+		                 THEN (SELECT max(created_at) FROM tracks t WHERE t.section_id = se.id AND t.deleted_at IS NULL)
+		            ELSE (SELECT max(created_at) FROM video_item vi WHERE vi.section_id = se.id AND vi.deleted_at IS NULL)
+		       END AS latest_added
 		FROM sections se
 		WHERE se.domain = $1
 		ORDER BY se.position, se.name`, domain)
@@ -55,7 +64,7 @@ func (s *Store) listSections(w http.ResponseWriter, r *http.Request) {
 	for rows.Next() {
 		var se Section
 		if err := rows.Scan(&se.ID, &se.Name, &se.Domain, &se.Parser, &se.DisplayType, &se.ContentType,
-			&se.AutoAdvance, &se.Shuffle, &se.IsBuiltin, &se.ShowOnHome, &se.Position, &se.ItemCount); err != nil {
+			&se.AutoAdvance, &se.Shuffle, &se.IsBuiltin, &se.ShowOnHome, &se.Position, &se.ItemCount, &se.LatestAdded); err != nil {
 			writeErr(w, http.StatusInternalServerError, "db_error", err.Error())
 			return
 		}
