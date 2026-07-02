@@ -158,6 +158,7 @@
   <a href="#/admin/scanner">Сканер</a>
   <a href="#/admin/sections">Разделы</a>
   <a href="#/admin/unidentified">Не опознано</a>
+  <a href="#/admin/duplicates">Дубликаты</a>
 </nav>
 
 {#if error}<p class="err">{error}</p>{/if}

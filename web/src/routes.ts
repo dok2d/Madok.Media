@@ -39,6 +39,7 @@ import AdminInvites from './routes/AdminInvites.svelte';
 import AdminScanner from './routes/AdminScanner.svelte';
 import AdminSections from './routes/AdminSections.svelte';
 import AdminUnidentified from './routes/AdminUnidentified.svelte';
+import AdminDuplicates from './routes/AdminDuplicates.svelte';
 import NotFound from './routes/NotFound.svelte';
 
 export const routes: Record<string, ComponentType> = {
@@ -83,5 +84,6 @@ export const routes: Record<string, ComponentType> = {
   '/admin/scanner': AdminScanner,
   '/admin/sections': AdminSections,
   '/admin/unidentified': AdminUnidentified,
+  '/admin/duplicates': AdminDuplicates,
   '*': NotFound,
 };

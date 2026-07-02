@@ -12,6 +12,8 @@ import (
 // AdminRoutes registers admin-only catalog editing/deletion endpoints. The caller
 // wraps them with RequireAuth + RequireAdmin.
 func (s *Store) AdminRoutes(r chi.Router) {
+	r.Get("/api/v1/admin/duplicates", s.adminDuplicates)
+	r.Post("/api/v1/admin/duplicates/cleanup", s.adminDuplicatesCleanup)
 	r.Put("/api/v1/admin/tracks/{id}", s.adminEditTrack)
 	r.Delete("/api/v1/admin/tracks/{id}", s.adminDeleteTrack)
 	r.Get("/api/v1/admin/tracks/{id}/info", s.adminTrackInfo)
