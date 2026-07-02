@@ -6,6 +6,7 @@
   import { audioTracksOf, collectAudioTracks } from '../lib/medianode';
   import { engine } from '../audio/engine';
   import Icon from '../lib/Icon.svelte';
+  import Crumbs from '../lib/Crumbs.svelte';
 
   export let params: { id?: string } = {};
 
@@ -61,20 +62,17 @@
 
 {#if error}<p class="err">{error}</p>{/if}
 {#if content}
-  <h1>{content.title}</h1>
-
   {#if drillStack.length}
-    <nav class="trail">
-      <button class="link" on:click={() => popTo(0)}><Icon name="arrow-left" size={14} /> Все папки</button>
-      {#each drillStack as g, i (g.title + i)}
-        <span class="tsep"><Icon name="chevron-right" size={12} /></span>
-        {#if i < drillStack.length - 1}
-          <button class="link" on:click={() => popTo(i + 1)}>{g.title}</button>
-        {:else}
-          <span class="tcur">{g.title}</span>
-        {/if}
-      {/each}
-    </nav>
+    <Crumbs
+      items={[
+        { title: content.title, onClick: () => popTo(0) },
+        ...drillStack.slice(0, -1).map((g, i) => ({ title: g.title, onClick: () => popTo(i + 1) })),
+      ]}
+      current={drillStack[drillStack.length - 1].title}
+    />
+    <h1>{drillStack[drillStack.length - 1].title}</h1>
+  {:else}
+    <h1>{content.title}</h1>
   {/if}
 
   {#if level.groups.length === 0 && level.leaves.length === 0}
@@ -103,35 +101,9 @@
   .muted {
     color: var(--text-secondary);
   }
-  .trail {
-    display: flex;
-    align-items: center;
-    gap: 0.35rem;
-    flex-wrap: wrap;
-    margin-bottom: var(--space-2);
-  }
-  .trail .tsep {
-    color: var(--text-secondary);
-    display: inline-flex;
-    opacity: 0.7;
-  }
-  .trail .tcur {
-    font-weight: var(--weight-semibold);
-  }
   .actions {
     display: flex;
     gap: 0.5rem;
     margin: 0.5rem 0 1rem;
-  }
-  .link {
-    background: none;
-    border: none;
-    color: var(--text-secondary);
-    cursor: pointer;
-    padding: 0;
-    margin-bottom: 0.5rem;
-  }
-  .link:hover {
-    color: var(--accent);
   }
 </style>

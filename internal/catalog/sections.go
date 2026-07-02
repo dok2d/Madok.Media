@@ -158,6 +158,7 @@ func (s *Store) groupTrackNodes(ctx context.Context, sectionID string, tracks []
 	}
 	groups = []MediaNode{}
 	loose = []MediaNode{}
+	asCard := basesAsCards(bases)
 	idx := map[string]int{}               // group title → index in groups
 	subIdx := map[string]map[string]int{} // group title → subgroup title → index
 	cover := func(t Track) string {
@@ -167,7 +168,7 @@ func (s *Store) groupTrackNodes(ctx context.Context, sectionID string, tracks []
 		return ""
 	}
 	for _, t := range tracks {
-		name, sub := groupSegmentsForPath(paths[t.ID], bases)
+		name, sub := groupSegmentsForPath(paths[t.ID], bases, asCard)
 		leaf := trackNode(t)
 		if name == "" {
 			loose = append(loose, leaf)
@@ -246,28 +247,65 @@ func (s *Store) trackPaths(ctx context.Context, sectionID string) (map[string]st
 	return out, nil
 }
 
-// groupNameForPath returns the name of the folder that directly contains the
-// file (its immediate parent directory). This groups one card per audio folder
-// (audiobook/podcast) regardless of whether the admin assigned the PARENT
-// collection folder or each book's own folder to the section — the previous
-// "first segment below the base" rule produced a flat mess ("каша") when the
-// book folder itself was the assigned base. Returns "" only for a file not under
-// any assigned base (defensive; shouldn't happen for a section's own tracks).
+// groupNameForPath returns the group (card) title for one file. This groups
+// one card per audio folder (audiobook/podcast) regardless of whether the
+// admin assigned the PARENT collection folder or each book's own folder to
+// the section. Returns "" only for a file not under any assigned base
+// (defensive; shouldn't happen for a section's own tracks).
 func groupNameForPath(p string, bases []string) string {
-	g, _ := groupSegmentsForPath(p, bases)
+	g, _ := groupSegmentsForPath(p, bases, basesAsCards(bases))
 	return g
 }
 
+// basesAsCards decides, per assigned dir, whether the dir itself is one
+// content folder — a podcast/audiobook that should be a single card — or a
+// collection whose SUBfolders are the cards. Assigning each podcast's own
+// folder is a natural workflow in the scanner tree, and grouping such a base
+// by its first path segment used to surface season dirs at the top level,
+// mixed in with other podcasts' names.
+//
+//   - a base nested inside another assigned base was assigned deliberately →
+//     it is a card of its own;
+//   - several unrelated bases (no ancestor/descendant relations) → the admin
+//     assigned content folders one by one → each is a card;
+//   - a base that CONTAINS other assigned bases, or a single assigned base,
+//     is a collection → its subfolders become the cards (unchanged behavior).
+func basesAsCards(bases []string) map[string]bool {
+	m := map[string]bool{}
+	for _, b := range bases {
+		var hasAnc, hasDesc bool
+		for _, o := range bases {
+			if o == b {
+				continue
+			}
+			if strings.HasPrefix(b, o+"/") {
+				hasAnc = true
+			}
+			if strings.HasPrefix(o, b+"/") {
+				hasDesc = true
+			}
+		}
+		m[b] = hasAnc || (len(bases) > 1 && !hasDesc)
+	}
+	return m
+}
+
 // groupSegmentsForPath maps a track path to its (group, subgroup) titles
-// relative to the section's assigned dirs:
+// relative to the section's assigned dirs. For a collection base:
 //
 //	base/file.mp3                → (base folder name, "")   — flat assignment
 //	base/Podcast/ep.mp3          → ("Podcast", "")
 //	base/Podcast/Season 1/e.mp3  → ("Podcast", "Season 1")  — deeper levels fold into the subgroup
 //
-// Grouping by the FIRST segment under the base (not the file's immediate
-// folder) keeps every podcast's season directories inside that podcast.
-func groupSegmentsForPath(p string, bases []string) (group, sub string) {
+// For a base that is itself a card (see basesAsCards):
+//
+//	base/ep.mp3                  → (base folder name, "")
+//	base/Season 1/e.mp3          → (base folder name, "Season 1")
+//
+// Grouping by the FIRST segment under a collection base (not the file's
+// immediate folder) keeps every podcast's season directories inside that
+// podcast.
+func groupSegmentsForPath(p string, bases []string, asCard map[string]bool) (group, sub string) {
 	p = path.Clean(strings.ReplaceAll(p, "\\", "/"))
 	for _, b := range bases {
 		if p == b {
@@ -277,6 +315,12 @@ func groupSegmentsForPath(p string, bases []string) (group, sub string) {
 			continue
 		}
 		segs := strings.Split(strings.TrimPrefix(p, b+"/"), "/")
+		if asCard[b] {
+			if len(segs) == 1 {
+				return path.Base(b), ""
+			}
+			return path.Base(b), segs[0]
+		}
 		switch len(segs) {
 		case 1:
 			return path.Base(b), "" // file directly in the assigned dir

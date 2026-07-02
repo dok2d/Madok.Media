@@ -7,7 +7,9 @@
   //   <Crumbs {items} current={item.title}>…right-aligned actions…</Crumbs>
   import Icon from './Icon.svelte';
 
-  export let items: { title: string; href?: string }[] = [];
+  // Items link via href, or — for state-driven navigation like the section
+  // drill-down — via onClick (rendered as a button styled like a link).
+  export let items: { title: string; href?: string; onClick?: () => void }[] = [];
   export let current = '';
 </script>
 
@@ -16,6 +18,8 @@
     {#if i > 0}<span class="sep"><Icon name="chevron-right" size={12} /></span>{/if}
     {#if c.href}
       <a href={c.href}>{c.title}</a>
+    {:else if c.onClick}
+      <button class="linkish" on:click={c.onClick}>{c.title}</button>
     {:else}
       <span class="mid">{c.title}</span>
     {/if}
@@ -40,6 +44,7 @@
     font-size: var(--fs-sm);
   }
   .crumbs a,
+  .linkish,
   .mid {
     color: var(--text-secondary);
     white-space: nowrap;
@@ -47,7 +52,15 @@
     text-overflow: ellipsis;
     max-width: 28ch;
   }
-  .crumbs a:hover {
+  .linkish {
+    background: none;
+    border: none;
+    padding: 0;
+    font: inherit;
+    cursor: pointer;
+  }
+  .crumbs a:hover,
+  .linkish:hover {
     color: var(--accent);
   }
   .sep {

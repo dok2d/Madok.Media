@@ -44,9 +44,20 @@ func TestGroupSegmentsForPath(t *testing.T) {
 		// Season dirs of DIFFERENT podcasts must not collapse into one bucket.
 		{"/podcasts/Другой/Сезон 1/ep1.mp3", []string{"/podcasts"}, "Другой", "Сезон 1"},
 		{"/podcasts/loose.mp3", []string{"/podcasts"}, "podcasts", ""},
+		// Podcast folders assigned ONE BY ONE (no common assigned parent): each
+		// base is a card; season dirs stay INSIDE their podcast instead of
+		// leaking to the top level next to other podcasts' names.
+		{"/pods/Foo/Сезон 1/ep1.mp3", []string{"/pods/Foo", "/pods/Bar"}, "Foo", "Сезон 1"},
+		{"/pods/Foo/ep0.mp3", []string{"/pods/Foo", "/pods/Bar"}, "Foo", ""},
+		{"/pods/Bar/ep1.mp3", []string{"/pods/Foo", "/pods/Bar"}, "Bar", ""},
+		// A base assigned INSIDE a broader assigned base is a deliberate card;
+		// the outer base keeps collection semantics for everything else.
+		// (Longest base first — mirrors sectionDirBases ordering.)
+		{"/podcasts/Особый/Сезон 2/ep1.mp3", []string{"/podcasts/Особый", "/podcasts"}, "Особый", "Сезон 2"},
+		{"/podcasts/Обычный/Сезон 1/ep1.mp3", []string{"/podcasts/Особый", "/podcasts"}, "Обычный", "Сезон 1"},
 	}
 	for _, c := range cases {
-		g, sub := groupSegmentsForPath(c.path, c.bases)
+		g, sub := groupSegmentsForPath(c.path, c.bases, basesAsCards(c.bases))
 		if g != c.group || sub != c.sub {
 			t.Errorf("groupSegmentsForPath(%q) = (%q,%q), want (%q,%q)", c.path, g, sub, c.group, c.sub)
 		}
