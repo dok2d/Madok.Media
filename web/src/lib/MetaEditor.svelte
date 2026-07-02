@@ -6,7 +6,6 @@
   import { api } from '../api/client';
   import { engine } from '../audio/engine';
   import { push } from 'svelte-spa-router';
-  import type { Track } from '../api/types';
   import Modal from './Modal.svelte';
   import Icon from './Icon.svelte';
 
@@ -127,22 +126,26 @@
     dispatch('close');
   }
 
-  // Video preview opens inline (a nested modal) instead of navigating to the
-  // player page — leaving the editor would drop unsaved edits.
+  // Preview (audio AND video) opens inline in a nested modal instead of
+  // touching the main player/queue — leaving the editor would drop unsaved
+  // edits, and auditioning a file must not wipe the user's queue. The main
+  // player is paused so the preview isn't drowned by background music.
   let previewItem: Item | null = null;
   let previewURL = '';
   let previewErr = '';
   async function play(it: Item) {
-    if (it.kind === 'track') {
-      void engine.playQueue([{ id: it.id, title: it.title, artist_name: it.artist } as Track], 0);
-      return;
-    }
+    engine.pause();
     previewItem = it;
     previewURL = '';
     previewErr = '';
     try {
-      const r = await api.get<{ raw_url: string }>('/video/play-url/item/' + it.id);
-      previewURL = r.raw_url;
+      if (it.kind === 'track') {
+        const r = await api.get<{ url: string }>('/audio/play-url/' + it.id);
+        previewURL = r.url;
+      } else {
+        const r = await api.get<{ raw_url: string }>('/video/play-url/item/' + it.id);
+        previewURL = r.raw_url;
+      }
     } catch (e) {
       previewErr = (e as Error).message;
     }
@@ -267,13 +270,19 @@
     {#if previewErr}
       <p class="err">{previewErr}</p>
     {:else if previewURL}
-      <!-- svelte-ignore a11y-media-has-caption -->
-      <video class="preview" src={previewURL} controls autoplay></video>
+      {#if previewItem.kind === 'track'}
+        <audio class="apreview" src={previewURL} controls autoplay></audio>
+      {:else}
+        <!-- svelte-ignore a11y-media-has-caption -->
+        <video class="preview" src={previewURL} controls autoplay></video>
+      {/if}
     {:else}
       <p class="muted">Загрузка…</p>
     {/if}
     <svelte:fragment slot="actions">
-      <button on:click={() => previewItem && openFull(previewItem)}>Открыть в плеере</button>
+      {#if previewItem.kind !== 'track'}
+        <button on:click={() => previewItem && openFull(previewItem)}>Открыть в плеере</button>
+      {/if}
       <button class="primary" on:click={closePreview}>Закрыть</button>
     </svelte:fragment>
   </Modal>
@@ -404,5 +413,8 @@
     min-height: 26px;
     border-radius: var(--radius-pill);
     background: none;
+  }
+  .apreview {
+    width: 100%;
   }
 </style>

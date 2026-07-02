@@ -5,6 +5,7 @@
   import { api } from '../api/client';
   import type { Track } from '../api/types';
   import { engine } from '../audio/engine';
+  import { player } from '../stores/player';
   import { user } from '../stores/auth';
   import EditModal from './EditModal.svelte';
   import FileInfoModal from './FileInfoModal.svelte';
@@ -38,6 +39,9 @@
   export let compact = true;
 
   const dispatch = createEventDispatcher<{ changed: void }>();
+  // The currently sounding track (any tab): its row gets the accent + animated
+  // bars, so "what exactly is playing" is visible right in the list.
+  $: nowId = $player.radio ? '' : ($player.queue[$player.activeIndex]?.id ?? '');
   let openMenu: string | null = null;
   let pickingFor: Track | null = null; // track being added via the playlist picker
 
@@ -128,12 +132,19 @@
   <table class="tl">
     <tbody>
       {#each tracks as t, i (t.id)}
-        <tr id={'track-' + t.id} class:hl={t.id === highlight}>
+        <tr id={'track-' + t.id} class:hl={t.id === highlight} class:playing={t.id === nowId}>
           {#if compact}
             <td class="cov">
-              <button class="covbtn" on:click={() => play(i)} aria-label="Воспроизвести">
+              <button
+                class="covbtn"
+                on:click={() => (t.id === nowId ? engine.togglePlay() : play(i))}
+                aria-label={t.id === nowId ? 'Пауза' : 'Воспроизвести'}
+              >
                 {#if t.album_id}<img src={`/api/v1/covers/${t.album_id}?size=128`} alt="" loading="lazy" use:coverFallback={'music'} />
                 {:else}<span class="ph"><Icon name="music" size={16} /></span>{/if}
+                {#if t.id === nowId}
+                  <span class="eqbars" class:paused={!$player.isPlaying}><i></i><i></i><i></i></span>
+                {/if}
               </button>
             </td>
             <td class="title">
@@ -144,9 +155,15 @@
                 >{/if}
             </td>
           {:else}
-            <td class="num"
-              ><button class="link" on:click={() => play(i)} aria-label="Воспроизвести"><Icon name="play" size={14} /></button></td
-            >
+            <td class="num">
+              {#if t.id === nowId}
+                <button class="link" on:click={() => engine.togglePlay()} aria-label="Пауза">
+                  <span class="eqbars inline" class:paused={!$player.isPlaying}><i></i><i></i><i></i></span>
+                </button>
+              {:else}
+                <button class="link" on:click={() => play(i)} aria-label="Воспроизвести"><Icon name="play" size={14} /></button>
+              {/if}
+            </td>
             <td class="title">
               {#if t.album_id}
                 <a class="titlelink" href={`#/music/albums/${t.album_id}?track=${t.id}`}>{t.title}</a>
@@ -321,5 +338,53 @@
   }
   .tl td a:hover {
     text-decoration: underline;
+  }
+  tr.playing .title,
+  tr.playing .title .titlelink {
+    color: var(--accent);
+    font-weight: var(--weight-semibold);
+  }
+  .covbtn {
+    position: relative;
+  }
+  .eqbars {
+    position: absolute;
+    inset: 0;
+    display: flex;
+    align-items: flex-end;
+    justify-content: center;
+    gap: 2px;
+    padding-bottom: 6px;
+    background: var(--overlay);
+    border-radius: inherit;
+  }
+  .eqbars.inline {
+    position: static;
+    background: none;
+    padding: 0;
+    height: 14px;
+    width: 16px;
+  }
+  .eqbars i {
+    width: 3px;
+    background: var(--accent);
+    border-radius: 1px;
+    animation: eqbar 0.9s ease-in-out infinite;
+  }
+  .eqbars.inline i {
+    background: var(--accent);
+  }
+  .eqbars:not(.inline) i {
+    background: #fff;
+  }
+  .eqbars i:nth-child(1) { height: 40%; animation-delay: 0s; }
+  .eqbars i:nth-child(2) { height: 80%; animation-delay: 0.25s; }
+  .eqbars i:nth-child(3) { height: 55%; animation-delay: 0.5s; }
+  .eqbars.paused i {
+    animation-play-state: paused;
+  }
+  @keyframes eqbar {
+    0%, 100% { transform: scaleY(0.5); }
+    50% { transform: scaleY(1); }
   }
 </style>
