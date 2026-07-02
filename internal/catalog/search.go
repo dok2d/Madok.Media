@@ -239,8 +239,15 @@ func (s *Store) searchVideoContainers(ctx context.Context, q string, limit int) 
 }
 
 func (s *Store) searchArtists(ctx context.Context, q string, limit int) ([]Artist, error) {
+	// has_image + a cover fallback ride along — without them the search page
+	// rendered every artist as a letter circle even when a portrait existed.
 	rows, err := s.pool.Query(ctx, `
-		SELECT id, name, sort_name, bio, created_at FROM artists, plainto_tsquery('russian', $1) AS query
+		SELECT id, name, sort_name, bio, created_at, has_image,
+			COALESCE(
+				(SELECT al.id FROM albums al WHERE al.artist_id = artists.id ORDER BY al.year DESC NULLS LAST LIMIT 1),
+				(SELECT aa.album_id FROM album_artists aa WHERE aa.artist_id = artists.id LIMIT 1)
+			)
+		FROM artists, plainto_tsquery('russian', $1) AS query
 		WHERE search_tsv @@ query`+catalogArtistFilter+` ORDER BY ts_rank(search_tsv, query) DESC LIMIT $2`, q, limit)
 	if err != nil {
 		return nil, err
@@ -249,7 +256,7 @@ func (s *Store) searchArtists(ctx context.Context, q string, limit int) ([]Artis
 	out := []Artist{}
 	for rows.Next() {
 		var a Artist
-		if err := rows.Scan(&a.ID, &a.Name, &a.SortName, &a.Bio, &a.CreatedAt); err != nil {
+		if err := rows.Scan(&a.ID, &a.Name, &a.SortName, &a.Bio, &a.CreatedAt, &a.HasImage, &a.CoverAlbumID); err != nil {
 			return nil, err
 		}
 		out = append(out, a)

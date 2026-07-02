@@ -98,10 +98,12 @@ class AudioEngine {
     document.addEventListener('visibilitychange', () => {
       if (document.visibilityState === 'hidden') {
         flush();
-      } else if (get(player).isPlaying && !get(player).radio) {
+      } else if (crosstab.amOwner() && get(player).isPlaying && !get(player).radio) {
         // Came back to the foreground (TV wake / tab focus): the context may have
         // been suspended and the element paused — bring both back. flush() closed
         // the listening event on hide, so open a fresh one for the remainder.
+        // OWNER-ONLY: in a mirror tab isPlaying reflects ANOTHER tab's playback;
+        // "recovering" here would start a parallel audio stream.
         void this.resumePlayback();
         const t = currentTrack();
         if (t && !this.eventID) {
@@ -121,7 +123,10 @@ class AudioEngine {
     setInterval(() => {
       const el = this.activeDeck()?.el;
       const s = get(player);
-      if (!el || !s.isPlaying || s.radio || el.ended || el.seeking) {
+      // OWNER-ONLY: a mirror tab has isPlaying mirrored from the owning tab and
+      // a deck preloaded by restoreSession — "recovering" that pause was the
+      // root cause of two tabs playing at once.
+      if (!crosstab.amOwner() || !el || !s.isPlaying || s.radio || el.ended || el.seeking) {
         lastPos = el?.currentTime ?? 0;
         stalls = 0;
         return;
@@ -155,7 +160,7 @@ class AudioEngine {
   // visibilitychange handler retries on focus.
   private async resumePlayback(): Promise<void> {
     const s = get(player);
-    if (!s.isPlaying || s.radio) return;
+    if (!crosstab.amOwner() || !s.isPlaying || s.radio) return;
     try {
       await this.ctx?.resume();
     } catch {
@@ -216,6 +221,9 @@ class AudioEngine {
   // forward to the new owner (we just lost ownership) and pause it right back.
   private quietStop(): void {
     this.cancelCrossfade();
+    // Drop the local play-intent NOW: the watchdog checks isPlaying, and the
+    // new owner's first state broadcast is up to 400 ms away.
+    player.update((x) => ({ ...x, isPlaying: false }));
     this.activeDeck()?.el.pause();
     this.idleDeck()?.el.pause();
     this.radioEl?.pause();
@@ -332,7 +340,7 @@ class AudioEngine {
     // drops while we still intend to play.
     this.ctx.onstatechange = () => {
       const st = this.ctx?.state as string; // 'interrupted' is Safari-only, outside the TS type
-      if ((st === 'suspended' || st === 'interrupted') && get(player).isPlaying) {
+      if ((st === 'suspended' || st === 'interrupted') && crosstab.amOwner() && get(player).isPlaying) {
         void this.resumePlayback();
       }
     };
@@ -1061,6 +1069,7 @@ class AudioEngine {
   }
 
   private onTimeUpdate(el: HTMLAudioElement): void {
+    if (!crosstab.amOwner()) return; // mirror tabs drive no audio; ignore stray events
     if (el !== this.activeDeck()?.el) return;
     const pos = el.currentTime;
     player.update((s) => ({ ...s, position: pos }));
@@ -1180,6 +1189,7 @@ class AudioEngine {
   }
 
   private onEnded(el: HTMLAudioElement): void {
+    if (!crosstab.amOwner()) return;
     if (el !== this.activeDeck()?.el) return;
     const s = get(player);
     if (s.repeatMode === 'track') {
