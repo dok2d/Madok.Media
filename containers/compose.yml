@@ -121,6 +121,8 @@ services:
     volumes:
       - ./backup/backup.sh:/backup.sh:ro
       - pg_backups:/backups
+      # Read-only view of the cover cache for the covers mirror (see backup.sh).
+      - cache_covers:/covers:ro
     networks:
       - internal
     # no depends_on (see proxy) — backup loop retries pg_dump until db is up.
