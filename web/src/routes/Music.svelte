@@ -384,16 +384,29 @@
   .waveart:hover .playbtn {
     background: rgba(0, 0, 0, 0.6);
   }
+  /* Six moods in a fixed 2-column mini-grid the exact width of the tile —
+     free-wrapping pills used to stretch the featured row's layout. */
   .moods {
-    display: flex;
-    gap: 0.3rem;
+    display: grid;
+    grid-template-columns: repeat(2, 1fr);
+    gap: 0.25rem;
     margin-top: 0.35rem;
-    flex-wrap: wrap;
+    width: 180px;
   }
   .mood {
     font-size: var(--fs-xs);
-    padding: 0.2rem 0.55rem;
+    padding: 0.2rem 0.3rem;
     border-radius: var(--radius-pill);
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    text-align: center;
+    background: var(--bg-secondary);
+    border: 1px solid var(--border);
+  }
+  .mood:hover {
+    border-color: var(--accent);
+    color: var(--accent);
   }
   .mood.on {
     background: var(--accent);
