@@ -136,7 +136,12 @@ func (s *Store) similarArtists(w http.ResponseWriter, r *http.Request) {
 			WHERE artist_id = $1 AND genre_id IS NOT NULL AND deleted_at IS NULL
 		)
 		SELECT ar.id, ar.name, ar.has_image,
-			(SELECT al.id FROM albums al WHERE al.artist_id = ar.id ORDER BY al.year DESC NULLS LAST LIMIT 1),
+			COALESCE(
+				(SELECT al.id FROM albums al WHERE al.artist_id = ar.id ORDER BY al.year DESC NULLS LAST LIMIT 1),
+				(SELECT aa.album_id FROM album_artists aa WHERE aa.artist_id = ar.id LIMIT 1),
+				(SELECT t2.album_id FROM tracks t2
+				 WHERE t2.artist_id = ar.id AND t2.album_id IS NOT NULL AND t2.deleted_at IS NULL LIMIT 1)
+			),
 			count(*) AS score
 		FROM tracks t
 		JOIN artists ar ON ar.id = t.artist_id
@@ -188,13 +193,22 @@ func (s *Store) getArtist(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]interface{}{"artist": a, "albums": albums, "tracks": tracks})
 }
 
-// tracksByArtist returns tracks where the artist is any of the credited artists.
+// tracksByArtist returns tracks where the artist is any of the credited
+// artists. Order: the user's most-played first (personal play frequency);
+// never-played tracks follow, newest albums first, keeping the in-album
+// disc/track order.
 func (s *Store) tracksByArtist(ctx context.Context, artistID, uid string) ([]Track, error) {
 	rows, err := s.pool.Query(ctx, trackSelect+`
+		LEFT JOIN (
+			SELECT track_id, count(*) AS plays FROM listening_events
+			WHERE user_id = $2 GROUP BY track_id
+		) pc ON pc.track_id = t.id
 		WHERE t.deleted_at IS NULL AND t.section_id IS NULL
 		  AND t.id IN (SELECT track_id FROM track_artists WHERE artist_id = $1)
 		  AND NOT EXISTS (SELECT 1 FROM dislikes d WHERE d.track_id = t.id AND d.user_id = $2)
-		ORDER BY al.title NULLS LAST, t.disc_no NULLS FIRST, t.track_no NULLS FIRST, t.title`, artistID, uid)
+		ORDER BY COALESCE(pc.plays, 0) DESC,
+			al.year DESC NULLS LAST, al.created_at DESC NULLS LAST, al.title NULLS LAST,
+			t.disc_no NULLS FIRST, t.track_no NULLS FIRST, t.title`, artistID, uid)
 	if err != nil {
 		return nil, err
 	}

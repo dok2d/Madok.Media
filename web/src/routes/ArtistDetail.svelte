@@ -8,6 +8,7 @@
   import EditModal from '../lib/EditModal.svelte';
   import Icon from '../lib/Icon.svelte';
   import { confirmModal } from '../lib/modal';
+  import { engine } from '../audio/engine';
   import { user } from '../stores/auth';
 
   export let params: { id?: string } = {};
@@ -102,30 +103,60 @@
 
 {#if error}<p class="err">{error}</p>{/if}
 {#if artist}
-  <div class="header">
-    <div class="meta">
-      <h1>
-        {artist.name}
-        <button
-          class="icon like"
-          class:on={liked}
-          title={liked ? 'Убрать из избранного' : 'В избранное'}
-          on:click={toggleLike}
-          disabled={likeBusy}><Icon name="heart" size={20} /></button
-        >
-      </h1>
-      {#if artist.bio}<p class="muted">{artist.bio}</p>{/if}
-      {#if isAdmin}
-        <div class="adminbtns">
-          <button on:click={() => (editing = true)}>Редактировать</button>
-          <button class="danger" on:click={remove}>Удалить</button>
-        </div>
+  <div class="hero">
+    <div class="heroinner">
+      {#if artist.has_image}
+        <img class="art portrait" src={`/api/v1/covers/${artist.id}?size=512`} alt="" use:coverFallback={'artist'} />
+      {:else if artId}
+        <img class="art" src={`/api/v1/covers/${artId}?size=512`} alt="" use:coverFallback={'music'} />
+      {:else}
+        <span class="art letterart">{artist.name.charAt(0).toUpperCase()}</span>
       {/if}
+      <div class="meta">
+        <h1>
+          {artist.name}
+          <button
+            class="icon like"
+            class:on={liked}
+            title={liked ? 'Убрать из избранного' : 'В избранное'}
+            on:click={toggleLike}
+            disabled={likeBusy}><Icon name="heart" size={20} /></button
+          >
+        </h1>
+        <p class="stats muted">
+          {albums.length ? `альбомов: ${albums.length} · ` : ''}треков: {tracks.length}
+        </p>
+        {#if artist.bio}<p class="bio muted">{artist.bio}</p>{/if}
+        <div class="heroactions">
+          <button class="primary" on:click={() => engine.playQueue(tracks, 0)} disabled={!tracks.length}
+            ><Icon name="play" size={14} /> Слушать</button
+          >
+          <button on:click={() => engine.appendToQueue(tracks)} disabled={!tracks.length}>В очередь</button>
+          {#if isAdmin}
+            <button on:click={() => (editing = true)}>Редактировать</button>
+            <button class="danger" on:click={remove}>Удалить</button>
+          {/if}
+        </div>
+      </div>
     </div>
-    {#if artist.has_image}
-      <img class="art portrait" src={`/api/v1/covers/${artist.id}?size=512`} alt="" use:coverFallback={'artist'} />
-    {:else if artId}
-      <img class="art" src={`/api/v1/covers/${artId}?size=512`} alt="" use:coverFallback={'music'} />
+    {#if similar.length}
+      <div class="simstrip">
+        <span class="simlbl muted">Похожие:</span>
+        {#each similar as a (a.id)}
+          <a class="sim" href={'#/music/artists/' + a.id}>
+            <span class="simface">
+              {#if a.has_image}
+                <img src={`/api/v1/covers/${a.id}?size=256`} alt="" loading="lazy" use:coverFallback={'artist'} />
+              {:else if a.cover_album_id}
+                <img src={`/api/v1/covers/${a.cover_album_id}?size=256`} alt="" loading="lazy" use:coverFallback={'artist'} />
+              {:else}
+                <span class="simletter">{a.name.charAt(0).toUpperCase()}</span>
+              {/if}
+            </span>
+            <span class="simname">{a.name}</span>
+          </a>
+        {/each}
+      </div>
     {/if}
   </div>
 
@@ -151,36 +182,12 @@
   {/if}
   {#if tracks.length}
     <h2>Треки</h2>
+    <p class="ordhint muted">Сначала — то, что вы слушаете чаще; не прослушанное — от новых альбомов к старым.</p>
     <TrackList {tracks} compact />
-
-{#if similar.length}
-  <h2>Похожие исполнители</h2>
-  <div class="simrow">
-    {#each similar as a (a.id)}
-      <a class="sim" href={'#/music/artists/' + a.id}>
-        <span class="simface">
-          {#if a.has_image}
-            <img src={`/api/v1/covers/${a.id}?size=256`} alt="" loading="lazy" use:coverFallback={'artist'} />
-          {:else if a.cover_album_id}
-            <img src={`/api/v1/covers/${a.cover_album_id}?size=256`} alt="" loading="lazy" use:coverFallback={'artist'} />
-          {:else}
-            <span class="simletter">{a.name.charAt(0).toUpperCase()}</span>
-          {/if}
-        </span>
-        <span class="simname">{a.name}</span>
-      </a>
-    {/each}
-  </div>
-{/if}
   {/if}
 {/if}
 
 <style>
-  .adminbtns {
-    display: flex;
-    gap: 0.5rem;
-    margin-top: 0.5rem;
-  }
   .danger {
     color: var(--danger);
   }
@@ -195,41 +202,100 @@
     grid-template-columns: repeat(auto-fill, minmax(180px, 1fr));
     gap: 1rem;
   }
-  .header {
+  .hero {
+    background: linear-gradient(
+      145deg,
+      color-mix(in srgb, var(--accent) 22%, var(--bg-elevated)),
+      var(--bg-elevated) 65%
+    );
+    border-radius: var(--radius-lg);
+    padding: var(--space-4) var(--space-5);
+    box-shadow: var(--shadow-1);
+    margin-bottom: var(--space-5);
+  }
+  .heroinner {
     display: flex;
-    align-items: flex-start;
-    gap: 1rem;
+    align-items: center;
+    gap: var(--space-5);
   }
   @media (max-width: 600px) {
-    .header {
-      flex-direction: column-reverse;
+    .heroinner {
+      flex-direction: column;
       align-items: flex-start;
+      gap: var(--space-3);
     }
   }
   .meta {
     flex: 1;
     min-width: 0;
   }
+  .meta h1 {
+    margin: 0 0 var(--space-1);
+  }
+  .stats {
+    margin: 0 0 var(--space-2);
+    font-size: var(--fs-sm);
+  }
+  .bio {
+    margin: 0 0 var(--space-3);
+    font-size: var(--fs-sm);
+    max-width: 64ch;
+    display: -webkit-box;
+    -webkit-line-clamp: 3;
+    line-clamp: 3;
+    -webkit-box-orient: vertical;
+    overflow: hidden;
+  }
+  .heroactions {
+    display: flex;
+    gap: var(--space-2);
+    flex-wrap: wrap;
+  }
+  .heroactions .primary {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.35rem;
+  }
   .art {
-    width: 120px;
-    height: 120px;
-    border-radius: 8px;
+    width: 140px;
+    height: 140px;
+    border-radius: var(--radius-md);
     object-fit: cover;
     flex: 0 0 auto;
   }
   .art.portrait {
     border-radius: var(--radius-pill);
-    box-shadow: var(--shadow-1);
+    box-shadow: var(--shadow-2);
   }
-  .simrow {
+  .letterart {
+    display: grid;
+    place-items: center;
+    border-radius: var(--radius-pill);
+    background: var(--bg-secondary);
+    color: var(--text-secondary);
+    font-size: 3rem;
+    font-weight: var(--weight-bold);
+  }
+  .simstrip {
     display: flex;
-    gap: var(--space-4);
+    align-items: center;
+    gap: var(--space-3);
     overflow-x: auto;
-    padding-bottom: var(--space-2);
+    margin-top: var(--space-4);
+    padding-top: var(--space-3);
+    border-top: 1px solid color-mix(in srgb, var(--border) 60%, transparent);
+  }
+  .simlbl {
+    flex: 0 0 auto;
+    font-size: var(--fs-sm);
+  }
+  .ordhint {
+    margin: -0.35rem 0 var(--space-2);
+    font-size: var(--fs-xs);
   }
   .sim {
     flex: 0 0 auto;
-    width: 96px;
+    width: 76px;
     display: flex;
     flex-direction: column;
     align-items: center;
@@ -238,8 +304,8 @@
     text-decoration: none;
   }
   .simface {
-    width: 80px;
-    height: 80px;
+    width: 56px;
+    height: 56px;
     border-radius: var(--radius-pill);
     overflow: hidden;
     background: var(--bg-secondary);
