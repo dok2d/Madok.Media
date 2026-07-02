@@ -394,7 +394,8 @@
     flex-wrap: wrap;
     align-content: center;
     gap: 0.3rem;
-    max-width: 460px;
+    /* Wide enough for all six pills on ONE line; wrapping is for narrow screens only. */
+    max-width: 600px;
   }
   .mood {
     font-size: var(--fs-xs);
