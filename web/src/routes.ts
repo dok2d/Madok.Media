@@ -20,6 +20,7 @@ import Queue from './routes/Queue.svelte';
 import Video from './routes/Video.svelte';
 import Movies from './routes/Movies.svelte';
 import MovieDetail from './routes/MovieDetail.svelte';
+import FranchiseDetail from './routes/FranchiseDetail.svelte';
 import SeriesList from './routes/SeriesList.svelte';
 import WebChannels from './routes/WebChannels.svelte';
 import WebChannel from './routes/WebChannel.svelte';
@@ -68,6 +69,7 @@ export const routes: Record<string, ComponentType> = {
   '/video': Video,
   '/video/movies': Movies,
   '/video/movies/:id': MovieDetail,
+  '/video/franchises/:id': FranchiseDetail,
   '/video/series': SeriesList,
   '/video/web': WebChannels,
   '/video/web/:channel': WebChannel,

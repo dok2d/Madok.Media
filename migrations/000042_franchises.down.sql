@@ -1,0 +1,2 @@
+ALTER TABLE movies DROP COLUMN IF EXISTS franchise_id;
+DROP TABLE IF EXISTS franchises;

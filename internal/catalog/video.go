@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"net/http"
+	"strings"
 
 	"github.com/go-chi/chi/v5"
 )
@@ -91,6 +92,11 @@ func (s *Store) listMoviesFiltered(w http.ResponseWriter, r *http.Request, music
 		where += " AND is_music_video = true"
 	} else {
 		where += " AND is_music_video = false"
+	}
+	// Franchise members are folded behind their franchise card in the flat
+	// grid; a search query flattens everything back so they stay findable.
+	if !musicVideo && strings.TrimSpace(q.Get("q")) == "" && q.Get("include_franchised") != "true" {
+		where += " AND franchise_id IS NULL"
 	}
 	args := []interface{}{}
 	if v := q.Get("genre_id"); v != "" {
