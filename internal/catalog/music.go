@@ -57,12 +57,31 @@ func (s *Store) listArtists(w http.ResponseWriter, r *http.Request) {
 	}
 
 	args = append(args, p.limit, p.offset)
-	// Card extras per row: album/track counts and the newest album for artwork —
-	// each is an index probe on idx_albums_artist / idx_tracks_artist.
+	// Card extras per row: album/track counts and the newest album for artwork.
+	// Counts cover BOTH the primary link (tracks.artist_id / albums.artist_id)
+	// and multi-artist credits (track_artists / album_artists) — co-credited
+	// artists used to show "0 треков" here while their page listed plenty.
+	// UNION dedups; each arm is an index probe, keeping the page fast.
 	q := fmt.Sprintf(`SELECT id, name, sort_name, bio, created_at, has_image,
-			(SELECT count(*) FROM albums al WHERE al.artist_id = artists.id),
-			(SELECT count(*) FROM tracks t WHERE t.artist_id = artists.id AND t.deleted_at IS NULL AND t.section_id IS NULL),
-			(SELECT al.id FROM albums al WHERE al.artist_id = artists.id ORDER BY al.year DESC NULLS LAST, al.created_at DESC LIMIT 1)
+			(SELECT count(*) FROM (
+				SELECT al.id FROM albums al WHERE al.artist_id = artists.id
+				UNION
+				SELECT aa.album_id FROM album_artists aa WHERE aa.artist_id = artists.id
+			) ua),
+			(SELECT count(*) FROM (
+				SELECT t.id FROM tracks t
+				WHERE t.artist_id = artists.id AND t.deleted_at IS NULL AND t.section_id IS NULL
+				UNION
+				SELECT t.id FROM track_artists ta JOIN tracks t ON t.id = ta.track_id
+				WHERE ta.artist_id = artists.id AND t.deleted_at IS NULL AND t.section_id IS NULL
+			) ut),
+			COALESCE(
+				(SELECT al.id FROM albums al WHERE al.artist_id = artists.id ORDER BY al.year DESC NULLS LAST, al.created_at DESC LIMIT 1),
+				(SELECT aa.album_id FROM album_artists aa JOIN albums al ON al.id = aa.album_id
+				 WHERE aa.artist_id = artists.id ORDER BY al.year DESC NULLS LAST, al.created_at DESC LIMIT 1),
+				(SELECT t.album_id FROM track_artists ta JOIN tracks t ON t.id = ta.track_id
+				 WHERE ta.artist_id = artists.id AND t.album_id IS NOT NULL AND t.deleted_at IS NULL AND t.section_id IS NULL LIMIT 1)
+			)
 		FROM artists %s
 		ORDER BY %s %s NULLS LAST LIMIT $%d OFFSET $%d`, where, p.sortBy, p.order, len(args)-1, len(args))
 	rows, err := s.pool.Query(ctx, q, args...)

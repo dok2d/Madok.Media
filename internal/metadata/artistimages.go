@@ -75,15 +75,22 @@ func (a *ArtistImages) RunOnce(ctx context.Context) error {
 		return nil
 	}
 	defer a.running.Store(false)
+	// Both artist links count: the primary tracks.artist_id AND track_artists
+	// credits — co-credited artists (feat./соисполнители) never got a portrait
+	// because the old filter only saw the primary link.
 	rows, err := a.pool.Query(ctx, `
 		SELECT ar.id, ar.name
 		FROM artists ar
 		WHERE ar.has_image = false
 		  AND (ar.image_fetched_at IS NULL OR ar.image_fetched_at < now() - interval '`+artistImageRetry+`')
 		  AND ar.name <> '(Unknown Artist)'
-		  AND EXISTS (SELECT 1 FROM tracks t WHERE t.artist_id = ar.id AND t.deleted_at IS NULL)
+		  AND (EXISTS (SELECT 1 FROM tracks t WHERE t.artist_id = ar.id AND t.deleted_at IS NULL)
+		    OR EXISTS (SELECT 1 FROM track_artists ta JOIN tracks t ON t.id = ta.track_id
+		               WHERE ta.artist_id = ar.id AND t.deleted_at IS NULL))
 		ORDER BY ar.image_fetched_at ASC NULLS FIRST,
-			(SELECT count(*) FROM tracks t WHERE t.artist_id = ar.id AND t.deleted_at IS NULL) DESC
+			(SELECT count(*) FROM tracks t WHERE t.artist_id = ar.id AND t.deleted_at IS NULL)
+			+ (SELECT count(*) FROM track_artists ta JOIN tracks t ON t.id = ta.track_id
+			   WHERE ta.artist_id = ar.id AND t.deleted_at IS NULL) DESC
 		LIMIT $1`, artistImageBatch)
 	if err != nil {
 		return fmt.Errorf("query artists without image: %w", err)
