@@ -86,6 +86,15 @@ export interface SectionContent {
   breadcrumb?: VideoContainer[];
   groups: MediaNode[];
   leaves: MediaNode[];
+  resume?: ResumeInfo; // continue-watching pointer within a container subtree
+}
+
+export interface ResumeInfo {
+  item_id: string;
+  title: string;
+  season?: string;
+  position_seconds: number;
+  duration_seconds?: number;
 }
 
 export interface HomeBlock {

@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"io"
 	"net/http"
+	"time"
 
 	"github.com/go-chi/chi/v5"
 )
@@ -226,10 +227,76 @@ func (s *Store) getContainer(w http.ResponseWriter, r *http.Request) {
 	if display == "" {
 		display = "grid"
 	}
+	resume := s.containerResume(ctx, id, userID(r))
 	writeJSON(w, http.StatusOK, SectionContent{
 		Container: &c, Title: c.Title, Display: display, Breadcrumb: crumbs,
-		Groups: containerNodes(children), Leaves: itemNodes(items),
+		Groups: containerNodes(children), Leaves: itemNodes(items), Resume: resume,
 	})
+}
+
+// containerResume finds the user's "continue watching" pointer inside a
+// container subtree (seasons are child containers, so the walk is recursive):
+// the most recently watched episode with its saved timecode, or — when that
+// episode was finished (>=90%) — the NEXT episode in season/ordinal order from
+// the start. Nil when nothing was watched yet or the series is fully done.
+func (s *Store) containerResume(ctx context.Context, containerID, uid string) *ResumeInfo {
+	rows, err := s.pool.Query(ctx, `
+		WITH RECURSIVE sub AS (
+			SELECT id FROM video_container WHERE id = $1
+			UNION ALL
+			SELECT c.id FROM video_container c JOIN sub ON c.parent_id = sub.id
+		), eps AS (
+			SELECT vi.id, vi.title, vi.duration_seconds,
+				CASE WHEN vi.container_id = $1 THEN '' ELSE c.title END AS season,
+				row_number() OVER (ORDER BY c.ordinal, c.title, vi.ordinal, vi.title) AS seq
+			FROM video_item vi JOIN video_container c ON c.id = vi.container_id
+			WHERE vi.container_id IN (SELECT id FROM sub) AND vi.deleted_at IS NULL
+		)
+		SELECT e.id, e.title, e.season, e.seq, e.duration_seconds,
+			COALESCE(w.position_seconds, -1),
+			COALESCE(w.watched_at, to_timestamp(0))
+		FROM eps e
+		LEFT JOIN watched_items w ON w.item_id = e.id AND w.user_id = $2
+		ORDER BY e.seq`, containerID, uid)
+	if err != nil {
+		return nil
+	}
+	defer rows.Close()
+	type ep struct {
+		id, title, season string
+		seq               int64
+		dur               *float64
+		pos               float64
+		watchedAt         time.Time
+	}
+	var eps []ep
+	for rows.Next() {
+		var e ep
+		if rows.Scan(&e.id, &e.title, &e.season, &e.seq, &e.dur, &e.pos, &e.watchedAt) != nil {
+			return nil
+		}
+		eps = append(eps, e)
+	}
+	// Latest watched episode.
+	last := -1
+	for i, e := range eps {
+		if e.pos >= 0 && (last < 0 || e.watchedAt.After(eps[last].watchedAt)) {
+			last = i
+		}
+	}
+	if last < 0 {
+		return nil // nothing watched yet
+	}
+	e := eps[last]
+	finished := e.dur != nil && *e.dur > 0 && e.pos >= *e.dur*0.9
+	if !finished {
+		return &ResumeInfo{ItemID: e.id, Title: e.title, Season: e.season, Position: e.pos, Duration: e.dur}
+	}
+	if last+1 < len(eps) {
+		n := eps[last+1]
+		return &ResumeInfo{ItemID: n.id, Title: n.title, Season: n.season, Position: 0, Duration: n.dur}
+	}
+	return nil // finished the final episode — nothing to continue
 }
 
 // getItem returns one video item plus its embedded audio tracks (for the player).

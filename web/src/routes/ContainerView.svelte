@@ -3,6 +3,8 @@
   import type { SectionContent } from '../api/types';
   import MediaGrid from '../lib/MediaGrid.svelte';
   import Crumbs from '../lib/Crumbs.svelte';
+  import Icon from '../lib/Icon.svelte';
+  import { fmtDurationBlank } from '../lib/format';
   import { confirmModal, promptModal } from '../lib/modal';
   import { user } from '../stores/auth';
 
@@ -35,6 +37,7 @@
 
   $: container = content?.container ?? null;
   $: crumbs = content?.breadcrumb ?? [];
+  $: resume = content?.resume ?? null;
 
   async function rename() {
     if (!container) return;
@@ -74,6 +77,16 @@
   {/if}
   <div class="head">
     <h1>{container.title}</h1>
+    {#if resume}
+      <a class="resume" href={'#/video/items/' + resume.item_id} title="Продолжить просмотр">
+        <Icon name="play" size={14} />
+        <span class="rtxt">
+          {resume.position_seconds > 5 ? 'Продолжить' : 'Следующая серия'}:
+          {#if resume.season}{resume.season} · {/if}{resume.title}
+          {#if resume.position_seconds > 5}<span class="rpos">с {fmtDurationBlank(resume.position_seconds)}</span>{/if}
+        </span>
+      </a>
+    {/if}
     {#if isAdmin}
       <div class="adminbtns">
         <button on:click={rename}>Переименовать</button>
@@ -104,6 +117,30 @@
     margin-left: auto;
     display: flex;
     gap: 0.5rem;
+  }
+  .resume {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.4rem;
+    padding: 0.3rem 0.75rem;
+    border-radius: var(--radius-pill);
+    background: var(--accent);
+    color: var(--accent-text);
+    text-decoration: none;
+    font-size: var(--fs-sm);
+    max-width: 60%;
+  }
+  .resume:hover {
+    background: var(--accent-hover, var(--accent));
+  }
+  .rtxt {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .rpos {
+    opacity: 0.85;
+    margin-left: 0.25rem;
   }
   .danger {
     color: var(--danger);

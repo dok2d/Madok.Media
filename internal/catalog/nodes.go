@@ -41,6 +41,19 @@ type SectionContent struct {
 	Breadcrumb []VideoContainer `json:"breadcrumb,omitempty"`
 	Groups     []MediaNode      `json:"groups"`
 	Leaves     []MediaNode      `json:"leaves"`
+	// Resume: the user's "continue watching" pointer within this container's
+	// subtree (series page → last episode + timecode, or the NEXT episode when
+	// the last one was finished).
+	Resume *ResumeInfo `json:"resume,omitempty"`
+}
+
+// ResumeInfo describes where to continue watching inside a container.
+type ResumeInfo struct {
+	ItemID   string   `json:"item_id"`
+	Title    string   `json:"title"`
+	Season   string   `json:"season,omitempty"` // owning sub-container (e.g. season), "" at root
+	Position float64  `json:"position_seconds"` // 0 → start the episode from the beginning
+	Duration *float64 `json:"duration_seconds,omitempty"`
 }
 
 // HomeBlock is one preview row on a domain home page: a section and a capped,
