@@ -6,8 +6,22 @@ package smart
 import (
 	"encoding/json"
 	"fmt"
+	"regexp"
 	"strings"
 )
+
+var uuidRe = regexp.MustCompile(`^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$`)
+
+// validateUUIDs rejects non-UUID id values at build time — otherwise pgx fails
+// to encode []string→uuid[] and the whole playlist errors on every open.
+func validateUUIDs(vals []string) error {
+	for _, v := range vals {
+		if !uuidRe.MatchString(v) {
+			return fmt.Errorf("invalid id %q", v)
+		}
+	}
+	return nil
+}
 
 // Node is either a group ({match, rules}) or a condition ({field, op, value}).
 type Node struct {
@@ -111,6 +125,17 @@ func buildCondition(n Node, uid string, a *argList) (string, error) {
 		if err != nil {
 			return "", err
 		}
+		if err := validateUUIDs(vals); err != nil {
+			return "", err
+		}
+		if n.Field == "artist_id" {
+			// Match multi-artist credits too (migration 000022), consistent with
+			// the artist page — not just the primary artist_id.
+			p := a.add(vals)
+			return fmt.Sprintf(
+				"(t.artist_id = ANY(%s) OR EXISTS (SELECT 1 FROM track_artists ta WHERE ta.track_id=t.id AND ta.artist_id = ANY(%s)))",
+				p, p), nil
+		}
 		return fmt.Sprintf("t.%s = ANY(%s)", n.Field, a.add(vals)), nil
 	case "year", "bpm", "duration_seconds":
 		return numericCondition("t."+n.Field, n, a)
@@ -131,8 +156,11 @@ func buildCondition(n Node, uid string, a *argList) (string, error) {
 		if err != nil {
 			return "", err
 		}
+		// COALESCE to -infinity so NEVER-played tracks count as "older than N
+		// days" — a rediscovery playlist must include them, not drop them (NULL <
+		// x is NULL → filtered out).
 		return fmt.Sprintf(
-			"(SELECT max(started_at) FROM listening_events le WHERE le.user_id=%s AND le.track_id=t.id) < now() - make_interval(days => %s)",
+			"COALESCE((SELECT max(started_at) FROM listening_events le WHERE le.user_id=%s AND le.track_id=t.id), '-infinity'::timestamptz) < now() - make_interval(days => %s)",
 			uid, a.add(d)), nil
 	case "is_favorite":
 		fav, err := decodeBool(n.Value)

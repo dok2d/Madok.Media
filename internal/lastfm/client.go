@@ -25,12 +25,17 @@ type Scrobble struct {
 	Timestamp int64 // unix seconds of track start
 }
 
-// ShouldScrobble applies Last.fm's rule: ≥30s played AND (≥half the track OR ≥4min).
+// ShouldScrobble applies Last.fm's official rule: the track must be longer than
+// 30s, and played for at least half its length OR at least 4 minutes. For
+// unknown durations (live/radio) fall back to a played≥4min heuristic.
 func ShouldScrobble(playedSeconds, durationSeconds float64) bool {
-	if playedSeconds < 30 {
-		return false
+	if durationSeconds <= 0 {
+		return playedSeconds >= 240
 	}
-	return (durationSeconds > 0 && playedSeconds >= durationSeconds/2) || playedSeconds >= 240
+	if durationSeconds <= 30 {
+		return false // too short to ever scrobble per spec
+	}
+	return playedSeconds >= durationSeconds/2 || playedSeconds >= 240
 }
 
 // Client talks to the Last.fm API. Enabled() is false without credentials.
@@ -96,12 +101,17 @@ func (c *Client) call(ctx context.Context, params map[string]string) (map[string
 	}
 	defer resp.Body.Close()
 	var out map[string]any
-	_ = json.NewDecoder(resp.Body).Decode(&out)
+	decErr := json.NewDecoder(resp.Body).Decode(&out)
 	if resp.StatusCode >= 500 {
 		return nil, fmt.Errorf("lastfm server error %d", resp.StatusCode)
 	}
 	if resp.StatusCode != 200 {
 		return out, fmt.Errorf("lastfm error %d", resp.StatusCode)
+	}
+	// A 200 with an unparseable body must NOT be treated as a confirmed scrobble
+	// (that would delete the queued item); surface it as a retryable error.
+	if decErr != nil {
+		return nil, fmt.Errorf("lastfm: decode 200 response: %w", decErr)
 	}
 	if errCode, ok := out["error"]; ok {
 		return out, fmt.Errorf("lastfm api error %v: %v", errCode, out["message"])

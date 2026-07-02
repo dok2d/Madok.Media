@@ -33,6 +33,16 @@ func TestSplitArtists(t *testing.T) {
 		{"A + B", []string{"A + B"}},
 		// dedupe
 		{"A & A", []string{"A"}},
+		// "ft"/"with" inside a word must NOT split (regression: featRe boundary)
+		{"Daft Punk", []string{"Daft Punk"}},
+		{"Soft Cell", []string{"Soft Cell"}},
+		{"Left Boy", []string{"Left Boy"}},
+		{"Us With Us", []string{"Us With Us"}},
+		// brackets on a real name are preserved (regression: unconditional Trim)
+		{"Sunn O)))", []string{"Sunn O)))"}},
+		{"(G)I-DLE", []string{"(G)I-DLE"}},
+		// but a genuine feat clause still splits and its trailing ) is stripped
+		{"Artist (feat. Guest)", []string{"Artist", "Guest"}},
 	}
 	for _, c := range cases {
 		got := splitArtists(c.in, noSplit)

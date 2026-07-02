@@ -41,16 +41,22 @@ migrate-down: ## Rollback one migration step (standalone)
 migrate-force: ## Force migration version (emergency only)
 	@echo "WARNING: This can corrupt your database schema!"
 	@read -p "Type 'YES' to confirm: " ans && [ "$$ans" = "YES" ] || exit 1
+	@[ -n "$(VERSION)" ] || { echo "Usage: make migrate-force VERSION=<n>"; exit 1; }
 	MIGRATIONS_PATH=$(MIGRATIONS_PATH) DATABASE_URL=$(DATABASE_URL) \
-		go run github.com/golang-migrate/migrate/v4/cmd/migrate@v4.18.1 -path $(MIGRATIONS_PATH) -database "$(DATABASE_URL)" force $1
+		go run github.com/golang-migrate/migrate/v4/cmd/migrate@v4.18.1 -path $(MIGRATIONS_PATH) -database "$(DATABASE_URL)" force $(VERSION)
 
 # ── Docker / Podman helpers ───────────────────────────────────────────
 docker-build: ## Build podman image
-	podman build --tag madok-media:latest -f containers/Containerfile ..
+	podman build --tag madok-media:latest -f containers/Containerfile .
 
 docker-up: docker-build ## Start all services via compose
 	podman-compose -f containers/compose.yml up -d
 
-docker-down: ## Stop and remove all services
+docker-down: ## Stop services (KEEPS volumes: DB + backups survive)
+	podman-compose -f containers/compose.yml down
+
+docker-nuke: ## Stop services AND delete all data volumes (DB + backups) — irreversible
+	@echo "WARNING: This deletes the database AND its backups."
+	@read -p "Type 'YES' to confirm: " ans && [ "$$ans" = "YES" ] || exit 1
 	podman-compose -f containers/compose.yml down -v
 

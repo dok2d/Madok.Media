@@ -34,7 +34,8 @@ func (e *Engine) processAudio(ctx context.Context, fi *FileInfo, incremental boo
 	dbPath := filepath.ToSlash(fi.Path)
 
 	var existingMtime time.Time
-	err := e.pool.QueryRow(ctx, `SELECT mtime FROM tracks WHERE path = $1`, dbPath).Scan(&existingMtime)
+	var deletedAt *time.Time
+	err := e.pool.QueryRow(ctx, `SELECT mtime, deleted_at FROM tracks WHERE path = $1`, dbPath).Scan(&existingMtime, &deletedAt)
 
 	switch {
 	case err == pgx.ErrNoRows:
@@ -49,7 +50,11 @@ func (e *Engine) processAudio(ctx context.Context, fi *FileInfo, incremental boo
 	case err != nil:
 		return fmt.Errorf("query track %s: %w", fi.Path, err)
 	default:
-		if incremental && !existingMtime.IsZero() && existingMtime.Equal(fi.MTime) {
+		// Skip only a LIVE row whose mtime is unchanged. Compare truncated to the
+		// column's microsecond precision (ext4 gives ns; pgx stores µs, so a raw
+		// Equal was almost never true → incremental re-probed everything). A
+		// soft-deleted row must fall through so a restored file gets revived.
+		if incremental && deletedAt == nil && mtimeUnchanged(existingMtime, fi.MTime) {
 			fi.Action = ActionSkipped
 			return nil
 		}
@@ -303,16 +308,24 @@ func (e *Engine) processVideo(ctx context.Context, fi *FileInfo, incremental boo
 	}
 
 	var existingMtime time.Time
-	err := e.pool.QueryRow(ctx, `SELECT mtime FROM video_item WHERE path=$1`, dbPath).Scan(&existingMtime)
+	var deletedAt *time.Time
+	err := e.pool.QueryRow(ctx, `SELECT mtime, deleted_at FROM video_item WHERE path=$1`, dbPath).Scan(&existingMtime, &deletedAt)
 	switch {
 	case err == pgx.ErrNoRows:
 		fi.HashHead = computeHashHead(fi.Path)
+		// A moved video file: revive the soft-deleted row (keeps watch/resume).
+		if id, table, ok := e.detectRename(ctx, fi.HashHead); ok && table == "video_item" {
+			fi.Action = ActionRenamed
+			if rerr := e.handleRename(ctx, table, id, fi); rerr == nil {
+				return e.indexVideoItem(ctx, fi, sec) // re-parse container/section at the new path
+			}
+		}
 		fi.Action = ActionNew
 		return e.indexVideoItem(ctx, fi, sec)
 	case err != nil:
 		return fmt.Errorf("query video_item %s: %w", fi.Path, err)
 	default:
-		if incremental && !existingMtime.IsZero() && existingMtime.Equal(fi.MTime) {
+		if incremental && deletedAt == nil && mtimeUnchanged(existingMtime, fi.MTime) {
 			fi.Action = ActionSkipped
 			return nil
 		}
@@ -320,6 +333,13 @@ func (e *Engine) processVideo(ctx context.Context, fi *FileInfo, incremental boo
 		fi.Action = ActionUpdated
 		return e.indexVideoItem(ctx, fi, sec)
 	}
+}
+
+// mtimeUnchanged compares filesystem and DB modification times at the DB
+// column's microsecond precision (TIMESTAMPTZ), so nanosecond-precision ext4
+// mtimes don't spuriously differ from their round-tripped stored value.
+func mtimeUnchanged(dbTime, fsTime time.Time) bool {
+	return !dbTime.IsZero() && dbTime.Truncate(time.Microsecond).Equal(fsTime.Truncate(time.Microsecond))
 }
 
 // lookupVideo finds an existing movie or episode by path.

@@ -64,10 +64,11 @@ func fixMojibake(s string) string {
 			}
 		}
 	}
-	// Require an actual run of Cyrillic (a real word, not isolated letters) that
-	// dominates the non-ASCII content — this distinguishes misdecoded Cyrillic
-	// from genuine Latin-1 text like "Mötley Crüe" (isolated accented letters).
-	if maxRun >= 2 && cyr >= other {
+	// Require a real run of Cyrillic (≥3 — a word, not an accidental pair) that
+	// dominates the non-ASCII content. maxRun>=2 wrongly fired on Latin-1 words
+	// with two adjacent accents ("Grüße": ü,ß → cyr run 2), mangling German/
+	// French/Portuguese titles; isolated accents ("Mötley Crüe") were already safe.
+	if maxRun >= 3 && cyr >= other {
 		return strings.TrimSpace(cand)
 	}
 	return s

@@ -114,12 +114,14 @@ func (e *Enricher) enrichTracks(ctx context.Context) error {
 			}
 		}
 
-		// Cover via the Cover Art Archive when we have a release id.
-		if relID := res.ExternalIDs["musicbrainz_release"]; relID != "" && r.albumID != nil {
+		// Cover via the Cover Art Archive when we have a release id — but never
+		// overwrite an existing cover (embedded art or an admin-set one): the MB
+		// match is a fuzzy limit=1 guess and could be the wrong release.
+		if relID := res.ExternalIDs["musicbrainz_release"]; relID != "" && r.albumID != nil && !e.covers.Has(*r.albumID, 512) {
 			url := fmt.Sprintf("https://coverartarchive.org/release/%s/front-500", relID)
 			if data, err := e.download(ctx, url); err == nil {
 				if err := e.covers.Generate(*r.albumID, data); err == nil {
-					_, _ = e.pool.Exec(ctx, `UPDATE albums SET cover_path = $1, updated_at = now() WHERE id = $2`, *r.albumID, *r.albumID)
+					_, _ = e.pool.Exec(ctx, `UPDATE albums SET cover_path = $1, updated_at = now() WHERE id = $2 AND cover_path IS NULL`, *r.albumID, *r.albumID)
 				}
 			}
 		}
@@ -133,12 +135,19 @@ func (e *Enricher) enrichMovies(ctx context.Context) error {
 	if !e.tmdb.Enabled() {
 		return nil
 	}
+	// The live video catalog is video_item (movies/episodes are legacy/drained
+	// since migration 000031); enrich only items in movie-type sections, least-
+	// recently-attempted first (the old code queried the empty `movies` table and
+	// even stamped attempts into `tracks` — a copy-paste no-op).
 	rows, err := e.pool.Query(ctx, `
-		SELECT id, title, COALESCE(year, 0) FROM movies
-		WHERE (description IS NULL OR poster_path IS NULL) AND deleted_at IS NULL
+		SELECT vi.id, vi.title, COALESCE(vi.year, 0)
+		FROM video_item vi
+		JOIN sections s ON s.id = vi.section_id AND s.parser = 'movie'
+		WHERE (vi.description IS NULL OR vi.poster_path IS NULL) AND vi.deleted_at IS NULL
+		ORDER BY vi.enrich_attempted_at ASC NULLS FIRST
 		LIMIT $1`, e.batch)
 	if err != nil {
-		return fmt.Errorf("query movies: %w", err)
+		return fmt.Errorf("query video_item: %w", err)
 	}
 	type row struct {
 		id, title string
@@ -154,14 +163,17 @@ func (e *Enricher) enrichMovies(ctx context.Context) error {
 		batch = append(batch, r)
 	}
 	rows.Close()
+	if err := rows.Err(); err != nil {
+		return err
+	}
 
-	// Stamp the attempt up front so failures/not-found rotate out of the batch.
+	// Stamp attempts up front so TMDB-unknown items rotate out of the batch.
 	if len(batch) > 0 {
 		ids := make([]string, len(batch))
 		for i, r := range batch {
 			ids[i] = r.id
 		}
-		if _, err := e.pool.Exec(ctx, `UPDATE tracks SET enrich_attempted_at = now() WHERE id = ANY($1)`, ids); err != nil {
+		if _, err := e.pool.Exec(ctx, `UPDATE video_item SET enrich_attempted_at = now() WHERE id = ANY($1)`, ids); err != nil {
 			e.log.Warn("stamp enrich attempts", "error", err)
 		}
 	}
@@ -175,12 +187,12 @@ func (e *Enricher) enrichMovies(ctx context.Context) error {
 			continue
 		}
 		if res.Description != "" {
-			_, _ = e.pool.Exec(ctx, `UPDATE movies SET description = $1, updated_at = now() WHERE id = $2`, res.Description, r.id)
+			_, _ = e.pool.Exec(ctx, `UPDATE video_item SET description = $1, updated_at = now() WHERE id = $2 AND description IS NULL`, res.Description, r.id)
 		}
-		if res.CoverURL != "" {
+		if res.CoverURL != "" && !e.covers.Has(r.id, 512) {
 			if data, err := e.download(ctx, res.CoverURL); err == nil {
 				if err := e.covers.Generate(r.id, data); err == nil {
-					_, _ = e.pool.Exec(ctx, `UPDATE movies SET poster_path = $1, updated_at = now() WHERE id = $2`, r.id, r.id)
+					_, _ = e.pool.Exec(ctx, `UPDATE video_item SET poster_path = $1, updated_at = now() WHERE id = $2 AND poster_path IS NULL`, r.id, r.id)
 				}
 			}
 		}

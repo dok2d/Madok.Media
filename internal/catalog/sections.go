@@ -149,7 +149,7 @@ func (s *Store) groupTrackNodes(ctx context.Context, sectionID string, tracks []
 	}
 	groups = []MediaNode{}
 	loose = []MediaNode{}
-	idx := map[string]int{}            // group title → index in groups
+	idx := map[string]int{}               // group title → index in groups
 	subIdx := map[string]map[string]int{} // group title → subgroup title → index
 	cover := func(t Track) string {
 		if t.AlbumID != nil {
@@ -251,9 +251,10 @@ func groupNameForPath(p string, bases []string) string {
 
 // groupSegmentsForPath maps a track path to its (group, subgroup) titles
 // relative to the section's assigned dirs:
-//   base/file.mp3                → (base folder name, "")   — flat assignment
-//   base/Podcast/ep.mp3          → ("Podcast", "")
-//   base/Podcast/Season 1/e.mp3  → ("Podcast", "Season 1")  — deeper levels fold into the subgroup
+//
+//	base/file.mp3                → (base folder name, "")   — flat assignment
+//	base/Podcast/ep.mp3          → ("Podcast", "")
+//	base/Podcast/Season 1/e.mp3  → ("Podcast", "Season 1")  — deeper levels fold into the subgroup
 //
 // Grouping by the FIRST segment under the base (not the file's immediate
 // folder) keeps every podcast's season directories inside that podcast.

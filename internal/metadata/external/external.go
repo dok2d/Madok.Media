@@ -11,6 +11,7 @@ import (
 	"io"
 	"log/slog"
 	"net/http"
+	"sync"
 	"time"
 
 	"github.com/jackc/pgx/v5/pgxpool"
@@ -65,11 +66,16 @@ func (c *Cache) Put(ctx context.Context, source, query string, body []byte, ttl 
 		source, hashQuery(query), body, fmt.Sprintf("%d seconds", int(ttl.Seconds())))
 }
 
-// httpClient performs GETs with retry + exponential backoff.
+// httpClient performs GETs with retry + exponential backoff, and an optional
+// minimum interval between requests (MusicBrainz requires ≤1 req/s or it starts
+// returning 503 and can block the User-Agent).
 type httpClient struct {
-	hc        *http.Client
-	userAgent string
-	log       *slog.Logger
+	hc          *http.Client
+	userAgent   string
+	log         *slog.Logger
+	minInterval time.Duration
+	mu          sync.Mutex
+	last        time.Time
 }
 
 func newHTTPClient(log *slog.Logger) *httpClient {
@@ -80,11 +86,36 @@ func newHTTPClient(log *slog.Logger) *httpClient {
 	}
 }
 
+// throttle blocks until at least minInterval has elapsed since the previous
+// call (serialized across goroutines). No-op when minInterval is zero.
+func (h *httpClient) throttle(ctx context.Context) error {
+	if h.minInterval <= 0 {
+		return nil
+	}
+	h.mu.Lock()
+	wait := h.minInterval - time.Since(h.last)
+	if wait > 0 {
+		h.mu.Unlock()
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-time.After(wait):
+		}
+		h.mu.Lock()
+	}
+	h.last = time.Now()
+	h.mu.Unlock()
+	return nil
+}
+
 func (h *httpClient) getJSON(ctx context.Context, url string, headers map[string]string) ([]byte, error) {
 	const maxAttempts = 3
 	backoff := 300 * time.Millisecond
 	var lastErr error
 
+	if err := h.throttle(ctx); err != nil {
+		return nil, err
+	}
 	for attempt := 1; attempt <= maxAttempts; attempt++ {
 		req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
 		if err != nil {

@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"log/slog"
 	"net/url"
+	"strings"
 	"time"
 )
 
@@ -18,8 +19,10 @@ type MusicBrainz struct {
 }
 
 func NewMusicBrainz(cache *Cache, log *slog.Logger) *MusicBrainz {
+	hc := newHTTPClient(log)
+	hc.minInterval = 1100 * time.Millisecond // MusicBrainz ToS: ≤1 req/s
 	return &MusicBrainz{
-		http:    newHTTPClient(log),
+		http:    hc,
 		cache:   cache,
 		baseURL: "https://musicbrainz.org/ws/2",
 		ttl:     30 * 24 * time.Hour,
@@ -44,9 +47,17 @@ type mbResponse struct {
 	} `json:"recordings"`
 }
 
+// lucene escapes the two characters that would break a quoted Lucene phrase.
+// A stray '"' in a title (e.g. `Song "Live"`) otherwise yields HTTP 400 and the
+// track fails enrichment on every run.
+func lucene(s string) string {
+	s = strings.ReplaceAll(s, `\`, `\\`)
+	return strings.ReplaceAll(s, `"`, `\"`)
+}
+
 // Lookup finds a recording by artist + title.
 func (m *MusicBrainz) Lookup(ctx context.Context, artist, title string) (Result, error) {
-	query := fmt.Sprintf(`recording:"%s" AND artist:"%s"`, title, artist)
+	query := fmt.Sprintf(`recording:"%s" AND artist:"%s"`, lucene(title), lucene(artist))
 	endpoint := fmt.Sprintf("%s/recording/?query=%s&fmt=json&limit=1", m.baseURL, url.QueryEscape(query))
 
 	cacheKey := "recording:" + artist + "|" + title

@@ -6,6 +6,7 @@ import (
 	"io"
 	"net/http"
 	"path/filepath"
+	"strings"
 
 	"github.com/dok/madok-media/internal/auth"
 	"github.com/dok/madok-media/internal/download"
@@ -501,10 +502,35 @@ func (s *Store) handleExport(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusNotFound, "not_found", "playlist not found")
 		return
 	}
-	text, err := s.exportText(r.Context(), id)
-	if err != nil {
-		writeErr(w, http.StatusInternalServerError, "db_error", err.Error())
-		return
+	var text string
+	if pl.IsSmart {
+		// Smart playlists have no playlist_tracks rows — evaluate the rules, like
+		// handleDownload/handleGet do, else the export is always empty.
+		rs, rerr := s.smartRules(r.Context(), id)
+		if rerr != nil {
+			writeErr(w, http.StatusInternalServerError, "db_error", rerr.Error())
+			return
+		}
+		tracks, eerr := s.evaluate(r.Context(), rs, uid(r))
+		if eerr != nil {
+			writeErr(w, http.StatusInternalServerError, "db_error", eerr.Error())
+			return
+		}
+		var b strings.Builder
+		for _, t := range tracks {
+			if t.ArtistName != nil && *t.ArtistName != "" {
+				fmt.Fprintf(&b, "%s - %s\n", *t.ArtistName, t.Title)
+			} else {
+				fmt.Fprintf(&b, "%s\n", t.Title)
+			}
+		}
+		text = b.String()
+	} else {
+		text, err = s.exportText(r.Context(), id)
+		if err != nil {
+			writeErr(w, http.StatusInternalServerError, "db_error", err.Error())
+			return
+		}
 	}
 	w.Header().Set("Content-Type", "text/plain; charset=utf-8")
 	w.Header().Set("Content-Disposition", fmt.Sprintf("attachment; filename=%q", pl.Name+".txt"))

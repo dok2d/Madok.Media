@@ -6,8 +6,12 @@ import (
 	"strings"
 )
 
-// featRe matches " feat. / ft / featuring / with " (optionally opening a bracket).
-var featRe = regexp.MustCompile(`(?i)\s*[\(\[]?\s*(?:feat\.?|ft\.?|featuring|with)\s+`)
+// featRe matches a standalone " feat. / ft / featuring " marker, optionally
+// opening a bracket. The leading (^|\s) boundary is REQUIRED — without it the
+// old `\s*[\(\[]?` matched empty and split mid-word ("Daft Punk" on the inner
+// "ft "). "with" is intentionally NOT a marker: it appears inside legitimate
+// band names ("Us With Us") far too often to split on safely.
+var featRe = regexp.MustCompile(`(?i)(?:^|\s)[\(\[]?(?:feat\.?|ft\.?|featuring)\s+`)
 
 // moderate (non-feat) delimiters; slash/plus are intentionally excluded so names
 // like "AC/DC" and "Florence + the Machine" survive.
@@ -26,8 +30,15 @@ func splitArtists(raw string, noSplit map[string]bool) []string {
 		return []string{raw}
 	}
 	var out []string
-	for _, part := range featRe.Split(raw, -1) {
-		part = strings.Trim(strings.TrimSpace(part), "()[]")
+	parts := featRe.Split(raw, -1)
+	for i, part := range parts {
+		part = strings.TrimSpace(part)
+		// Only the feat-clause (2nd+ segment) may carry a trailing ")"/"]" from
+		// the "(feat. X)" wrapper; stripping brackets unconditionally corrupted
+		// names like "Sunn O)))" and "(G)I-DLE" on the primary segment.
+		if i > 0 {
+			part = strings.TrimRight(part, ")]")
+		}
 		out = append(out, splitDelims(part, noSplit)...)
 	}
 	return dedupeKeepOrder(out)

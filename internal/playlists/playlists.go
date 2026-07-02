@@ -109,14 +109,29 @@ func (s *Store) create(ctx context.Context, uid, name string, initial []string) 
 		`INSERT INTO playlists (owner_id, name, is_smart) VALUES ($1,$2,false) RETURNING id`, uid, name).Scan(&id); err != nil {
 		return "", err
 	}
-	for i, trackID := range initial {
+	for i, trackID := range dedupe(initial) {
+		// Conflict target is the PK only: an untargeted DO NOTHING also swallowed
+		// UNIQUE(playlist_id, position) violations, silently dropping tracks.
 		if _, err := tx.Exec(ctx,
 			`INSERT INTO playlist_tracks (playlist_id, track_id, position) VALUES ($1,$2,$3)
-			 ON CONFLICT DO NOTHING`, id, trackID, i); err != nil {
+			 ON CONFLICT (playlist_id, track_id) DO NOTHING`, id, trackID, i); err != nil {
 			return "", err
 		}
 	}
 	return id, tx.Commit(ctx)
+}
+
+// dedupe keeps the first occurrence of each id, preserving order.
+func dedupe(ids []string) []string {
+	seen := make(map[string]bool, len(ids))
+	out := ids[:0:0]
+	for _, id := range ids {
+		if !seen[id] {
+			seen[id] = true
+			out = append(out, id)
+		}
+	}
+	return out
 }
 
 func (s *Store) addTracks(ctx context.Context, plID string, trackIDs []string) error {
@@ -125,13 +140,21 @@ func (s *Store) addTracks(ctx context.Context, plID string, trackIDs []string) e
 		return err
 	}
 	defer tx.Rollback(ctx) //nolint:errcheck
+	// Serialize concurrent adds on the playlist row: two writers reading the same
+	// max(position)+1 collided on UNIQUE(playlist_id, position), and the old
+	// untargeted ON CONFLICT DO NOTHING swallowed that violation — the second
+	// device's track vanished while the API answered "added".
+	if _, err := tx.Exec(ctx, `SELECT 1 FROM playlists WHERE id=$1 FOR UPDATE`, plID); err != nil {
+		return err
+	}
 	var pos int
 	if err := tx.QueryRow(ctx, `SELECT COALESCE(max(position)+1, 0) FROM playlist_tracks WHERE playlist_id=$1`, plID).Scan(&pos); err != nil {
 		return err
 	}
-	for _, t := range trackIDs {
+	for _, t := range dedupe(trackIDs) {
 		if _, err := tx.Exec(ctx,
-			`INSERT INTO playlist_tracks (playlist_id, track_id, position) VALUES ($1,$2,$3) ON CONFLICT DO NOTHING`,
+			`INSERT INTO playlist_tracks (playlist_id, track_id, position) VALUES ($1,$2,$3)
+			 ON CONFLICT (playlist_id, track_id) DO NOTHING`,
 			plID, t, pos); err != nil {
 			return err
 		}
@@ -147,16 +170,57 @@ func (s *Store) removeTrack(ctx context.Context, plID, trackID string) error {
 
 // reorder rewrites positions to match the given track order (in a transaction,
 // deleting then reinserting to respect the (playlist_id, position) unique index).
+// The client's list is treated as an ORDERING of current members, not as the
+// new member set: ids it doesn't know about (e.g. soft-deleted tracks hidden
+// from the UI) keep their membership at the end instead of being purged, and
+// unknown/duplicate ids are ignored rather than inserted or erroring.
 func (s *Store) reorder(ctx context.Context, plID string, trackIDs []string) error {
 	tx, err := s.pool.Begin(ctx)
 	if err != nil {
 		return err
 	}
 	defer tx.Rollback(ctx) //nolint:errcheck
+
+	rows, err := tx.Query(ctx,
+		`SELECT track_id FROM playlist_tracks WHERE playlist_id=$1 ORDER BY position`, plID)
+	if err != nil {
+		return err
+	}
+	var existing []string
+	member := map[string]bool{}
+	for rows.Next() {
+		var t string
+		if err := rows.Scan(&t); err != nil {
+			rows.Close()
+			return err
+		}
+		existing = append(existing, t)
+		member[t] = true
+	}
+	rows.Close()
+	if err := rows.Err(); err != nil {
+		return err
+	}
+
+	final := make([]string, 0, len(existing))
+	seen := map[string]bool{}
+	for _, t := range trackIDs {
+		if member[t] && !seen[t] {
+			seen[t] = true
+			final = append(final, t)
+		}
+	}
+	for _, t := range existing { // rows the client didn't mention keep their order
+		if !seen[t] {
+			seen[t] = true
+			final = append(final, t)
+		}
+	}
+
 	if _, err := tx.Exec(ctx, `DELETE FROM playlist_tracks WHERE playlist_id=$1`, plID); err != nil {
 		return err
 	}
-	for i, t := range trackIDs {
+	for i, t := range final {
 		if _, err := tx.Exec(ctx,
 			`INSERT INTO playlist_tracks (playlist_id, track_id, position) VALUES ($1,$2,$3)`, plID, t, i); err != nil {
 			return err
@@ -314,7 +378,7 @@ func (s *Store) exportText(ctx context.Context, plID string) (string, error) {
 		SELECT COALESCE(a.name,''), t.title FROM playlist_tracks pt
 		JOIN tracks t ON t.id = pt.track_id
 		LEFT JOIN artists a ON a.id = t.artist_id
-		WHERE pt.playlist_id=$1 ORDER BY pt.position`, plID)
+		WHERE pt.playlist_id=$1 AND t.deleted_at IS NULL ORDER BY pt.position`, plID)
 	if err != nil {
 		return "", err
 	}
