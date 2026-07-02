@@ -13,13 +13,14 @@ import (
 )
 
 type Store struct {
-	pool      *pgxpool.Pool
-	log       *slog.Logger
-	backupDir string
+	pool        *pgxpool.Pool
+	log         *slog.Logger
+	backupDir   string // tag-write backups
+	dbBackupDir string // pg_dump sidecar output (read-only), for the backups UI
 }
 
-func NewStore(pool *pgxpool.Pool, log *slog.Logger, backupDir string) *Store {
-	return &Store{pool: pool, log: log, backupDir: backupDir}
+func NewStore(pool *pgxpool.Pool, log *slog.Logger, backupDir, dbBackupDir string) *Store {
+	return &Store{pool: pool, log: log, backupDir: backupDir, dbBackupDir: dbBackupDir}
 }
 
 type Dashboard struct {

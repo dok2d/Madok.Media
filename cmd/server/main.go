@@ -198,7 +198,7 @@ func main() {
 	}
 
 	// Admin panel endpoints (stage 15) — require admin role.
-	adminStore := admin.NewStore(appDB.Pool(), log, cfg.TagBackupDir)
+	adminStore := admin.NewStore(appDB.Pool(), log, cfg.TagBackupDir, cfg.DBBackupDir)
 	router.Group(func(ar chi.Router) {
 		ar.Use(authHandler.RequireAuth)
 		ar.Use(authHandler.RequireAdmin)

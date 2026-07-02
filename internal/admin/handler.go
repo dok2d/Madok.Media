@@ -25,6 +25,8 @@ func (s *Store) Routes(r chi.Router) {
 	r.Post("/api/v1/admin/failed-files/{id}/ignore", s.handleIgnore)
 	r.Get("/api/v1/admin/unidentified", s.handleUnidentified)
 	r.Patch("/api/v1/admin/tracks/{id}", s.handlePatchTrack)
+	r.Get("/api/v1/admin/backups", s.handleBackups)
+	r.Get("/api/v1/admin/backups/{name}/download", s.handleBackupDownload)
 }
 
 func (s *Store) handleDashboard(w http.ResponseWriter, r *http.Request) {

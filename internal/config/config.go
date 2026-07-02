@@ -36,6 +36,7 @@ type Config struct {
 	// Metadata enrichment (stage 04).
 	CoversDir        string        `mapstructure:"covers_dir"`
 	TagBackupDir     string        `mapstructure:"tag_backup_dir"`
+	DBBackupDir      string        `mapstructure:"db_backup_dir"` // pg_dump sidecar output (read-only)
 	AubioTrackBin    string        `mapstructure:"aubiotrack_bin"`
 	BPMWorkers       int           `mapstructure:"bpm_workers"`
 	TMDBAPIKey       string        `mapstructure:"tmdb_api_key"`
@@ -90,6 +91,7 @@ func Load() *Config {
 
 		CoversDir:        envOr("COVERS_DIR", "/var/cache/covers"),
 		TagBackupDir:     envOr("TAGWRITE_BACKUP_DIR", ""),
+		DBBackupDir:      envOr("DB_BACKUP_DIR", "/backups"),
 		AubioTrackBin:    envOr("AUBIOTRACK_BIN", "aubiotrack"),
 		BPMWorkers:       envInt("BPM_WORKERS", 2),
 		TMDBAPIKey:       envOr("TMDB_API_KEY", ""),

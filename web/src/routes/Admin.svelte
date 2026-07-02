@@ -22,6 +22,7 @@
       error = (e as Error).message;
     }
     await loadBpm();
+    await loadBackups();
   });
 
   const cards: [keyof Dash, string][] = [
@@ -67,6 +68,36 @@
     }
   }
   onDestroy(() => bpmPoll && clearInterval(bpmPoll));
+
+  interface Backup {
+    name: string;
+    size_bytes: number;
+    mod_time: string;
+  }
+  let backups: Backup[] = [];
+  let backupsConfigured = true;
+  let backupsLoaded = false;
+  async function loadBackups() {
+    try {
+      const r = await api.get<{ data: Backup[]; configured: boolean }>('/admin/backups');
+      backups = r.data ?? [];
+      backupsConfigured = r.configured;
+    } catch {
+      backups = [];
+    } finally {
+      backupsLoaded = true;
+    }
+  }
+  function fmtSize(n: number): string {
+    if (n >= 1 << 30) return (n / (1 << 30)).toFixed(1) + ' ГБ';
+    if (n >= 1 << 20) return (n / (1 << 20)).toFixed(1) + ' МБ';
+    if (n >= 1 << 10) return (n / (1 << 10)).toFixed(0) + ' КБ';
+    return n + ' Б';
+  }
+  function fmtDate(iso: string): string {
+    const d = new Date(iso);
+    return isNaN(d.getTime()) ? iso : d.toLocaleString();
+  }
 
   let cleaning = false;
   let cleanupMsg = '';
@@ -136,7 +167,69 @@
   {#if cleanupMsg}<p class="lbl">{cleanupMsg}</p>{/if}
 </div>
 
+<div class="card maint">
+  <h2>Резервные копии базы</h2>
+  {#if !backupsLoaded}
+    <p class="lbl">Загрузка…</p>
+  {:else if !backupsConfigured}
+    <p class="lbl">Каталог бэкапов не смонтирован в контейнер приложения.</p>
+  {:else if !backups.length}
+    <p class="lbl">Бэкапов пока нет. Их создаёт фоновый сервис pg_dump по расписанию.</p>
+  {:else}
+    <p class="lbl">Создаются автоматически (pg_dump). Восстановление — <code>pg_restore</code> из скачанного файла.</p>
+    <table class="backups">
+      <thead>
+        <tr><th>Файл</th><th class="r">Размер</th><th>Создан</th><th></th></tr>
+      </thead>
+      <tbody>
+        {#each backups as b (b.name)}
+          <tr>
+            <td class="name">{b.name}</td>
+            <td class="r muted">{fmtSize(b.size_bytes)}</td>
+            <td class="muted">{fmtDate(b.mod_time)}</td>
+            <td class="r">
+              <button on:click={() => api.download(`/admin/backups/${encodeURIComponent(b.name)}/download`)}
+                >Скачать</button
+              >
+            </td>
+          </tr>
+        {/each}
+      </tbody>
+    </table>
+  {/if}
+</div>
+
 <style>
+  .backups {
+    width: 100%;
+    border-collapse: collapse;
+    margin-top: var(--space-2);
+    font-size: var(--fs-sm);
+  }
+  .backups th,
+  .backups td {
+    padding: 0.4rem 0.5rem;
+    border-bottom: 1px solid var(--border);
+    text-align: left;
+  }
+  .backups thead th {
+    color: var(--text-secondary);
+    font-size: var(--fs-xs);
+    text-transform: uppercase;
+    letter-spacing: 0.04em;
+  }
+  .backups .r {
+    text-align: right;
+    white-space: nowrap;
+  }
+  .backups .name {
+    font-family: monospace;
+    word-break: break-all;
+  }
+  .backups tbody tr:hover {
+    background: var(--bg-secondary);
+  }
+
   .tabs {
     display: flex;
     flex-wrap: wrap;
