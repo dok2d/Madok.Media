@@ -61,7 +61,14 @@ services:
       # the app itself never deletes or restores anything here.
       - pg_backups:/backups
     networks:
+      # internal: reach the DB. public: OUTBOUND internet — radio ICY titles,
+      # Deezer covers/artist portraits, MusicBrainz, Cover Art Archive and
+      # Last.fm all run server-side; on the egress-less internal network every
+      # one of them failed instantly and radio showed a permanent "Прямой эфир".
+      # No inbound port is exposed by joining a bridge network — Caddy remains
+      # the only entrypoint. The DB and backup sidecar stay internal-only.
       - internal
+      - public
     # Rootless podman drops the host user's supplementary groups inside the user
     # namespace, so group permissions on bind-mounted media (e.g. 770 www-data)
     # would be denied even when the podman user is in that group. keep-groups
