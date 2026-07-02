@@ -21,8 +21,9 @@ const (
 	thumbWidth  = 160
 	thumbHeight = 90
 	// spriteTimeout bounds a single ffmpeg sprite run so a malformed/huge file
-	// can't hang a detached generation forever.
-	spriteTimeout = 90 * time.Second
+	// can't hang a detached generation forever. Generous: even keyframe-only
+	// decode of a long remux takes a while on weak hardware.
+	spriteTimeout = 5 * time.Minute
 	// spriteConcurrency caps simultaneous sprite ffmpeg processes (DoS guard:
 	// a client requesting play-url for many ids must not spawn unbounded ffmpeg).
 	spriteConcurrency = 2
@@ -119,8 +120,13 @@ func (t *ThumbStore) ensureSprite(ctx context.Context, mtype, id, srcPath string
 	}
 	runCtx, cancel := context.WithTimeout(ctx, spriteTimeout)
 	defer cancel()
-	cmd := exec.CommandContext(runCtx, "ffmpeg", "-y", "-i", srcPath,
-		"-vf", vf, "-frames:v", "1", "-an", tmp)
+	// -skip_frame nokey: decode ONLY keyframes. The fps filter alone forced a
+	// FULL decode of the file — a feature-length movie blew every timeout, the
+	// half-built sprite was discarded, and the next playback started the whole
+	// burn again (sprites never materialised, CPU/disk suffered on repeat).
+	// Keyframe previews are indistinguishable for a 160×90 scrub strip.
+	cmd := exec.CommandContext(runCtx, "ffmpeg", "-y", "-skip_frame", "nokey", "-i", srcPath,
+		"-vf", vf, "-frames:v", "1", "-an", "-sn", tmp)
 	if combined, err := cmd.CombinedOutput(); err != nil {
 		_ = os.Remove(tmp)
 		return "", fmt.Errorf("ffmpeg sprite: %w [%s]", err, string(combined))
@@ -129,6 +135,27 @@ func (t *ThumbStore) ensureSprite(ctx context.Context, mtype, id, srcPath string
 		return "", err
 	}
 	return out, nil
+}
+
+// StartDetached kicks a background sprite build unless the file already
+// exists or a build for this id is running. Safe to call on every request —
+// generation itself is bounded by the per-id lock and the ffmpeg semaphore.
+func (t *ThumbStore) StartDetached(mtype, id, srcPath string, duration float64, onErr func(error)) {
+	if _, err := os.Stat(t.spritePath(mtype, id)); err == nil {
+		return
+	}
+	key := mtype + "/" + id
+	t.mu.Lock()
+	_, busy := t.inflight[key]
+	t.mu.Unlock()
+	if busy {
+		return
+	}
+	go func() {
+		if _, err := t.ensureSprite(context.Background(), mtype, id, srcPath, duration); err != nil && onErr != nil {
+			onErr(err)
+		}
+	}()
 }
 
 // thumb dispatches {name} which is "<id>.jpg" (sprite) or "<id>.vtt" (cues).
@@ -155,10 +182,31 @@ func (s *Store) thumbSprite(w http.ResponseWriter, r *http.Request, mid string) 
 		writeErr(w, http.StatusNotFound, "not_found", "video not found")
 		return
 	}
-	sprite, err := s.thumbs.ensureSprite(r.Context(), mtype, mid, path, dur)
-	if err != nil {
-		writeErr(w, http.StatusInternalServerError, "thumb_error", err.Error())
-		return
+	// NEVER generate under the request context: the router's 60s timeout used
+	// to cancel ffmpeg mid-build on every hover. Kick a detached build and wait
+	// briefly — short clips finish in seconds; long ones answer 202 and the
+	// client re-probes while the build keeps running.
+	sprite := s.thumbs.spritePath(mtype, mid)
+	if _, serr := os.Stat(sprite); serr != nil {
+		s.thumbs.StartDetached(mtype, mid, path, dur, func(e error) {
+			s.log.Warn("sprite generation failed", "id", mid, "error", e)
+		})
+		deadline := time.Now().Add(20 * time.Second)
+		for {
+			select {
+			case <-r.Context().Done():
+				return
+			case <-time.After(500 * time.Millisecond):
+			}
+			if _, serr := os.Stat(sprite); serr == nil || time.Now().After(deadline) {
+				break
+			}
+		}
+		if _, serr := os.Stat(sprite); serr != nil {
+			w.Header().Set("Cache-Control", "no-store")
+			w.WriteHeader(http.StatusAccepted) // ещё готовится — клиент переспросит
+			return
+		}
 	}
 	w.Header().Set("Content-Type", "image/jpeg")
 	w.Header().Set("Cache-Control", "private, max-age=86400")

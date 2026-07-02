@@ -25,13 +25,15 @@ while true; do
   # else (unlike album art / portraits, which refetch automatically). A single
   # incremental mirror (cp -au: only new/changed files), not dated tarballs —
   # the cache can be gigabytes and one copy is enough to survive volume loss.
-  if [ -d /covers ]; then
-    mkdir -p "$BACKUP_DIR/covers"
-    if cp -au /covers/. "$BACKUP_DIR/covers/" 2>/dev/null; then
-      echo "[backup] covers mirror updated"
-    else
-      echo "[backup] covers mirror FAILED" >&2
+  for src in covers thumbnails; do
+    if [ -d "/$src" ]; then
+      mkdir -p "$BACKUP_DIR/$src"
+      if cp -au "/$src/." "$BACKUP_DIR/$src/" 2>/dev/null; then
+        echo "[backup] $src mirror updated"
+      else
+        echo "[backup] $src mirror FAILED" >&2
+      fi
     fi
-  fi
+  done
   sleep "$((INTERVAL_HOURS * 3600))"
 done

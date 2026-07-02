@@ -103,13 +103,22 @@
     if (vttText) {
       thumbCues = parseThumbnailVTT(vttText);
       // Verify the sprite image actually loads before we offer hover previews,
-      // otherwise the preview box renders as a black rectangle (#15).
+      // otherwise the preview box renders as a black rectangle (#15). The
+      // server may still be BUILDING the sprite (202 for long files) — keep
+      // re-probing with a cache-buster until it materialises.
       spriteOk = false;
       if (thumbCues.length) {
-        const probe = new Image();
-        probe.onload = () => (spriteOk = probe.naturalWidth > 0);
-        probe.onerror = () => (spriteOk = false);
-        probe.src = thumbCues[0].url;
+        const myGen = gen;
+        const probeOnce = (attempt: number) => {
+          if (myGen !== loadGen || destroyed || spriteOk) return;
+          const probe = new Image();
+          probe.onload = () => (spriteOk = probe.naturalWidth > 0);
+          probe.onerror = () => {
+            if (attempt < 12) setTimeout(() => probeOnce(attempt + 1), 10_000);
+          };
+          probe.src = thumbCues[0].url + (attempt ? `?p=${attempt}` : '');
+        };
+        probeOnce(0);
       }
     }
     resumeAt = resume;
