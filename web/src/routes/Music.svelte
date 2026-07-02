@@ -342,7 +342,9 @@
     opacity: 0.85;
   }
   .wavetile {
-    width: 180px;
+    display: flex;
+    align-items: center;
+    gap: var(--space-3);
   }
   .waveart {
     display: flex;
@@ -384,23 +386,21 @@
   .waveart:hover .playbtn {
     background: rgba(0, 0, 0, 0.6);
   }
-  /* Six moods in a fixed 2-column mini-grid the exact width of the tile —
-     free-wrapping pills used to stretch the featured row's layout. */
+  /* Moods sit in ONE row beside the tile (vertically centered) instead of
+     stacking under it and dragging the featured row down. On narrow screens
+     the row wraps next to the art rather than below the tile. */
   .moods {
-    display: grid;
-    grid-template-columns: repeat(2, 1fr);
-    gap: 0.25rem;
-    margin-top: 0.35rem;
-    width: 180px;
+    display: flex;
+    flex-wrap: wrap;
+    align-content: center;
+    gap: 0.3rem;
+    max-width: 460px;
   }
   .mood {
     font-size: var(--fs-xs);
-    padding: 0.2rem 0.3rem;
+    padding: 0.25rem 0.6rem;
     border-radius: var(--radius-pill);
     white-space: nowrap;
-    overflow: hidden;
-    text-overflow: ellipsis;
-    text-align: center;
     background: var(--bg-secondary);
     border: 1px solid var(--border);
   }
