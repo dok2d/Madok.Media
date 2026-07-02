@@ -2,6 +2,7 @@ package metadata
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"log/slog"
 	"os"
@@ -82,30 +83,45 @@ func (a *BPMAnalyzer) Trigger(parent context.Context) bool {
 	}
 	a.mu.Unlock()
 	go func() {
-		if err := a.RunOnce(context.WithoutCancel(parent)); err != nil {
+		if _, err := a.RunOnce(context.WithoutCancel(parent)); err != nil && !errors.Is(err, ErrBusy) {
 			a.log.Warn("bpm analysis run failed", "error", err)
 		}
 	}()
 	return true
 }
 
+// ErrBusy is returned when an analysis pass is already running (background
+// metadata loop or the legacy trigger endpoint). The job queue matches the
+// "already in progress" text and retries instead of reporting instant success.
+var ErrBusy = errors.New("bpm analysis already in progress")
+
 type pendingTrack struct {
 	id   string
 	path string
 }
 
-// RunOnce analyses every track with NULL bpm (any format). No-op with a warning
-// when aubio/ffmpeg are unavailable, or when a run is already in progress.
-func (a *BPMAnalyzer) RunOnce(ctx context.Context) error {
+// RunOnce analyses tracks with NULL bpm (any format) and returns how many were
+// processed; an optional path prefix scopes the pass to one directory (the
+// scanner's per-folder BPM action). Returns ErrBusy when a pass is already
+// running, and (0, nil) with a warning when aubio/ffmpeg are unavailable.
+func (a *BPMAnalyzer) RunOnce(ctx context.Context, pathPrefix ...string) (int, error) {
+	prefix := ""
+	if len(pathPrefix) > 0 {
+		prefix = pathPrefix[0]
+	}
+	return a.runOnce(ctx, prefix)
+}
+
+func (a *BPMAnalyzer) runOnce(ctx context.Context, prefix string) (int, error) {
 	if !a.Available() {
 		a.log.Warn("aubiotrack/ffmpeg not found; skipping BPM analysis",
 			"aubiotrack", a.aubioTrack, "aubiotrack_found", lookable(a.aubioTrack), "ffmpeg_found", lookable(a.ffmpeg))
-		return nil
+		return 0, nil
 	}
 	a.mu.Lock()
 	if a.running {
 		a.mu.Unlock()
-		return nil
+		return 0, ErrBusy
 	}
 	a.running = true
 	a.done = 0
@@ -118,25 +134,28 @@ func (a *BPMAnalyzer) RunOnce(ctx context.Context) error {
 	}()
 
 	rows, err := a.pool.Query(ctx, `
-		SELECT id, path FROM tracks WHERE bpm IS NULL AND deleted_at IS NULL ORDER BY created_at`)
+		SELECT id, path FROM tracks
+		WHERE bpm IS NULL AND deleted_at IS NULL
+		  AND ($1 = '' OR path = $1 OR path LIKE $1 || '/%')
+		ORDER BY created_at`, prefix)
 	if err != nil {
-		return fmt.Errorf("query pending bpm tracks: %w", err)
+		return 0, fmt.Errorf("query pending bpm tracks: %w", err)
 	}
 	var pending []pendingTrack
 	for rows.Next() {
 		var p pendingTrack
 		if err := rows.Scan(&p.id, &p.path); err != nil {
 			rows.Close()
-			return fmt.Errorf("scan pending track: %w", err)
+			return 0, fmt.Errorf("scan pending track: %w", err)
 		}
 		pending = append(pending, p)
 	}
 	rows.Close()
 	if err := rows.Err(); err != nil {
-		return err
+		return 0, err
 	}
 	if len(pending) == 0 {
-		return nil
+		return 0, nil
 	}
 	a.mu.Lock()
 	a.total = len(pending)
@@ -172,13 +191,13 @@ func (a *BPMAnalyzer) RunOnce(ctx context.Context) error {
 		case <-ctx.Done():
 			close(jobs)
 			wg.Wait()
-			return ctx.Err()
+			return int(a.done), ctx.Err()
 		case jobs <- p:
 		}
 	}
 	close(jobs)
 	wg.Wait()
-	return nil
+	return int(a.done), nil
 }
 
 // analyze decodes the track to a temp mono WAV (first 120s, enough for a stable

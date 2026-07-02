@@ -24,6 +24,7 @@ const (
 	KindArtistImages Kind = "artist_images"
 	KindCleanup      Kind = "cleanup"
 	KindEnrich       Kind = "enrich" // external metadata recognition (MusicBrainz/TMDB)
+	KindDedupe       Kind = "dedupe" // hide byte-identical duplicate files
 )
 
 type Status string

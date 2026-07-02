@@ -4,6 +4,7 @@
   import { confirmModal, alertModal } from '../lib/modal';
   import Crumbs from '../lib/Crumbs.svelte';
   import Icon from '../lib/Icon.svelte';
+  import Pager from '../lib/Pager.svelte';
   import { engine } from '../audio/engine';
   import type { Track } from '../api/types';
 
@@ -20,7 +21,15 @@
     tracks: DupTrack[];
   }
 
+  // The list is paged and the header numbers come from the server: with tens
+  // of thousands of duplicate groups a full listing froze the page (and the
+  // JSON alone was tens of megabytes).
+  const LIMIT = 50;
   let groups: DupGroup[] = [];
+  let page = 0;
+  let totalGroups = 0;
+  let extraTracks = 0;
+  let extraBytes = 0;
   let loading = true;
   let error = '';
   let cleaning = false;
@@ -28,19 +37,27 @@
   async function load() {
     loading = true;
     try {
-      groups = (await api.get<{ data: DupGroup[] }>('/admin/duplicates')).data ?? [];
+      const r = await api.get<{
+        data: DupGroup[];
+        total_groups: number;
+        extra_tracks: number;
+        extra_bytes: number;
+      }>('/admin/duplicates', { limit: LIMIT, offset: page * LIMIT });
+      groups = r.data ?? [];
+      totalGroups = r.total_groups ?? 0;
+      extraTracks = r.extra_tracks ?? 0;
+      extraBytes = r.extra_bytes ?? 0;
     } catch (e) {
       error = (e as Error).message;
     } finally {
       loading = false;
     }
   }
-
-  $: extraTracks = groups.reduce((n, g) => n + g.tracks.length - 1, 0);
-  $: extraBytes = groups.reduce(
-    (n, g) => n + g.tracks.slice(1).reduce((m, t) => m + t.size_bytes, 0),
-    0,
-  );
+  function onPage(e: CustomEvent<number>) {
+    page = e.detail;
+    load();
+    window.scrollTo(0, 0);
+  }
 
   function fmtSize(n: number): string {
     if (n >= 1 << 30) return (n / (1 << 30)).toFixed(1) + ' ГБ';
@@ -48,23 +65,22 @@
     return (n / (1 << 10)).toFixed(0) + ' КБ';
   }
 
+  // Bulk cleanup runs through the shared maintenance queue: it can be long on
+  // big libraries, gets a status row in «Обслуживание → Процессы», per-job
+  // cancellation, and never races a scan.
   async function cleanupAll() {
     if (
       !(await confirmModal(
         `Вычистить все дубли: ${extraTracks} лишних записей будут скрыты из базы (мягкое удаление, файлы на диске не трогаются). ` +
           'В каждой группе останется копия с лучшим битрейтом; лайки и плейлисты переедут на неё.',
-        { ok: 'Вычистить', danger: true },
+        { ok: 'В очередь', danger: true },
       ))
     )
       return;
     cleaning = true;
     try {
-      const r = await api.post<{ groups_cleaned: number; tracks_removed: number }>(
-        '/admin/duplicates/cleanup',
-        {},
-      );
-      await alertModal(`Готово: групп ${r.groups_cleaned}, скрыто записей ${r.tracks_removed}.`);
-      await load();
+      await api.post('/admin/jobs', { kind: 'dedupe' });
+      await alertModal('Поставлено в очередь. Статус и итог — в «Обслуживание → Процессы»; список здесь обновится после завершения.');
     } catch (e) {
       await alertModal('Ошибка: ' + (e as Error).message);
     } finally {
@@ -82,7 +98,7 @@
       return;
     try {
       await api.post('/admin/duplicates/cleanup', { hashes: [g.hash] });
-      groups = groups.filter((x) => x.hash !== g.hash);
+      await load(); // totals changed too — refresh the page slice
     } catch (e) {
       await alertModal('Ошибка: ' + (e as Error).message);
     }
@@ -103,8 +119,8 @@
 
 <Crumbs items={[{ title: 'Админка', href: '#/admin' }]} current="Дубликаты" />
 <div class="head">
-  <h1>Дубликаты файлов {#if groups.length}<span class="count">{groups.length} групп</span>{/if}</h1>
-  {#if groups.length}
+  <h1>Дубликаты файлов {#if totalGroups}<span class="count">{totalGroups} групп</span>{/if}</h1>
+  {#if totalGroups}
     <button class="primary" on:click={cleanupAll} disabled={cleaning}>
       {cleaning ? 'Вычистка…' : `Вычистить все (${extraTracks}, ${fmtSize(extraBytes)})`}
     </button>
@@ -119,7 +135,7 @@
 
 {#if loading}
   <div class="skels">{#each Array(5) as _, i (i)}<div class="skeleton row"></div>{/each}</div>
-{:else if !groups.length}
+{:else if !totalGroups}
   <p class="muted empty">Дубликатов не найдено — каталог чист.</p>
 {:else}
   {#each groups as g (g.hash)}
@@ -153,6 +169,7 @@
       </table>
     </div>
   {/each}
+  <Pager {page} limit={LIMIT} total={totalGroups} on:page={onPage} />
 {/if}
 
 <style>

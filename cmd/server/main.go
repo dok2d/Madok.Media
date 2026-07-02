@@ -220,8 +220,23 @@ func main() {
 	// Admin job queue: serialized maintenance work (scan / metadata refresh per
 	// directory, BPM, artist images) with per-job cancellation.
 	jobQueue := jobs.NewQueue(log)
-	jobQueue.Register(jobs.KindBPM, func(ctx context.Context, _ *jobs.Job) error {
-		return bpmAnalyzer.RunOnce(ctx)
+	jobQueue.Register(jobs.KindBPM, func(ctx context.Context, j *jobs.Job) error {
+		// ErrBusy propagates as-is: the queue's busy-retry matches its text and
+		// waits for the concurrent pass instead of reporting instant success.
+		n, err := bpmAnalyzer.RunOnce(ctx, j.Path)
+		if err != nil {
+			return err
+		}
+		j.Note = fmt.Sprintf("проанализировано треков: %d", n)
+		return nil
+	})
+	jobQueue.Register(jobs.KindDedupe, func(ctx context.Context, j *jobs.Job) error {
+		cleaned, removed, err := catalogStore.CleanupDuplicates(ctx, nil)
+		if err != nil {
+			return err
+		}
+		j.Note = fmt.Sprintf("групп: %d, скрыто копий: %d", cleaned, removed)
+		return nil
 	})
 	jobQueue.Register(jobs.KindCleanup, func(ctx context.Context, j *jobs.Job) error {
 		counts, err := catalogStore.CleanupCatalog(ctx)
@@ -473,7 +488,7 @@ func runMetadataLoop(ctx context.Context, log *slog.Logger, interval time.Durati
 		interval = 6 * time.Hour
 	}
 	run := func() {
-		if err := bpm.RunOnce(ctx); err != nil {
+		if _, err := bpm.RunOnce(ctx); err != nil && !errors.Is(err, metadata.ErrBusy) {
 			log.Warn("bpm analysis run failed", "error", err)
 		}
 		if err := enricher.RunOnce(ctx); err != nil {

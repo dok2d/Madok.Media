@@ -34,7 +34,7 @@
   // ── Unified job queue (scan / meta refresh / BPM / artist images) ──
   interface Job {
     id: string;
-    kind: 'scan' | 'refresh_meta' | 'bpm' | 'artist_images' | 'cleanup';
+    kind: 'scan' | 'refresh_meta' | 'bpm' | 'artist_images' | 'cleanup' | 'dedupe';
     path?: string;
     kinds?: string[];
     status: 'queued' | 'running' | 'done' | 'failed' | 'cancelled';
@@ -56,6 +56,7 @@
     bpm: 'Анализ BPM',
     artist_images: 'Портреты исполнителей',
     cleanup: 'Очистка каталога',
+    dedupe: 'Вычистка дубликатов',
   };
   const STATUS_LABEL: Record<Job['status'], string> = {
     queued: 'в очереди',
@@ -353,8 +354,8 @@
   onDestroy(() => clearInterval(timer));
 </script>
 
-<h1>Сканер</h1>
-<Crumbs items={[{ title: 'Админка', href: '#/admin' }]} current="Сканер" />
+<h1>Обслуживание</h1>
+<Crumbs items={[{ title: 'Админка', href: '#/admin' }]} current="Обслуживание" />
 {#if error}<p class="err">{error}</p>{/if}
 
 {#if status}
@@ -362,7 +363,8 @@
     <div class="jobshead">
       <h2>Процессы</h2>
       <div class="jobactions">
-        <button on:click={() => enqueue('scan')} title="Полный скан всей библиотеки">Сканировать всё</button>
+        <span class="scopelbl muted">Вся библиотека:</span>
+        <button on:click={() => enqueue('scan')} title="Полный скан всей библиотеки">Сканировать</button>
         <button on:click={() => refreshMeta()} title="Перечитать теги всех файлов, обновить базу на месте"
           >Актуализировать мету</button
         >
@@ -372,8 +374,14 @@
         </button>
         <button
           on:click={() => enqueue('cleanup')}
-          title="Слить дубликаты исполнителей/альбомов/жанров и удалить записи без треков"
+          title="Слить сущности с ОДИНАКОВЫМИ НАЗВАНИЯМИ (исполнители/альбомы/жанры) и удалить пустые. Файлы не трогаются."
           >Очистка каталога</button
+        >
+        <a
+          class="btnlike"
+          href="#/admin/duplicates"
+          title="Найти ОДИНАКОВЫЕ ФАЙЛЫ (по содержимому) в разных папках и скрыть лишние копии"
+          >Дубликаты файлов…</a
         >
       </div>
     </div>
@@ -519,6 +527,12 @@
               disabled={selectedCount === 0}
               title="Перечитать теги файлов этой папки и обновить базу на месте (в очередь)"
               >Актуализировать мету папки</button
+            >
+            <button
+              on:click={() => enqueue('bpm', selectedPath)}
+              disabled={selectedCount === 0}
+              title="Посчитать BPM трекам этой папки, у которых его нет (в очередь)"
+              >BPM папки</button
             >
             <button on:click={() => (editingPath = selectedPath)} disabled={selectedCount === 0}
               >Редактировать мету</button
@@ -729,6 +743,26 @@
     display: flex;
     gap: var(--space-2);
     flex-wrap: wrap;
+    align-items: center;
+  }
+  .scopelbl {
+    font-size: var(--fs-xs);
+    text-transform: uppercase;
+    letter-spacing: 0.04em;
+  }
+  .btnlike {
+    display: inline-flex;
+    align-items: center;
+    padding: 0.4rem 0.8rem;
+    border: 1px solid var(--border);
+    border-radius: var(--radius-sm);
+    background: var(--bg-elevated);
+    color: var(--text-primary);
+    text-decoration: none;
+  }
+  .btnlike:hover {
+    background: var(--bg-secondary);
+    color: var(--text-primary);
   }
   .jobrow {
     display: flex;

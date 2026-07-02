@@ -47,7 +47,9 @@ func (s *Store) dashboard(ctx context.Context) (*Dashboard, error) {
 			(SELECT count(*) FROM video_container),
 			(SELECT count(*) FROM failed_files WHERE ignored = false),
 			(SELECT count(*) FROM lastfm_pending_scrobbles WHERE failed = false),
-			(SELECT count(*) FROM tracks WHERE is_identified = false AND deleted_at IS NULL)
+			(SELECT count(*) FROM tracks t WHERE t.deleted_at IS NULL AND (t.artist_id IS NULL OR t.album_id IS NULL
+			   OR EXISTS (SELECT 1 FROM artists ua WHERE ua.id = t.artist_id AND ua.name = '(Unknown Artist)')
+			   OR EXISTS (SELECT 1 FROM albums ub WHERE ub.id = t.album_id AND ub.title = '(Unknown Album)')))
 	`).Scan(&d.Users, &d.ActiveWeek, &d.Tracks, &d.Videos, &d.VideoGroups, &d.FailedFiles, &d.PendingScrobbles, &d.Unidentified)
 	if err != nil {
 		return nil, err
@@ -107,7 +109,14 @@ type UnidentifiedTrack struct {
 }
 
 func (s *Store) listUnidentified(ctx context.Context, limit, offset int, q string) ([]UnidentifiedTrack, int64, error) {
-	where := `WHERE t.is_identified = false AND t.deleted_at IS NULL
+	// "Unidentified" = genuinely incomplete metadata (no artist/album or the
+	// Unknown placeholders) — NOT is_identified, which merely tracks whether the
+	// MusicBrainz enrichment confirmed a track and is false for perfectly tagged
+	// libraries too.
+	where := `WHERE t.deleted_at IS NULL
+		AND (t.artist_id IS NULL OR t.album_id IS NULL
+		   OR EXISTS (SELECT 1 FROM artists ua WHERE ua.id = t.artist_id AND ua.name = '(Unknown Artist)')
+		   OR EXISTS (SELECT 1 FROM albums ub WHERE ub.id = t.album_id AND ub.title = '(Unknown Album)'))
 		AND ($1 = '' OR t.path ILIKE '%' || $1 || '%' OR t.title ILIKE '%' || $1 || '%')`
 	var total int64
 	if err := s.pool.QueryRow(ctx, `SELECT count(*) FROM tracks t `+where, q).Scan(&total); err != nil {

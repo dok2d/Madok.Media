@@ -1,6 +1,5 @@
 <script lang="ts">
-  import { onMount, onDestroy } from 'svelte';
-  import { confirmModal } from '../lib/modal';
+  import { onMount } from 'svelte';
   import { api } from '../api/client';
 
   interface Dash {
@@ -21,7 +20,6 @@
     } catch (e) {
       error = (e as Error).message;
     }
-    await loadBpm();
     await loadBackups();
   });
 
@@ -35,39 +33,6 @@
     ['unidentified', 'Не опознано'],
     ['pending_scrobbles', 'Pending скроблов'],
   ];
-
-  // ── BPM recalculation (fills tracks with NULL bpm, with progress) ──
-  interface BpmStatus {
-    running: boolean;
-    done: number;
-    total: number;
-    available: boolean;
-    pending: number;
-  }
-  let bpm: BpmStatus | null = null;
-  let bpmPoll: ReturnType<typeof setInterval> | null = null;
-  async function loadBpm() {
-    try {
-      bpm = await api.get<BpmStatus>('/admin/bpm/status');
-      if (bpm.running && !bpmPoll) {
-        bpmPoll = setInterval(loadBpm, 1500);
-      } else if (!bpm.running && bpmPoll) {
-        clearInterval(bpmPoll);
-        bpmPoll = null;
-      }
-    } catch {
-      bpm = null;
-    }
-  }
-  async function recalcBpm() {
-    try {
-      await api.post('/admin/bpm/analyze');
-      await loadBpm();
-    } catch (e) {
-      cleanupMsg = 'BPM: ' + (e as Error).message;
-    }
-  }
-  onDestroy(() => bpmPoll && clearInterval(bpmPoll));
 
   interface Backup {
     name: string;
@@ -132,30 +97,13 @@
     }
   }
 
-  let cleaning = false;
-  let cleanupMsg = '';
-  // Runs through the shared maintenance queue (see Сканер → Процессы), so it
-  // never races a scan and is cancellable per-job like everything else.
-  async function cleanup() {
-    if (!(await confirmModal('Слить дубликаты исполнителей/альбомов и удалить пустые (без треков)?', { ok: 'Очистить' }))) return;
-    cleaning = true;
-    cleanupMsg = '';
-    try {
-      await api.post('/admin/jobs', { kind: 'cleanup' });
-      cleanupMsg = 'Поставлено в очередь — результат и прогресс в «Сканер → Процессы».';
-    } catch (e) {
-      cleanupMsg = 'Ошибка: ' + (e as Error).message;
-    } finally {
-      cleaning = false;
-    }
-  }
 </script>
 
 <h1>Админ-панель</h1>
 <nav class="tabs">
   <a href="#/admin/users">Пользователи</a>
   <a href="#/admin/invites">Инвайты</a>
-  <a href="#/admin/scanner">Сканер</a>
+  <a href="#/admin/scanner">Обслуживание</a>
   <a href="#/admin/sections">Разделы</a>
   <a href="#/admin/unidentified">Не опознано</a>
   <a href="#/admin/duplicates">Дубликаты</a>
@@ -173,33 +121,10 @@
   </div>
 {/if}
 
-{#if bpm}
-  <div class="card maint">
-    <h2>BPM</h2>
-    {#if !bpm.available}
-      <p class="lbl">Анализатор недоступен (нет aubio/ffmpeg в окружении).</p>
-    {:else if bpm.running}
-      <p class="lbl">Идёт анализ: {bpm.done} / {bpm.total}…</p>
-      <progress value={bpm.done} max={bpm.total || 1}></progress>
-    {:else}
-      <p class="lbl">
-        {bpm.pending > 0 ? `Треков без BPM: ${bpm.pending}` : 'У всех треков есть BPM.'}
-      </p>
-      <button class="primary" on:click={recalcBpm} disabled={bpm.pending === 0}>Пересчитать BPM</button>
-    {/if}
-  </div>
-{/if}
-
-<div class="card maint">
-  <h2>Очистка каталога</h2>
-  <p class="lbl">
-    Сливает дубликаты исполнителей и альбомов (одинаковые названия) и удаляет записи без треков.
-  </p>
-  <button class="primary" on:click={cleanup} disabled={cleaning}
-    >{cleaning ? 'Ставлю в очередь…' : 'Слить дубликаты и очистить пустые'}</button
-  >
-  {#if cleanupMsg}<p class="lbl">{cleanupMsg}</p>{/if}
-</div>
+<p class="hint muted">
+  Обслуживание базы — сканирование, актуализация меты, BPM, портреты, очистка каталога и вычистка
+  дубликатов — собрано в разделе <a href="#/admin/scanner">Обслуживание</a> (панель «Процессы»).
+</p>
 
 <div class="card maint">
   <h2>Резервные копии базы</h2>
