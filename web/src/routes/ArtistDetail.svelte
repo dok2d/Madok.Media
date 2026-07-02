@@ -226,6 +226,10 @@
     grid-template-columns: repeat(auto-fill, minmax(180px, 1fr));
     gap: 1rem;
   }
+  /* Breathing room between the sections (albums grid → «Популярные треки»). */
+  h2 {
+    margin-top: var(--space-6);
+  }
   .hero {
     background: linear-gradient(
       145deg,
