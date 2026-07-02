@@ -194,14 +194,14 @@ func (s *Store) getArtist(w http.ResponseWriter, r *http.Request) {
 }
 
 // tracksByArtist returns tracks where the artist is any of the credited
-// artists. Order: the user's most-played first (personal play frequency);
-// never-played tracks follow, newest albums first, keeping the in-album
-// disc/track order.
+// artists. Order: most-played first (play counts across ALL users — the
+// server-wide popularity of the artist's work); never-played tracks follow,
+// newest albums first, keeping the in-album disc/track order.
 func (s *Store) tracksByArtist(ctx context.Context, artistID, uid string) ([]Track, error) {
 	rows, err := s.pool.Query(ctx, trackSelect+`
 		LEFT JOIN (
 			SELECT track_id, count(*) AS plays FROM listening_events
-			WHERE user_id = $2 GROUP BY track_id
+			GROUP BY track_id
 		) pc ON pc.track_id = t.id
 		WHERE t.deleted_at IS NULL AND t.section_id IS NULL
 		  AND t.id IN (SELECT track_id FROM track_artists WHERE artist_id = $1)

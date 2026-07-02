@@ -124,7 +124,7 @@
       <a class="artist" href={'#/music/artists/' + a.id}>
         <span class="face">
           {#if a.has_image}
-            <img src={`/api/v1/covers/${a.id}?size=256`} alt="" loading="lazy" use:coverFallback={'artist'} />
+            <img src={`/api/v1/covers/${a.id}?size=128`} alt="" loading="lazy" use:coverFallback={'artist'} />
           {:else}
             <span class="letter">{initial(a.name)}</span>
           {/if}
