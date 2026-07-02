@@ -87,7 +87,9 @@ const inflightGets = new Map<string, Promise<unknown>>();
 
 export const api = {
   get: <T>(path: string, query?: Options['query'], redirectOn401 = true): Promise<T> => {
-    const key = buildURL(path, query);
+    // Key includes redirectOn401 so a non-redirecting probe (bootstrap's
+    // /auth/me) is never coalesced onto a redirecting caller (or vice versa).
+    const key = (redirectOn401 ? 'R ' : 'N ') + buildURL(path, query);
     const existing = inflightGets.get(key);
     if (existing) return existing as Promise<T>;
     const p = request<T>(path, { method: 'GET', query, redirectOn401 }).finally(() =>

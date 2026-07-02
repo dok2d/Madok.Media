@@ -8,9 +8,13 @@ import "net/http"
 // and covers are same-origin. connect-src stays 'self' — the browser never
 // talks to third parties directly (artist images / Deezer are server-side).
 func SecurityHeaders(next http.Handler) http.Handler {
+	// media-src allows any host: internet-radio stations stream directly from
+	// arbitrary third-party servers into the <audio> element (the app's own
+	// media is same-origin, covered by 'self'). connect-src stays 'self' — XHR
+	// never leaves the origin.
 	const csp = "default-src 'self'; " +
 		"img-src 'self' data:; " +
-		"media-src 'self' blob:; " +
+		"media-src 'self' blob: https: http:; " +
 		"style-src 'self' 'unsafe-inline'; " + // Svelte scoped styles inject <style>
 		"script-src 'self'; " +
 		"connect-src 'self'; " +
