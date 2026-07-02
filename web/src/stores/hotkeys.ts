@@ -1,4 +1,5 @@
 import { writable } from 'svelte/store';
+import { handleSpatialKey } from './spatialnav';
 
 // Hotkey context drives which actions some keys map to (e.g. Shift+Right is
 // "next chapter" in video but "seek forward" elsewhere). Players (stage 08/09)
@@ -85,6 +86,9 @@ export function installHotkeys(): void {
   installed = true;
   document.addEventListener('keydown', (e) => {
     const key = keyOf(e);
+    // TV mode: D-pad arrows move focus (spatial nav) instead of triggering the
+    // player's seek/volume shortcuts. Consumes the event when it moves focus.
+    if (handleSpatialKey(e)) return;
     // In editable fields ignore everything except Escape.
     if (isEditable(e.target) && key !== 'Escape') return;
 
