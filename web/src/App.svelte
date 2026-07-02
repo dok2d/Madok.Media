@@ -37,7 +37,7 @@
     await bootstrap();
     // Decide the cross-tab leader; only the leader owns audio & restores the
     // last session. Followers mirror the leader's live state (see crosstab.ts).
-    await engine.initCrosstab();
+    engine.initCrosstab();
     void engine.restoreSession();
     // Last.fm web-auth callback returns to "/" with ?token=...
     const token = new URLSearchParams(window.location.search).get('token');

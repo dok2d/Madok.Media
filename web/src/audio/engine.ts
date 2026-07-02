@@ -169,25 +169,53 @@ class AudioEngine {
   }
 
   // ── Cross-tab coordination (see crosstab.ts) ────────────────────────
-  // A follower tab owns no audio; its control actions are forwarded to the
-  // leader. forwardIfFollower returns true (and posts the command) when this tab
-  // is NOT the leader, so the caller returns early.
-  private forwardIfFollower(cmd: string, args: unknown[]): boolean {
-    if (crosstab.amLeader()) return false;
+  // Ownership follows the gesture: STARTING playback always happens in the
+  // current tab (claiming ownership); ADJUSTMENTS (pause/next/seek/volume/…)
+  // are forwarded to the owner when the sound lives in another tab.
+  // forwardIfRemote returns true (and posts the command) in that case.
+  private forwardIfRemote(cmd: string, args: unknown[]): boolean {
+    if (!crosstab.hasRemoteOwner()) return false;
     crosstab.sendCommand(cmd, args);
     return true;
   }
 
-  // applyCommand runs a command the LEADER received from a follower. On the
-  // leader forwardIfFollower is always false, so the real method executes.
+  // applyCommand runs a command the OWNER received from another tab.
   applyCommand(cmd: string, args: unknown[]): void {
     const fn = (this as unknown as Record<string, (...a: unknown[]) => unknown>)[cmd];
     if (typeof fn === 'function') void fn.apply(this, args);
   }
 
-  // applyRemoteState mirrors the leader's state into a follower's store. The
-  // follower drives no audio, so this only updates the UI. Broadcasting is
-  // guarded to leaders, so setting the store here can't echo.
+  // quietStop silences this tab WITHOUT going through pause() — pause() would
+  // forward to the new owner (we just lost ownership) and pause it right back.
+  private quietStop(): void {
+    this.cancelCrossfade();
+    this.activeDeck()?.el.pause();
+    this.idleDeck()?.el.pause();
+    this.radioEl?.pause();
+    if (this.eventID) {
+      completeListening(this.eventID, get(player).position);
+      this.eventID = null;
+    }
+  }
+
+  // playHere pulls the sound into THIS tab: claim ownership and continue the
+  // mirrored queue (or radio) from the mirrored position.
+  async playHere(): Promise<void> {
+    const s = get(player);
+    if (s.radio) {
+      await this.playRadio(s.radio.id, s.radio.name, s.radio.url);
+      return;
+    }
+    if (!s.queue.length) return;
+    crosstab.claimOwnership();
+    this.pendingSeek = s.position || 0;
+    await this.loadActive(false);
+    await this.play();
+  }
+
+  // applyRemoteState mirrors the owner's state into this tab's store. A
+  // non-owner drives no audio, so this only updates the UI. Broadcasting is
+  // guarded to the owner, so setting the store here can't echo.
   applyRemoteState(state: unknown): void {
     if (!state || typeof state !== 'object') return;
     const st = state as PlayerState & { __noqueue?: boolean };
@@ -204,9 +232,9 @@ class AudioEngine {
     }
   }
 
-  // initCrosstab decides leadership and, on the leader, broadcasts state changes
-  // (throttled). Returns whether this tab is the leader. Safe to call once.
-  async initCrosstab(): Promise<boolean> {
+  // initCrosstab wires the channel and, while this tab owns the audio,
+  // broadcasts state changes (throttled). Synchronous — no election window.
+  initCrosstab(): void {
     let latest: PlayerState | null = null;
     let lastSent = 0;
     let pending: ReturnType<typeof setTimeout> | null = null;
@@ -225,32 +253,38 @@ class AudioEngine {
         crosstab.broadcastState(latest);
       }
     };
-    const leader = await crosstab.init({
+    crosstab.init({
       applyCommand: (cmd, args) => this.applyCommand(cmd, args),
       applyState: (s) => this.applyRemoteState(s),
       getSnapshot: () => get(player),
-      onBecomeLeader: () => {
-        // Took over from a departed leader: load the current track (paused) so
-        // the user can resume from the mirrored queue/position.
-        if (get(player).queue.length > 0 && !get(player).radio) void this.loadActive(false);
+      onTakenOver: () => this.quietStop(),
+      onOwnerGone: () => {
+        // The owning tab left: prep a paused local resume from the mirrored
+        // queue/position. Nothing auto-plays (autoplay needs a gesture).
+        const st = get(player);
+        if (st.queue.length > 0 && !st.radio) {
+          this.pendingSeek = st.position || 0;
+          player.update((x) => ({ ...x, isPlaying: false }));
+          void this.loadActive(false);
+        }
       },
     });
-    // Leader mirrors every store change to the other tabs, throttled so the ~4/s
-    // position ticks don't flood the channel (queue can be large).
+    // The owner mirrors every store change to the other tabs, throttled so the
+    // ~4/s position ticks don't flood the channel (queue can be large).
     player.subscribe((s) => {
-      if (!crosstab.amLeader()) return;
+      if (!crosstab.amOwner()) return;
       latest = s;
       const now = Date.now();
       if (now - lastSent >= 400) flush();
       else if (!pending) pending = setTimeout(flush, 400 - (now - lastSent));
     });
-    return leader;
   }
 
-  // restoreSession reloads the last queue + position without autoplaying. Only
-  // the leader loads audio; followers mirror the leader's live state instead.
+  // restoreSession reloads the last queue + position without autoplaying.
+  // Skipped when another tab already owns live playback (its welcome snapshot
+  // mirrors here instead); a late welcome simply overwrites the restored state.
   async restoreSession(): Promise<void> {
-    if (!crosstab.amLeader()) return;
+    if (crosstab.hasRemoteOwner()) return;
     try {
       const r = await getAudioResume();
       if (!r.queue || r.queue.length === 0) return;
@@ -331,7 +365,7 @@ class AudioEngine {
   // ── Public actions ────────────────────────────────────────────────
 
   async playQueue(tracks: Track[], start = 0): Promise<void> {
-    if (this.forwardIfFollower('playQueue', [tracks, start])) return;
+    crosstab.claimOwnership(); // starting playback always claims THIS tab
     this.stopRadio();
     player.update((s) => ({
       ...s,
@@ -350,7 +384,7 @@ class AudioEngine {
   // user's affinity profile + mood; the queue only ever contains tracks the
   // wave has already played plus the current one.
   async playWave(mood: 'calm' | 'work' | 'drive'): Promise<void> {
-    if (this.forwardIfFollower('playWave', [mood])) return;
+    crosstab.claimOwnership();
     this.stopRadio();
     player.update((s) => ({
       ...s,
@@ -368,7 +402,7 @@ class AudioEngine {
   }
 
   stopWave(): void {
-    if (this.forwardIfFollower('stopWave', [])) return;
+    if (this.forwardIfRemote('stopWave', [])) return;
     player.update((s) => ({ ...s, wave: null }));
   }
 
@@ -430,7 +464,7 @@ class AudioEngine {
   // streams without CORS would otherwise be "tainted" and output silence through
   // a MediaElementSource. No duration, history, prefetch or resume.
   async playRadio(id: string, name: string, url: string): Promise<void> {
-    if (this.forwardIfFollower('playRadio', [id, name, url])) return;
+    crosstab.claimOwnership();
     if (this.eventID) {
       completeListening(this.eventID, get(player).position);
       this.eventID = null;
@@ -548,7 +582,7 @@ class AudioEngine {
   }
 
   async appendToQueue(tracks: Track[]): Promise<void> {
-    if (this.forwardIfFollower('appendToQueue', [tracks])) return;
+    if (this.forwardIfRemote('appendToQueue', [tracks])) return;
     player.update((s) => ({
       ...s,
       queue: [...s.queue, ...tracks],
@@ -557,7 +591,7 @@ class AudioEngine {
   }
 
   async playNextInQueue(track: Track): Promise<void> {
-    if (this.forwardIfFollower('playNextInQueue', [track])) return;
+    if (this.forwardIfRemote('playNextInQueue', [track])) return;
     player.update((s) => {
       const q = [...s.queue];
       q.splice(s.activeIndex + 1, 0, track);
@@ -566,14 +600,14 @@ class AudioEngine {
   }
 
   clearQueue(): void {
-    if (this.forwardIfFollower('clearQueue', [])) return;
+    if (this.forwardIfRemote('clearQueue', [])) return;
     this.pause();
     player.update((s) => ({ ...s, queue: [], originalQueue: [], activeIndex: -1, isPlaying: false }));
   }
 
   // removeAt drops one track from the queue, keeping the active track stable.
   async removeAt(i: number): Promise<void> {
-    if (this.forwardIfFollower('removeAt', [i])) return;
+    if (this.forwardIfRemote('removeAt', [i])) return;
     const s = get(player);
     if (i < 0 || i >= s.queue.length) return;
     const removed = s.queue[i];
@@ -595,7 +629,7 @@ class AudioEngine {
   }
 
   async setActiveIndex(i: number): Promise<void> {
-    if (this.forwardIfFollower('setActiveIndex', [i])) return;
+    crosstab.claimOwnership(); // clicking a queue row starts playback HERE
     const s = get(player);
     if (i < 0 || i >= s.queue.length) return;
     player.update((st) => ({ ...st, activeIndex: i }));
@@ -605,7 +639,7 @@ class AudioEngine {
   // moveInQueue reorders the queue (manual drag), keeping activeIndex pointing at
   // the same track so playback isn't interrupted.
   moveInQueue(from: number, to: number): void {
-    if (this.forwardIfFollower('moveInQueue', [from, to])) return;
+    if (this.forwardIfRemote('moveInQueue', [from, to])) return;
     player.update((s) => {
       if (from < 0 || from >= s.queue.length || to < 0 || to >= s.queue.length || from === to) return s;
       const q = [...s.queue];
@@ -622,14 +656,15 @@ class AudioEngine {
   }
 
   async togglePlay(): Promise<void> {
-    if (this.forwardIfFollower('togglePlay', [])) return;
+    if (this.forwardIfRemote('togglePlay', [])) return;
     const s = get(player);
     if (s.isPlaying) this.pause();
     else await this.play();
   }
 
   async play(): Promise<void> {
-    if (this.forwardIfFollower('play', [])) return;
+    if (this.forwardIfRemote('play', [])) return;
+    crosstab.claimOwnership(); // resuming locally makes this tab the owner
     if (get(player).radio) {
       const r = get(player).radio!;
       if (!this.radioEl || !this.radioEl.src) {
@@ -669,7 +704,7 @@ class AudioEngine {
   }
 
   pause(): void {
-    if (this.forwardIfFollower('pause', [])) return;
+    if (this.forwardIfRemote('pause', [])) return;
     if (get(player).radio) {
       this.radioEl?.pause();
       player.update((s) => ({ ...s, isPlaying: false }));
@@ -681,20 +716,20 @@ class AudioEngine {
   }
 
   seek(seconds: number): void {
-    if (this.forwardIfFollower('seek', [seconds])) return;
+    if (this.forwardIfRemote('seek', [seconds])) return;
     this.cancelCrossfade(); // seeking away from the tail aborts the hand-off
     const d = this.activeDeck();
     if (d) d.el.currentTime = Math.max(0, seconds);
   }
 
   seekBy(delta: number): void {
-    if (this.forwardIfFollower('seekBy', [delta])) return;
+    if (this.forwardIfRemote('seekBy', [delta])) return;
     const d = this.activeDeck();
     if (d) this.seek(d.el.currentTime + delta);
   }
 
   async next(): Promise<void> {
-    if (this.forwardIfFollower('next', [])) return;
+    if (this.forwardIfRemote('next', [])) return;
     const s = get(player);
     // Wave: past the last played track there is no queue — ask the server.
     if (s.wave && s.activeIndex >= s.queue.length - 1) {
@@ -717,7 +752,7 @@ class AudioEngine {
   }
 
   async previous(): Promise<void> {
-    if (this.forwardIfFollower('previous', [])) return;
+    if (this.forwardIfRemote('previous', [])) return;
     const s = get(player);
     // Restart current track if more than 3s in.
     if (this.activeDeck() && this.activeDeck().el.currentTime > 3) {
@@ -730,7 +765,7 @@ class AudioEngine {
   }
 
   setVolume(v: number): void {
-    if (this.forwardIfFollower('setVolume', [v])) return;
+    if (this.forwardIfRemote('setVolume', [v])) return;
     const vol = clampVolume(v);
     player.update((s) => ({ ...s, volume: vol, muted: false }));
     persistVolume(vol);
@@ -740,19 +775,19 @@ class AudioEngine {
   }
 
   changeVolume(delta: number): void {
-    if (this.forwardIfFollower('changeVolume', [delta])) return;
+    if (this.forwardIfRemote('changeVolume', [delta])) return;
     this.setVolume(get(player).volume + delta);
   }
 
   toggleMute(): void {
-    if (this.forwardIfFollower('toggleMute', [])) return;
+    if (this.forwardIfRemote('toggleMute', [])) return;
     player.update((st) => ({ ...st, muted: !st.muted }));
     this.applyVolume(get(player).volume);
     this.applyRadioVolume();
   }
 
   setEqBand(index: number, db: number): void {
-    if (this.forwardIfFollower('setEqBand', [index, db])) return;
+    if (this.forwardIfRemote('setEqBand', [index, db])) return;
     player.update((s) => {
       const eq = [...s.equalizer];
       eq[index] = db;
@@ -764,7 +799,7 @@ class AudioEngine {
 
   // setEq replaces all band gains at once (used by EQ presets).
   setEq(bands: number[]): void {
-    if (this.forwardIfFollower('setEq', [bands])) return;
+    if (this.forwardIfRemote('setEq', [bands])) return;
     const eq = EQ_BANDS.map((_, i) => bands[i] ?? 0);
     player.update((s) => ({ ...s, equalizer: eq }));
     this.applyEq(eq, get(player).volume);
@@ -772,33 +807,33 @@ class AudioEngine {
   }
 
   setReplayGainMode(mode: PlayerState['replayGainMode']): void {
-    if (this.forwardIfFollower('setReplayGainMode', [mode])) return;
+    if (this.forwardIfRemote('setReplayGainMode', [mode])) return;
     player.update((s) => ({ ...s, replayGainMode: mode }));
     this.applyReplayGain();
     persistSettings(get(player));
   }
 
   setAutoPlaySimilar(on: boolean): void {
-    if (this.forwardIfFollower('setAutoPlaySimilar', [on])) return;
+    if (this.forwardIfRemote('setAutoPlaySimilar', [on])) return;
     player.update((s) => ({ ...s, autoPlaySimilar: on }));
     persistSettings(get(player));
   }
 
   setPlaybackMode(mode: PlayerState['playbackMode']): void {
-    if (this.forwardIfFollower('setPlaybackMode', [mode])) return;
+    if (this.forwardIfRemote('setPlaybackMode', [mode])) return;
     player.update((s) => ({ ...s, playbackMode: mode }));
     persistSettings(get(player));
   }
 
   setCrossfadeSeconds(sec: number): void {
-    if (this.forwardIfFollower('setCrossfadeSeconds', [sec])) return;
+    if (this.forwardIfRemote('setCrossfadeSeconds', [sec])) return;
     const v = Math.max(1, Math.min(12, Math.round(sec)));
     player.update((s) => ({ ...s, crossfadeSeconds: v }));
     persistSettings(get(player));
   }
 
   cycleRepeat(): void {
-    if (this.forwardIfFollower('cycleRepeat', [])) return;
+    if (this.forwardIfRemote('cycleRepeat', [])) return;
     player.update((s) => ({
       ...s,
       repeatMode: s.repeatMode === 'off' ? 'track' : s.repeatMode === 'track' ? 'queue' : 'off',
@@ -807,13 +842,13 @@ class AudioEngine {
   }
 
   setRepeat(mode: PlayerState['repeatMode']): void {
-    if (this.forwardIfFollower('setRepeat', [mode])) return;
+    if (this.forwardIfRemote('setRepeat', [mode])) return;
     player.update((s) => ({ ...s, repeatMode: mode }));
     persistSettings(get(player));
   }
 
   toggleShuffle(): void {
-    if (this.forwardIfFollower('toggleShuffle', [])) return;
+    if (this.forwardIfRemote('toggleShuffle', [])) return;
     const s = get(player);
     if (!s.shuffleMode) {
       const shuffled = shuffleRest(s.queue, s.activeIndex, Math.random);
@@ -832,7 +867,7 @@ class AudioEngine {
   }
 
   async like(): Promise<void> {
-    if (this.forwardIfFollower('like', [])) return;
+    if (this.forwardIfRemote('like', [])) return;
     const t = currentTrack();
     if (!t) return;
     await api.post(`/favorites/tracks/${t.id}`);
@@ -841,7 +876,7 @@ class AudioEngine {
 
   // dislike — scenario A: remove from queue and advance.
   async dislike(): Promise<void> {
-    if (this.forwardIfFollower('dislike', [])) return;
+    if (this.forwardIfRemote('dislike', [])) return;
     const s = get(player);
     const t = s.queue[s.activeIndex];
     if (!t) return;

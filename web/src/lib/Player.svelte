@@ -3,7 +3,7 @@
   import { clickOutside } from './clickOutside';
   import { player, EQ_BANDS } from '../stores/player';
   import { engine } from '../audio/engine';
-  import { isLeaderStore } from '../audio/crosstab';
+  import { remoteOwnerStore } from '../audio/crosstab';
   import { VOLUME_MIN, VOLUME_MAX } from '../audio/volume';
   import { register, hotkeyContext } from '../stores/hotkeys';
   import ArtistLinks from './ArtistLinks.svelte';
@@ -226,7 +226,10 @@
           {:else}
             <ArtistLinks artists={track.artists} artistId={track.artist_id} artistName={track.artist_name} />
           {/if}
-          {#if !$isLeaderStore}<span class="remote" title="Звук играет в другой вкладке; здесь — управление">· <Icon name="cast" size={13} /> в другой вкладке</span>{/if}
+          {#if $remoteOwnerStore}<span class="remote" title="Звук играет в другой вкладке; здесь — управление"
+              >· <Icon name="cast" size={13} /> в другой вкладке
+              <button class="pullhere" on:click={() => engine.playHere()}>играть здесь</button></span
+            >{/if}
         </div>
       </div>
       <button class="icon like" class:on={$player.liked} title="Лайк (L)" on:click={() => engine.like()}
@@ -653,5 +656,16 @@
     direction: rtl;
     height: 90px;
     width: 1.2rem;
+  }
+  .pullhere {
+    background: none;
+    border: none;
+    padding: 0;
+    margin-left: 0.25rem;
+    font-size: inherit;
+    color: var(--accent);
+    text-decoration: underline;
+    text-underline-offset: 2px;
+    cursor: pointer;
   }
 </style>

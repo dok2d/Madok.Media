@@ -1,158 +1,182 @@
-// Cross-tab player coordination (BroadcastChannel).
+// Cross-tab playback coordination (BroadcastChannel), v2.
 //
-// Model: exactly one tab is the LEADER — it owns the <audio> element and is the
-// single source of truth for playback state. Every other tab is a FOLLOWER: it
-// never touches audio, mirrors the leader's state, and forwards control actions
-// to the leader as commands. The leader executes them and broadcasts the new
-// state, so all tabs stay in sync.
+// Model: OWNERSHIP FOLLOWS THE GESTURE. There is no elected leader. The tab
+// where the user last STARTED playback owns the audio and broadcasts state;
+// every other tab mirrors it and forwards ADJUSTMENT commands (pause / next /
+// seek / volume / …) to the owner — the remote-control UX stays. Starting
+// playback anywhere claims ownership with a timestamped takeover message, and
+// the previous owner goes quiet immediately: sound always comes from the tab
+// the user just clicked in.
 //
-// Degrades gracefully: with no BroadcastChannel (old browsers) the tab is always
-// leader and nothing is forwarded — i.e. today's single-tab behaviour.
+// Why not an elected leader (the previous model): elections ran on heartbeat
+// timers that browsers throttle in background tabs, producing false
+// re-elections, twin leaders and play commands executed in a tab the user
+// wasn't looking at. Ownership-by-gesture has no elections at all — the only
+// race (two tabs claiming simultaneously) resolves by the claim timestamp
+// (the latest gesture wins; tab id breaks exact ties deterministically).
+//
+// Owner death: a clean close posts `bye` (pagehide). A killed process is
+// caught by a lazy heartbeat — 5 s beats checked against a 65 s timeout, wide
+// enough to survive Chrome's once-a-minute intensive throttling of a paused
+// background tab. The timeout only clears the "playing elsewhere" hint; it
+// never auto-starts audio anywhere (autoplay needs a gesture anyway).
+//
+// Degrades gracefully: without BroadcastChannel nothing is forwarded and the
+// tab behaves exactly like a single-tab player.
 
 import { writable } from 'svelte/store';
 
 type Msg =
-  | { type: 'hello'; from: string }
-  | { type: 'welcome'; from: string; state: unknown } // leader → newcomer: current snapshot
-  | { type: 'heartbeat'; from: string }
-  | { type: 'command'; from: string; cmd: string; args: unknown[] }
-  | { type: 'state'; from: string; state: unknown };
+  | { type: 'hello'; from: string } // newcomer asks: does anyone own audio?
+  | { type: 'welcome'; from: string; state: unknown } // owner → newcomer: snapshot
+  | { type: 'takeover'; from: string; ts: number } // gesture claim: I own audio now
+  | { type: 'state'; from: string; state: unknown } // owner → all: live state
+  | { type: 'command'; from: string; cmd: string; args: unknown[] } // non-owner → owner
+  | { type: 'bye'; from: string }; // owner is closing
 
 export interface CrosstabHandlers {
-  applyCommand: (cmd: string, args: unknown[]) => void; // leader runs a forwarded command
-  applyState: (state: unknown) => void; // follower mirrors the leader's state
-  getSnapshot: () => unknown; // leader's current state (sent to newcomers)
-  onBecomeLeader?: () => void; // promoted from follower → leader (old leader gone)
+  applyCommand: (cmd: string, args: unknown[]) => void; // owner runs a forwarded command
+  applyState: (state: unknown) => void; // non-owner mirrors the owner's state
+  getSnapshot: () => unknown; // owner's current state (sent to newcomers)
+  onTakenOver?: () => void; // we owned audio; another tab claimed it — go quiet
+  onOwnerGone?: () => void; // the remote owner left — prep local resume (paused)
 }
 
 const CHANNEL = 'madok-player';
-const HEARTBEAT_MS = 1500;
-const LEADER_TIMEOUT_MS = 4500; // no heartbeat for this long → hold an election
-const HELLO_WAIT_MS = 500; // wait this long for an existing leader before claiming
+const HEARTBEAT_MS = 5000;
+const OWNER_TIMEOUT_MS = 65_000; // survives 1/min background-timer throttling
 
-// A per-tab id; lower id wins ties (deterministic, so tabs converge on one leader).
 const tabId = `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`;
 
 let bc: BroadcastChannel | null = null;
 let handlers: CrosstabHandlers | null = null;
-let leader = true; // optimistic; init() may demote us
-let established = false; // true once the hello window passed (we may greet newcomers)
-let leaderId = tabId;
-let lastLeaderBeat = 0;
-let heartbeatTimer: ReturnType<typeof setInterval> | null = null;
 
-export const isLeaderStore = writable(true); // for UI (e.g. "playing here" hint)
+// 'me' | 'other' | null — who currently owns the audio, as far as we know.
+let owner: 'me' | 'other' | null = null;
+let myClaimTs = 0;
+let ownerId = ''; // tab id of the remote owner (tie-break + bye matching)
+let lastOwnerBeat = 0;
 
-export function amLeader(): boolean {
-  return leader;
+// true → sound lives in another tab (UI hint + command forwarding).
+export const remoteOwnerStore = writable(false);
+
+export function amOwner(): boolean {
+  return owner === 'me';
+}
+export function hasRemoteOwner(): boolean {
+  return owner === 'other';
 }
 
-function setLeader(v: boolean) {
-  if (leader === v) return;
-  leader = v;
-  isLeaderStore.set(v);
-  if (v) {
-    startHeartbeat();
-    handlers?.onBecomeLeader?.(); // took over from a departed leader — load current track
-  } else {
-    stopHeartbeat();
-  }
+function setOwner(v: 'me' | 'other' | null) {
+  owner = v;
+  remoteOwnerStore.set(v === 'other');
 }
 
 function post(m: Msg) {
   bc?.postMessage(m);
 }
 
-function startHeartbeat() {
-  if (heartbeatTimer) return;
-  post({ type: 'heartbeat', from: tabId });
-  heartbeatTimer = setInterval(() => post({ type: 'heartbeat', from: tabId }), HEARTBEAT_MS);
-}
-function stopHeartbeat() {
-  if (heartbeatTimer) {
-    clearInterval(heartbeatTimer);
-    heartbeatTimer = null;
-  }
+// The owner's regular state broadcasts double as heartbeats; this timer only
+// covers a PAUSED owner that broadcasts nothing for minutes.
+let lastStateSent = 0;
+function ownerHeartbeat() {
+  if (owner === 'me' && handlers && Date.now() - lastStateSent >= HEARTBEAT_MS)
+    post({ type: 'state', from: tabId, state: handlers.getSnapshot() });
 }
 
 function onMessage(m: Msg) {
+  if (m.from === tabId) return;
   switch (m.type) {
     case 'hello':
-      // A newcomer arrived; if we're an ESTABLISHED leader, greet it with the
-      // current state. Tabs still inside their own hello window stay silent —
-      // otherwise two simultaneously-opened tabs welcome (and demote) each
-      // other, leaving zero leaders until the timeout election.
-      if (leader && established && handlers)
-        post({ type: 'welcome', from: tabId, state: handlers.getSnapshot() });
+      if (owner === 'me' && handlers) post({ type: 'welcome', from: tabId, state: handlers.getSnapshot() });
       break;
     case 'welcome':
-      // An existing leader answered — become a follower and adopt its state.
-      leaderId = m.from;
-      lastLeaderBeat = Date.now();
-      setLeader(false);
-      handlers?.applyState(m.state);
+      ownerId = m.from;
+      lastOwnerBeat = Date.now();
+      if (owner !== 'me') {
+        setOwner('other');
+        handlers?.applyState(m.state);
+      }
       break;
-    case 'heartbeat':
-      if (m.from !== tabId) {
-        lastLeaderBeat = Date.now();
-        // Two leaders: the lower id wins; step down if the other outranks us.
-        if (leader && m.from < tabId) {
-          leaderId = m.from;
-          setLeader(false);
-        } else if (!leader) {
-          leaderId = m.from;
-        }
+    case 'takeover': {
+      lastOwnerBeat = Date.now();
+      // Later gesture wins; identical timestamps break on tab id.
+      const theyWin = m.ts > myClaimTs || (m.ts === myClaimTs && m.from > tabId);
+      if (owner === 'me' && theyWin) {
+        setOwner('other');
+        ownerId = m.from;
+        handlers?.onTakenOver?.();
+      } else if (owner !== 'me') {
+        setOwner('other');
+        ownerId = m.from;
+      }
+      break;
+    }
+    case 'state':
+      lastOwnerBeat = Date.now();
+      if (owner !== 'me') {
+        if (owner !== 'other') setOwner('other');
+        ownerId = m.from;
+        handlers?.applyState(m.state);
       }
       break;
     case 'command':
-      // Only the leader acts on forwarded commands.
-      if (leader && handlers) handlers.applyCommand(m.cmd, m.args);
+      if (owner === 'me' && handlers) handlers.applyCommand(m.cmd, m.args);
       break;
-    case 'state':
-      // Followers mirror; ignore our own echo.
-      if (!leader && m.from !== tabId) handlers?.applyState(m.state);
+    case 'bye':
+      if (owner === 'other' && m.from === ownerId) {
+        setOwner(null);
+        handlers?.onOwnerGone?.();
+      }
       break;
   }
 }
 
-// init wires up the channel and resolves once leadership is decided (leader if no
-// existing leader answered within HELLO_WAIT_MS).
-export function init(h: CrosstabHandlers): Promise<boolean> {
+// init wires the channel. Synchronous: no hello window, no wait — if an owner
+// exists it answers `hello` with a welcome snapshot that simply applies when
+// it arrives; until then the tab behaves as if no one is playing.
+export function init(h: CrosstabHandlers): void {
   handlers = h;
-  if (typeof BroadcastChannel === 'undefined') {
-    // No cross-tab support: single-tab behaviour, always leader.
-    setLeader(true);
-    return Promise.resolve(true);
-  }
+  if (typeof BroadcastChannel === 'undefined') return;
   bc = new BroadcastChannel(CHANNEL);
   bc.onmessage = (e) => onMessage(e.data as Msg);
 
-  // Watch for a dead leader and promote ourselves if it vanished.
+  // Stale-owner sweep: UI-only (clears the hint, re-enables local controls).
   setInterval(() => {
-    if (!leader && Date.now() - lastLeaderBeat > LEADER_TIMEOUT_MS) {
-      leaderId = tabId;
-      setLeader(true);
+    if (owner === 'other' && Date.now() - lastOwnerBeat > OWNER_TIMEOUT_MS) {
+      setOwner(null);
+      handlers?.onOwnerGone?.();
     }
-  }, 2000);
+  }, HEARTBEAT_MS);
+
+  window.addEventListener('pagehide', () => {
+    if (owner === 'me') post({ type: 'bye', from: tabId });
+  });
 
   post({ type: 'hello', from: tabId });
-  return new Promise((resolve) => {
-    setTimeout(() => {
-      // If nobody welcomed us, we're the leader. Simultaneous openers may both
-      // claim here; the lower-id heartbeat rule converges them to one.
-      established = true;
-      if (leader) startHeartbeat();
-      resolve(leader);
-    }, HELLO_WAIT_MS);
-  });
 }
 
-// sendCommand forwards a control action from a follower to the leader.
+// claimOwnership marks THIS tab as the audio owner (call on any gesture that
+// starts local playback). Idempotent; broadcasts a takeover so the previous
+// owner goes quiet.
+export function claimOwnership(): void {
+  myClaimTs = Date.now();
+  if (owner !== 'me') setOwner('me');
+  post({ type: 'takeover', from: tabId, ts: myClaimTs });
+}
+
+// sendCommand forwards a control action to the remote owner.
 export function sendCommand(cmd: string, args: unknown[]) {
   post({ type: 'command', from: tabId, cmd, args });
 }
 
-// broadcastState publishes the leader's current state to all tabs.
+// broadcastState publishes the owner's state to the other tabs.
 export function broadcastState(state: unknown) {
-  if (leader) post({ type: 'state', from: tabId, state });
+  if (owner !== 'me') return;
+  lastStateSent = Date.now();
+  post({ type: 'state', from: tabId, state });
 }
+
+// Paused-owner keepalive: the engine broadcasts state on every change, so this
+// fires only when nothing has been sent for a full heartbeat interval.
+setInterval(ownerHeartbeat, HEARTBEAT_MS);

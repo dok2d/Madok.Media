@@ -2,17 +2,17 @@
   import { coverFallback } from '../lib/coverFallback';
   import { player } from '../stores/player';
   import { engine } from '../audio/engine';
-  import { isLeaderStore } from '../audio/crosstab';
+  import { remoteOwnerStore } from '../audio/crosstab';
   import ArtistLinks from '../lib/ArtistLinks.svelte';
   import Icon from '../lib/Icon.svelte';
   import { fmtDurationBlank } from '../lib/format';
 
   // Pointer-based drag reorder — works with mouse cursor AND touch.
-  // Followers mirror the leader's state with ~400 ms latency, so live dragging
-  // would fight the delayed echoes; the queue is reorderable in the leader tab.
+  // With the sound in another tab this queue is a ~400 ms-delayed mirror, so
+  // live dragging would fight the echoes; reorder in the owning tab.
   let dragIndex = -1;
   function startDrag(i: number, e: PointerEvent) {
-    if (!$isLeaderStore) return;
+    if ($remoteOwnerStore) return;
     dragIndex = i;
     (e.currentTarget as HTMLElement).setPointerCapture?.(e.pointerId);
   }
