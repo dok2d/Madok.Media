@@ -47,6 +47,7 @@ class AudioEngine {
   private active = 0; // index into decks
   private prefetched = -1; // queue index currently preloaded on the idle deck
   private prefetchedAt = 0; // ms timestamp the idle deck's src was (re)loaded
+  private waveFetching = false; // wave next-pick request in flight (tail prefetch)
   private crossfading = false;
   private primary: HTMLAudioElement | null = null;
   private secondary: HTMLAudioElement | null = null;
@@ -1024,6 +1025,32 @@ class AudioEngine {
     const lead = s.playbackMode === 'crossfade' ? s.crossfadeSeconds + 5 : 10;
     if (remaining > lead) return;
 
+    // Wave tail: the next pick is NOT in the queue yet (it used to be fetched
+    // only in onEnded). Without this branch upcomingIndex() pointed at queue[0]
+    // under repeat=all — the engine crossfaded into an old track and then
+    // waveAdvance cut it off with the real pick; under repeat=off there was no
+    // crossfade at all. Fetch the pick now and append it (activeIndex stays):
+    // the normal prefetch/crossfade/swap machinery below picks it up on the
+    // next timeupdate tick, and onEnded's wave branch remains a fallback for a
+    // fetch that doesn't make it in time.
+    if (s.wave && s.activeIndex >= s.queue.length - 1) {
+      if (!this.waveFetching) {
+        this.waveFetching = true;
+        void this.fetchWaveNext(s.queue[s.activeIndex] ?? null, this.waveCompletion()).then((t) => {
+          this.waveFetching = false;
+          if (!t) return;
+          const st = get(player);
+          if (!st.wave || st.activeIndex < st.queue.length - 1) return; // skipped/stopped meanwhile
+          player.update((x) => ({
+            ...x,
+            queue: [...x.queue, t],
+            originalQueue: [...x.originalQueue, t],
+          }));
+        });
+      }
+      return;
+    }
+
     const upcoming = this.upcomingIndex(s);
     if (upcoming < 0) return;
 
@@ -1132,7 +1159,7 @@ class AudioEngine {
     if (t) {
       this.updateMediaSession(t);
       void this.refreshLiked(t.id);
-      startListening(t.id)
+      startListening(t.id, get(player).wave ? 'wave' : '')
         .then((id) => (this.eventID = id))
         .catch(() => {});
     }
