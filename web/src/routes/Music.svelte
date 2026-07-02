@@ -8,7 +8,7 @@
   import MediaRow from '../lib/MediaRow.svelte';
   import Icon from '../lib/Icon.svelte';
   import { engine } from '../audio/engine';
-  import { player } from '../stores/player';
+  import { player, type WaveMood } from '../stores/player';
 
   interface GenreBlock {
     id: string;
@@ -64,11 +64,14 @@
     }
   }
   // Wave mood: persisted so the tile plays the last chosen mood with one tap.
-  type Mood = 'calm' | 'work' | 'drive';
+  type Mood = WaveMood;
   const MOODS: { key: Mood; label: string }[] = [
+    { key: 'relax', label: 'Расслабление' },
     { key: 'calm', label: 'Спокойное' },
     { key: 'work', label: 'Рабочее' },
+    { key: 'party', label: 'Вечеринка' },
     { key: 'drive', label: 'Драйв' },
+    { key: 'sport', label: 'Спорт' },
   ];
   let mood: Mood = (localStorage.getItem('waveMood') as Mood) || 'work';
   function setMood(m: Mood) {

@@ -17,11 +17,15 @@ type waveMood struct {
 	center float64 // soft target: score decays with distance from it
 }
 
-// Mood presets: спокойное / рабочее / драйв.
+// Mood presets. BPM windows overlap on purpose — the center steers the feel,
+// the window only cuts obvious outliers.
 var waveMoods = map[string]waveMood{
-	"calm":  {lo: 0, hi: 115, center: 82},
-	"work":  {lo: 85, hi: 140, center: 112},
+	"relax": {lo: 0, hi: 95, center: 68},    // сон, чтение, фон без ритма
+	"calm":  {lo: 0, hi: 115, center: 82},   // спокойное
+	"work":  {lo: 85, hi: 140, center: 112}, // рабочее
+	"party": {lo: 95, hi: 135, center: 122}, // танцевальный пульс
 	"drive": {lo: 110, hi: 1000, center: 142},
+	"sport": {lo: 125, hi: 1000, center: 165}, // бег/тренировка
 }
 
 type waveNextReq struct {

@@ -9,7 +9,7 @@
 import { get } from 'svelte/store';
 import { api } from '../api/client';
 import type { Track } from '../api/types';
-import { player, persistVolume, persistSettings, EQ_BANDS, type PlayerState } from '../stores/player';
+import { player, persistVolume, persistSettings, EQ_BANDS, type PlayerState, type WaveMood } from '../stores/player';
 import { masterGain, computeEffectiveEq, clampVolume } from './volume';
 import { replayGainLinear } from './replaygain';
 import { nextIndex, prevIndex, shuffleRest, restoreOrder } from './queue';
@@ -383,7 +383,7 @@ class AudioEngine {
   // Endless personal radio: the server picks one track at a time from the
   // user's affinity profile + mood; the queue only ever contains tracks the
   // wave has already played plus the current one.
-  async playWave(mood: 'calm' | 'work' | 'drive'): Promise<void> {
+  async playWave(mood: WaveMood): Promise<void> {
     crosstab.claimOwnership();
     this.stopRadio();
     player.update((s) => ({
@@ -447,7 +447,7 @@ class AudioEngine {
     const s = get(player);
     const last = s.queue[s.queue.length - 1] ?? null;
     const bpm = last?.bpm ?? null;
-    const mood: 'calm' | 'work' | 'drive' = bpm == null ? 'work' : bpm < 100 ? 'calm' : bpm < 125 ? 'work' : 'drive';
+    const mood: WaveMood = bpm == null ? 'work' : bpm < 100 ? 'calm' : bpm < 125 ? 'work' : 'drive';
     player.update((st) => ({ ...st, wave: { mood } }));
     await this.waveAdvance(1);
   }
