@@ -13,9 +13,6 @@ import (
 	"github.com/go-chi/chi/v5"
 )
 
-//go:embed openapi.json
-var spec []byte
-
 //go:embed swagger/*
 var swaggerAssets embed.FS
 
@@ -35,11 +32,13 @@ const swaggerUI = `<!DOCTYPE html>
 </body>
 </html>`
 
-// Routes registers the OpenAPI spec and docs UI endpoints (SPEC §3).
+// Routes registers the OpenAPI spec and docs UI endpoints (SPEC §3). The spec
+// is generated from the live route tree on first request (r is fully mounted by
+// then), so it never drifts from the actual API.
 func Routes(r chi.Router) {
 	r.Get("/api/v1/openapi.json", func(w http.ResponseWriter, _ *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
-		_, _ = w.Write(spec)
+		_, _ = w.Write(buildSpec(r))
 	})
 	r.Get("/api/v1/docs", func(w http.ResponseWriter, _ *http.Request) {
 		w.Header().Set("Content-Type", "text/html; charset=utf-8")
