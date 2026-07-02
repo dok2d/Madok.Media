@@ -55,6 +55,9 @@ services:
       - ${MEDIA_AUDIO_HOST:-/opt/media/audio}:/opt/media/audio:ro
       - ${MEDIA_VIDEO_HOST:-/opt/media/video}:/opt/media/video:ro
       - cache_covers:/var/cache/covers
+      # Scrub-preview sprite sheets (ffmpeg, expensive): without a volume they
+      # died with every container recreate and were regenerated from scratch.
+      - cache_thumbs:/var/cache/thumbnails
       - tmp_hls:/tmp/hls
       # pg_dump sidecar output, surfaced in the admin "Backups" UI. Writable so
       # the admin can also UPLOAD a dump (e.g. migrated from another server);
@@ -135,4 +138,5 @@ volumes:
   pg_data:
   pg_backups:
   cache_covers:
+  cache_thumbs:
   tmp_hls:
