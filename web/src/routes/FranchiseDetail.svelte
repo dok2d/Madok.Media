@@ -7,7 +7,6 @@
   import { coverFallback } from '../lib/coverFallback';
   import { user } from '../stores/auth';
   import { confirmModal } from '../lib/modal';
-  import { push } from 'svelte-spa-router';
 
   export let params: { id?: string } = {};
 
@@ -17,6 +16,8 @@
     year?: number;
   }
   let title = '';
+  let hasPoster = false;
+  let posterVer = 0; // cache-bust after upload
   let items: Item[] = [];
   let error = '';
   let loading = true;
@@ -30,9 +31,10 @@
   async function load(id: string) {
     loading = true;
     try {
-      const r = await api.get<{ title: string; data: Item[] }>('/video/franchises/' + id);
+      const r = await api.get<{ title: string; has_poster: boolean; data: Item[] }>('/video/franchises/' + id);
       if (id !== loadedId) return;
       title = r.title;
+      hasPoster = r.has_poster;
       items = r.data ?? [];
     } catch (e) {
       error = (e as Error).message;
@@ -47,6 +49,29 @@
     items = items.filter((x) => x.id !== m.id);
     if (!items.length) history.back();
   }
+  let posterInput: HTMLInputElement;
+  let posterBusy = false;
+  async function uploadPoster(e: Event) {
+    const file = (e.target as HTMLInputElement).files?.[0];
+    if (!file || !loadedId) return;
+    posterBusy = true;
+    try {
+      const fd = new FormData();
+      fd.append('cover', file);
+      const res = await fetch(`/api/v1/admin/franchises/${loadedId}/poster`, {
+        method: 'POST',
+        credentials: 'include',
+        body: fd,
+      });
+      if (!res.ok) throw new Error(`HTTP ${res.status}`);
+      hasPoster = true;
+      posterVer = Date.now();
+    } finally {
+      posterBusy = false;
+      if (posterInput) posterInput.value = '';
+    }
+  }
+
   async function dissolve() {
     if (!(await confirmModal(`Расформировать франшизу «${title}»? Все фильмы вернутся в общий список раздела.`, { ok: 'Расформировать', danger: true }))) return;
     await api.del('/admin/franchises/' + loadedId);
@@ -56,9 +81,20 @@
 
 <Crumbs items={[{ title: 'Видео', href: '#/video' }]} current={title || 'Франшиза'} />
 <div class="head">
-  <h1>{title} {#if items.length}<span class="count">{items.length}</span>{/if}</h1>
+  <div class="titlewrap">
+    {#if hasPoster}
+      <img class="poster" src={`/api/v1/covers/${loadedId}?size=128${posterVer ? '&v=' + posterVer : ''}`} alt="" use:coverFallback={'film'} />
+    {/if}
+    <h1>{title} {#if items.length}<span class="count">{items.length}</span>{/if}</h1>
+  </div>
   {#if isAdmin}
-    <button class="danger" on:click={dissolve}>Расформировать</button>
+    <div class="adminbtns">
+      <input type="file" accept="image/*" bind:this={posterInput} on:change={uploadPoster} style="display:none" />
+      <button on:click={() => posterInput.click()} disabled={posterBusy}>
+        {posterBusy ? 'Загрузка…' : hasPoster ? 'Сменить постер' : 'Загрузить постер'}
+      </button>
+      <button class="danger" on:click={dissolve}>Расформировать</button>
+    </div>
   {/if}
 </div>
 {#if error}<p class="err">{error}</p>{/if}
@@ -143,5 +179,26 @@
   }
   .unlink:hover {
     color: var(--danger);
+  }
+  .titlewrap {
+    display: flex;
+    align-items: center;
+    gap: var(--space-3);
+    min-width: 0;
+  }
+  .titlewrap h1 {
+    margin: 0;
+  }
+  .poster {
+    width: 56px;
+    height: 56px;
+    border-radius: var(--radius-sm);
+    object-fit: cover;
+    flex: 0 0 auto;
+    box-shadow: var(--shadow-1);
+  }
+  .adminbtns {
+    display: flex;
+    gap: var(--space-2);
   }
 </style>

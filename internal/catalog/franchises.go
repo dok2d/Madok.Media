@@ -8,6 +8,7 @@ package catalog
 import (
 	"context"
 	"encoding/json"
+	"io"
 	"net/http"
 	"strings"
 
@@ -18,14 +19,17 @@ import (
 // members live in this section (cover = earliest member; posters are keyed by
 // item id in the cover store).
 func (s *Store) sectionFranchiseNodes(ctx context.Context, sectionID string) ([]MediaNode, error) {
+	// Cover: the uploaded franchise poster wins; else the earliest member's.
 	rows, err := s.pool.Query(ctx, `
 		SELECT f.id, f.title, count(*),
-			(SELECT vi2.id FROM video_item vi2
-			 WHERE vi2.franchise_id = f.id AND vi2.deleted_at IS NULL
-			 ORDER BY vi2.year NULLS LAST, vi2.created_at LIMIT 1)
+			CASE WHEN f.has_poster THEN f.id::text ELSE
+				(SELECT vi2.id::text FROM video_item vi2
+				 WHERE vi2.franchise_id = f.id AND vi2.deleted_at IS NULL
+				 ORDER BY vi2.year NULLS LAST, vi2.created_at LIMIT 1)
+			END
 		FROM franchises f
 		JOIN video_item vi ON vi.franchise_id = f.id AND vi.deleted_at IS NULL AND vi.section_id = $1
-		GROUP BY f.id, f.title
+		GROUP BY f.id, f.title, f.has_poster
 		ORDER BY f.title`, sectionID)
 	if err != nil {
 		return nil, err
@@ -33,13 +37,17 @@ func (s *Store) sectionFranchiseNodes(ctx context.Context, sectionID string) ([]
 	defer rows.Close()
 	out := []MediaNode{}
 	for rows.Next() {
-		var id, title, cover string
+		var id, title string
+		var cover *string
 		var count int
 		if err := rows.Scan(&id, &title, &count, &cover); err != nil {
 			return nil, err
 		}
-		out = append(out, MediaNode{Kind: "group", ID: id, Title: title, Cover: cover,
-			Count: count, Target: "franchise"})
+		n := MediaNode{Kind: "group", ID: id, Title: title, Count: count, Target: "franchise"}
+		if cover != nil {
+			n.Cover = *cover
+		}
+		out = append(out, n)
 	}
 	return out, rows.Err()
 }
@@ -59,7 +67,8 @@ func (s *Store) getFranchise(w http.ResponseWriter, r *http.Request) {
 	id := chi.URLParam(r, "id")
 	ctx := r.Context()
 	var title string
-	if err := s.pool.QueryRow(ctx, `SELECT title FROM franchises WHERE id=$1`, id).Scan(&title); err != nil {
+	var hasPoster bool
+	if err := s.pool.QueryRow(ctx, `SELECT title, has_poster FROM franchises WHERE id=$1`, id).Scan(&title, &hasPoster); err != nil {
 		writeErr(w, http.StatusNotFound, "not_found", "franchise not found")
 		return
 	}
@@ -71,7 +80,7 @@ func (s *Store) getFranchise(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusInternalServerError, "db_error", err.Error())
 		return
 	}
-	writeJSON(w, http.StatusOK, map[string]interface{}{"id": id, "title": title, "data": items})
+	writeJSON(w, http.StatusOK, map[string]interface{}{"id": id, "title": title, "has_poster": hasPoster, "data": items})
 }
 
 // adminCreateFranchise creates (or reuses, case-insensitively, by title) a
@@ -127,6 +136,41 @@ func (s *Store) adminUnassignFranchise(w http.ResponseWriter, r *http.Request) {
 	_, _ = s.pool.Exec(ctx, `
 		DELETE FROM franchises f
 		WHERE NOT EXISTS (SELECT 1 FROM video_item vi WHERE vi.franchise_id = f.id AND vi.deleted_at IS NULL)`)
+	writeJSON(w, http.StatusOK, map[string]string{"status": "ok"})
+}
+
+// adminSetFranchisePoster stores an uploaded poster keyed by the franchise id
+// (same pattern as series covers), so /api/v1/covers/{franchiseID} serves it.
+func (s *Store) adminSetFranchisePoster(w http.ResponseWriter, r *http.Request) {
+	id := chi.URLParam(r, "id")
+	if s.covers == nil {
+		writeErr(w, http.StatusServiceUnavailable, "covers_disabled", "cover storage unavailable")
+		return
+	}
+	if err := r.ParseMultipartForm(16 << 20); err != nil {
+		writeErr(w, http.StatusBadRequest, "invalid_request", "expected multipart upload")
+		return
+	}
+	file, _, err := r.FormFile("cover")
+	if err != nil {
+		writeErr(w, http.StatusBadRequest, "invalid_request", "missing 'cover' file")
+		return
+	}
+	defer file.Close()
+	data, err := io.ReadAll(io.LimitReader(file, 16<<20))
+	if err != nil {
+		writeErr(w, http.StatusBadRequest, "io_error", err.Error())
+		return
+	}
+	if err := s.covers.Generate(id, data); err != nil {
+		writeErr(w, http.StatusBadRequest, "bad_image", err.Error())
+		return
+	}
+	ct, err := s.pool.Exec(r.Context(), `UPDATE franchises SET has_poster=true WHERE id=$1`, id)
+	if err != nil || ct.RowsAffected() == 0 {
+		writeErr(w, http.StatusNotFound, "not_found", "franchise not found")
+		return
+	}
 	writeJSON(w, http.StatusOK, map[string]string{"status": "ok"})
 }
 

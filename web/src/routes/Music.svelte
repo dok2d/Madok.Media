@@ -386,22 +386,22 @@
   .waveart:hover .playbtn {
     background: rgba(0, 0, 0, 0.6);
   }
-  /* Moods sit in ONE row beside the tile (vertically centered) instead of
-     stacking under it and dragging the featured row down. On narrow screens
-     the row wraps next to the art rather than below the tile. */
+  /* Moods: a tidy 2×3 pill grid BESIDE the art (vertically centered) — not
+     under the tile, so the featured row keeps its height. */
   .moods {
-    display: flex;
-    flex-wrap: wrap;
-    align-content: center;
+    display: grid;
+    grid-template-columns: repeat(2, minmax(96px, 1fr));
     gap: 0.3rem;
-    /* Wide enough for all six pills on ONE line; wrapping is for narrow screens only. */
-    max-width: 600px;
+    align-self: center;
   }
   .mood {
     font-size: var(--fs-xs);
-    padding: 0.25rem 0.6rem;
+    padding: 0.25rem 0.5rem;
     border-radius: var(--radius-pill);
     white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    text-align: center;
     background: var(--bg-secondary);
     border: 1px solid var(--border);
   }

@@ -15,6 +15,7 @@ func (s *Store) AdminRoutes(r chi.Router) {
 	r.Post("/api/v1/admin/franchises", s.adminCreateFranchise)
 	r.Post("/api/v1/admin/franchises/unassign", s.adminUnassignFranchise)
 	r.Delete("/api/v1/admin/franchises/{id}", s.adminDeleteFranchise)
+	r.Post("/api/v1/admin/franchises/{id}/poster", s.adminSetFranchisePoster)
 	r.Get("/api/v1/admin/duplicates", s.adminDuplicates)
 	r.Post("/api/v1/admin/duplicates/cleanup", s.adminDuplicatesCleanup)
 	r.Put("/api/v1/admin/tracks/{id}", s.adminEditTrack)
