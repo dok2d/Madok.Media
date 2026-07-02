@@ -80,13 +80,13 @@ func (e *Engine) insertNewTrack(ctx context.Context, fi *FileInfo) error {
 	if err != nil {
 		return fmt.Errorf("upsert artists for %s: %w", fi.Path, err)
 	}
-	albumID, err := e.upsertAlbum(ctx, albumName, primaryArtist)
-	if err != nil {
-		return fmt.Errorf("upsert album for %s: %w", fi.Path, err)
-	}
 	genreID, err := e.upsertGenre(ctx, sanitize(tags.Genre))
 	if err != nil {
 		return fmt.Errorf("upsert genre for %s: %w", fi.Path, err)
+	}
+	albumID, err := e.upsertAlbum(ctx, albumName, primaryArtist, tags.Year, genreID)
+	if err != nil {
+		return fmt.Errorf("upsert album for %s: %w", fi.Path, err)
 	}
 
 	dbPath := filepath.ToSlash(fi.Path)
@@ -185,13 +185,13 @@ func (e *Engine) updateTrack(ctx context.Context, fi *FileInfo) error {
 	if err != nil {
 		return fmt.Errorf("upsert artists for %s: %w", fi.Path, err)
 	}
-	albumID, err := e.upsertAlbum(ctx, albumName, primaryArtist)
-	if err != nil {
-		return fmt.Errorf("upsert album for %s: %w", fi.Path, err)
-	}
 	genreID, err := e.upsertGenre(ctx, sanitize(tags.Genre))
 	if err != nil {
 		return fmt.Errorf("upsert genre for %s: %w", fi.Path, err)
+	}
+	albumID, err := e.upsertAlbum(ctx, albumName, primaryArtist, tags.Year, genreID)
+	if err != nil {
+		return fmt.Errorf("upsert album for %s: %w", fi.Path, err)
 	}
 
 	dbPath := filepath.ToSlash(fi.Path)
@@ -263,15 +263,21 @@ func (e *Engine) upsertArtist(ctx context.Context, name string) (*string, error)
 	return &id, nil
 }
 
-func (e *Engine) upsertAlbum(ctx context.Context, title string, artistID *string) (*string, error) {
+// upsertAlbum creates or reuses an album, filling year/genre from the track's
+// tags when the album doesn't have them yet (albums used to be created bare —
+// title+artist only — so year never showed anywhere in the UI).
+func (e *Engine) upsertAlbum(ctx context.Context, title string, artistID *string, year int, genreID *string) (*string, error) {
 	if title == "" {
 		title = "(Unknown Album)"
 	}
 	var id string
 	err := e.pool.QueryRow(ctx, `
-		INSERT INTO albums (title, artist_id) VALUES ($1, $2)
-		ON CONFLICT (COALESCE(artist_id, '00000000-0000-0000-0000-000000000000'::uuid), lower(title)) DO UPDATE SET title = albums.title
-		RETURNING id`, title, artistID).Scan(&id)
+		INSERT INTO albums (title, artist_id, year, genre_id) VALUES ($1, $2, NULLIF($3, 0), $4)
+		ON CONFLICT (COALESCE(artist_id, '00000000-0000-0000-0000-000000000000'::uuid), lower(title)) DO UPDATE SET
+			title = albums.title,
+			year = COALESCE(albums.year, EXCLUDED.year),
+			genre_id = COALESCE(albums.genre_id, EXCLUDED.genre_id)
+		RETURNING id`, title, artistID, year, genreID).Scan(&id)
 	if err != nil {
 		return nil, fmt.Errorf("upsert album: %w", err)
 	}
