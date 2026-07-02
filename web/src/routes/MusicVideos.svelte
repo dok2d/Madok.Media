@@ -40,7 +40,7 @@
 {:else}
   <div class="grid">
     {#each videos as m (m.id)}
-      <VideoCard id={m.id} title={m.title} year={m.year} hasPoster={!!m.poster_path} />
+      <VideoCard id={m.id} title={m.title} year={m.year} />
     {/each}
   </div>
   <Pager {page} limit={LIMIT} {total} on:page={onPage} />

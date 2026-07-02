@@ -5,14 +5,12 @@
   export let id: string;
   export let title: string;
   export let year: number | undefined = undefined;
-  export let hasPoster = true;
-
   let failed = false;
 </script>
 
 <a class="card" href={'#/video/movies/' + id}>
   <div class="thumb">
-    {#if hasPoster && !failed}
+    {#if !failed}
       <img src={`/api/v1/covers/${id}?size=512`} alt="" loading="lazy" on:error={() => (failed = true)} />
     {:else}
       <div class="placeholder"><Icon name="film" size={28} /></div>

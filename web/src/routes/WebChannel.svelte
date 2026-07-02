@@ -67,7 +67,7 @@
 {#if view === 'grid'}
   <div class="grid">
     {#each videos as v (v.id)}
-      <VideoCard id={v.id} title={v.title} hasPoster={!!v.poster_path} />
+      <VideoCard id={v.id} title={v.title} />
     {/each}
   </div>
 {:else}
@@ -77,11 +77,7 @@
         <tr>
           <td class="thumb">
             <a href={'#/video/movies/' + v.id}>
-              {#if v.poster_path}
-                <img src={`/api/v1/covers/${v.id}?size=512`} alt="" loading="lazy" use:coverFallback={'film'} />
-              {:else}
-                <span class="ph"><Icon name="play" size={18} /></span>
-              {/if}
+              <img src={`/api/v1/covers/${v.id}?size=512`} alt="" loading="lazy" use:coverFallback={'film'} />
             </a>
           </td>
           <td><a href={'#/video/movies/' + v.id}>{v.title}</a></td>
@@ -139,12 +135,5 @@
     width: 100%;
     height: 100%;
     object-fit: cover;
-  }
-  .tbl .ph {
-    display: flex;
-    align-items: center;
-    justify-content: center;
-    height: 100%;
-    color: var(--text-secondary);
   }
 </style>

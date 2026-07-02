@@ -441,12 +441,27 @@ func (e *Engine) insertMovie(ctx context.Context, fi *FileInfo, isMusicVideo boo
 }
 
 // maybeGenerateVideoPoster extracts a frame at 2/3 of the runtime as the video's
-// preview poster (once per movie), stored in the cover store keyed by movie id.
-func (e *Engine) maybeGenerateVideoPoster(ctx context.Context, movieID, path string, duration float64) {
+// preview poster (once per item), stored in the cover store keyed by the item
+// id. poster_path is stamped in BOTH catalogs: the row lives in video_item for
+// the unified model or in movies for the legacy path, and updating only movies
+// used to leave video_item.poster_path NULL — the cover existed on disk but
+// search/channel pages saw "no poster". The stamp also runs when the cover is
+// already present, so re-scans self-heal rows missed by that bug.
+func (e *Engine) maybeGenerateVideoPoster(ctx context.Context, itemID, path string, duration float64) {
 	if e.covers == nil || duration <= 0 {
 		return
 	}
-	if e.covers.Has(movieID, 512) {
+	stamp := func() {
+		for _, tbl := range []string{"video_item", "movies"} {
+			if _, err := e.pool.Exec(ctx,
+				`UPDATE `+tbl+` SET poster_path=$1, updated_at=now() WHERE id=$2 AND poster_path IS NULL`,
+				itemID, itemID); err != nil {
+				e.log.Warn("set poster_path failed", "table", tbl, "item", itemID, "error", err)
+			}
+		}
+	}
+	if e.covers.Has(itemID, 512) {
+		stamp()
 		return
 	}
 	data, err := ExtractVideoFrame(path, duration*2/3)
@@ -456,15 +471,11 @@ func (e *Engine) maybeGenerateVideoPoster(ctx context.Context, movieID, path str
 		}
 		return
 	}
-	if err := e.covers.Generate(movieID, data); err != nil {
-		e.log.Warn("video poster generate failed", "movie", movieID, "error", err)
+	if err := e.covers.Generate(itemID, data); err != nil {
+		e.log.Warn("video poster generate failed", "item", itemID, "error", err)
 		return
 	}
-	if _, err := e.pool.Exec(ctx,
-		`UPDATE movies SET poster_path=$1, updated_at=now() WHERE id=$2 AND poster_path IS NULL`,
-		movieID, movieID); err != nil {
-		e.log.Warn("set movie poster_path failed", "movie", movieID, "error", err)
-	}
+	stamp()
 }
 
 func (e *Engine) insertEpisode(ctx context.Context, fi *FileInfo) error {

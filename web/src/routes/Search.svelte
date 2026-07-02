@@ -2,10 +2,12 @@
   import { coverFallback } from '../lib/coverFallback';
   import { querystring, push } from 'svelte-spa-router';
   import { api } from '../api/client';
-  import type { Track, Album, Artist } from '../api/types';
+  import type { Track, Album, Artist, MediaNode } from '../api/types';
   import TrackList from '../lib/TrackList.svelte';
   import AlbumCard from '../lib/AlbumCard.svelte';
   import Icon from '../lib/Icon.svelte';
+  import { engine } from '../audio/engine';
+  import { nodeHref } from '../lib/medianode';
 
   interface VideoItemHit {
     id: string;
@@ -20,12 +22,22 @@
     label?: string;
     cover_id?: string;
   }
+  interface SectionTrackHit extends Track {
+    section_id: string;
+    section_name: string;
+    group?: string;
+  }
   interface Results {
     artists?: Artist[];
     albums?: Album[];
     tracks?: Track[];
     video_items?: VideoItemHit[];
     video_containers?: VideoContainerHit[];
+    section_folders?: MediaNode[];
+    section_tracks?: SectionTrackHit[];
+  }
+  function sectionHref(h: SectionTrackHit): string {
+    return '#/music/sections/' + h.section_id + (h.group ? '?g=' + encodeURIComponent(h.group) : '');
   }
 
   let q = '';
@@ -151,6 +163,53 @@
   <TrackList tracks={results.tracks} compact />
 {/if}
 
+{#if results.section_folders?.length}
+  <h2>Подкасты и аудиокниги</h2>
+  {#if view === 'list'}
+    <ul>
+      {#each results.section_folders as f (f.section_id + f.title)}
+        <li>
+          <a href={nodeHref(f)}>{f.title}</a>
+          <span class="muted"> · {f.subtitle}{#if f.count} · {f.count}{/if}</span>
+        </li>
+      {/each}
+    </ul>
+  {:else}
+  <div class="row">
+    {#each results.section_folders as f (f.section_id + f.title)}
+      <a class="vcard" href={nodeHref(f)}>
+        <span class="vthumb square">
+          {#if f.cover}
+            <img src={`/api/v1/covers/${f.cover}?size=512`} alt="" loading="lazy" use:coverFallback={'music'} />
+          {:else}
+            <Icon name="folder" size={26} />
+          {/if}
+        </span>
+        <span class="vtitle">{f.title}</span>
+        <span class="vsub muted">{f.subtitle}{#if f.count} · {f.count}{/if}</span>
+      </a>
+    {/each}
+  </div>
+  {/if}
+{/if}
+
+{#if results.section_tracks?.length}
+  <h2>Эпизоды</h2>
+  <ul class="eplist">
+    {#each results.section_tracks as h (h.id)}
+      <li>
+        <button class="icon" title="Прослушать" on:click={() => engine.playQueue([h], 0)}>
+          <Icon name="play" size={14} />
+        </button>
+        <span class="eptitle">{h.title}</span>
+        <a class="epctx muted" href={sectionHref(h)}
+          >{h.section_name}{#if h.group} › {h.group}{/if}</a
+        >
+      </li>
+    {/each}
+  </ul>
+{/if}
+
 {#if results.video_containers?.length}
   <h2>Видео-разделы</h2>
   {#if view === 'list'}
@@ -191,11 +250,7 @@
     {#each results.video_items as v (v.id)}
       <a class="vcard" href={'#/video/items/' + v.id}>
         <span class="vthumb">
-          {#if v.poster_path}
-            <img src={`/api/v1/covers/${v.id}?size=512`} alt="" loading="lazy" use:coverFallback={'film'} />
-          {:else}
-            <Icon name="film" size={26} />
-          {/if}
+          <img src={`/api/v1/covers/${v.id}?size=512`} alt="" loading="lazy" use:coverFallback={'film'} />
         </span>
         <span class="vtitle">{v.title}{#if v.year} <span class="muted">({v.year})</span>{/if}</span>
       </a>
@@ -332,6 +387,42 @@
   }
   .vsub {
     font-size: var(--fs-xs);
+  }
+  .vthumb.square {
+    aspect-ratio: 1 / 1;
+  }
+  .eplist {
+    list-style: none;
+    padding: 0;
+  }
+  .eplist li {
+    display: flex;
+    align-items: center;
+    gap: var(--space-2);
+    padding: 0.3rem 0;
+    border-bottom: 1px solid var(--border);
+    min-width: 0;
+  }
+  .eplist .icon {
+    display: inline-flex;
+    padding: 0.25rem;
+    min-width: 28px;
+    min-height: 28px;
+    border-radius: var(--radius-pill);
+    background: none;
+  }
+  .eptitle {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .epctx {
+    margin-left: auto;
+    flex: 0 0 auto;
+    font-size: var(--fs-xs);
+  }
+  .epctx:hover {
+    color: var(--accent);
   }
   .skels {
     display: flex;

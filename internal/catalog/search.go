@@ -49,7 +49,152 @@ func (s *Store) search(w http.ResponseWriter, r *http.Request) {
 		out["video_items"], _ = s.searchVideoItems(ctx, q, limit)
 		out["video_containers"], _ = s.searchVideoContainers(ctx, q, limit)
 	}
+	if want("section") {
+		folders, eps, _ := s.searchSectionAudio(ctx, q, uid, limit)
+		out["section_folders"] = folders
+		out["section_tracks"] = eps
+	}
 	writeJSON(w, http.StatusOK, out)
+}
+
+// SectionTrackHit is an episode from a custom audio section (podcast /
+// audiobook), carrying enough context to link back into its section.
+type SectionTrackHit struct {
+	Track
+	SectionID   string `json:"section_id"`
+	SectionName string `json:"section_name"`
+	Group       string `json:"group,omitempty"` // folder title inside the section
+}
+
+// searchSectionAudio makes search global: tracks assigned to custom music
+// sections are excluded from the regular buckets everywhere (so podcasts don't
+// pollute the music catalog), which used to make them unfindable. Returns
+// folder CARDS whose name matches the query (a podcast/audiobook as a whole;
+// rendered like home-page section cards, target="section") plus matching
+// individual episodes.
+func (s *Store) searchSectionAudio(ctx context.Context, q, uid string, limit int) ([]MediaNode, []SectionTrackHit, error) {
+	// Sections of interest + their dir assignments (a handful of rows).
+	secNames := map[string]string{}
+	secBases := map[string][]string{}
+	rows, err := s.pool.Query(ctx, `
+		SELECT id, name, parser FROM sections WHERE domain = 'music' AND content_type <> 'clips'`)
+	if err != nil {
+		return nil, nil, err
+	}
+	channel := map[string]bool{}
+	for rows.Next() {
+		var id, name, parser string
+		if rows.Scan(&id, &name, &parser) != nil {
+			rows.Close()
+			return nil, nil, err
+		}
+		secNames[id] = name
+		channel[id] = parser == "channel"
+	}
+	rows.Close()
+	if len(secNames) == 0 {
+		return []MediaNode{}, []SectionTrackHit{}, nil
+	}
+	for id := range secNames {
+		if channel[id] {
+			secBases[id], _ = s.sectionDirBases(ctx, id)
+		}
+	}
+
+	// Folder cards: a path substring match finds every episode of a matching
+	// folder; the folder itself must match the query so an episode-title hit
+	// doesn't drag its whole folder in.
+	folders := []MediaNode{}
+	frows, err := s.pool.Query(ctx, `
+		SELECT t.path, t.album_id, t.section_id
+		FROM tracks t JOIN sections sec ON sec.id = t.section_id
+		WHERE t.deleted_at IS NULL AND sec.domain = 'music' AND sec.parser = 'channel'
+		  AND t.path ILIKE '%' || $1 || '%'
+		ORDER BY t.path LIMIT 5000`, q)
+	if err != nil {
+		return nil, nil, err
+	}
+	idx := map[string]int{}
+	ql := strings.ToLower(q)
+	asCard := map[string]map[string]bool{}
+	for frows.Next() {
+		var p, secID string
+		var albumID *string
+		if frows.Scan(&p, &albumID, &secID) != nil {
+			break
+		}
+		if asCard[secID] == nil {
+			asCard[secID] = basesAsCards(secBases[secID])
+		}
+		name, _ := groupSegmentsForPath(p, secBases[secID], asCard[secID])
+		if name == "" || !strings.Contains(strings.ToLower(name), ql) {
+			continue
+		}
+		key := secID + "/" + name
+		i, ok := idx[key]
+		if !ok {
+			i = len(folders)
+			idx[key] = i
+			folders = append(folders, MediaNode{Kind: "group", Title: name, Target: "section",
+				SectionID: secID, Subtitle: secNames[secID]})
+		}
+		folders[i].Count++
+		if folders[i].Cover == "" && albumID != nil {
+			folders[i].Cover = *albumID
+		}
+	}
+	frows.Close()
+	if len(folders) > limit {
+		folders = folders[:limit]
+	}
+
+	// Individual episodes by full-text (or title substring for terms the
+	// russian config stems away), same dislike filter as regular tracks.
+	trows, err := s.pool.Query(ctx, trackSelect+`, plainto_tsquery('russian', $1) AS query
+		WHERE t.deleted_at IS NULL AND t.section_id IN (SELECT id FROM sections WHERE domain = 'music' AND content_type <> 'clips')
+		  AND (t.search_tsv @@ query OR t.title ILIKE '%' || $1 || '%')
+		  AND NOT EXISTS (SELECT 1 FROM dislikes d WHERE d.track_id = t.id AND d.user_id = $2)
+		ORDER BY ts_rank(t.search_tsv, query) DESC LIMIT $3`, q, uid, limit)
+	if err != nil {
+		return folders, nil, err
+	}
+	tracks, err := scanTracks(trows)
+	trows.Close()
+	if err != nil || len(tracks) == 0 {
+		return folders, []SectionTrackHit{}, err
+	}
+
+	// Section + folder context per hit (trackSelect carries neither).
+	ids := make([]string, len(tracks))
+	for i, t := range tracks {
+		ids[i] = t.ID
+	}
+	type meta struct{ path, secID string }
+	metas := map[string]meta{}
+	mrows, err := s.pool.Query(ctx,
+		`SELECT id, path, section_id FROM tracks WHERE id = ANY($1::uuid[])`, ids)
+	if err == nil {
+		for mrows.Next() {
+			var id, p, sid string
+			if mrows.Scan(&id, &p, &sid) == nil {
+				metas[id] = meta{p, sid}
+			}
+		}
+		mrows.Close()
+	}
+	hits := make([]SectionTrackHit, 0, len(tracks))
+	for _, t := range tracks {
+		m := metas[t.ID]
+		h := SectionTrackHit{Track: t, SectionID: m.secID, SectionName: secNames[m.secID]}
+		if channel[m.secID] {
+			if asCard[m.secID] == nil {
+				asCard[m.secID] = basesAsCards(secBases[m.secID])
+			}
+			h.Group, _ = groupSegmentsForPath(m.path, secBases[m.secID], asCard[m.secID])
+		}
+		hits = append(hits, h)
+	}
+	return folders, hits, nil
 }
 
 // searchVideoItems / searchVideoContainers query the new unified video model.
