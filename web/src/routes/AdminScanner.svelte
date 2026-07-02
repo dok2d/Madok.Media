@@ -34,7 +34,7 @@
   // ── Unified job queue (scan / meta refresh / BPM / artist images) ──
   interface Job {
     id: string;
-    kind: 'scan' | 'refresh_meta' | 'bpm' | 'artist_images' | 'cleanup' | 'dedupe';
+    kind: 'scan' | 'refresh_meta' | 'bpm' | 'artist_images' | 'cleanup' | 'dedupe' | 'series_covers';
     path?: string;
     kinds?: string[];
     status: 'queued' | 'running' | 'done' | 'failed' | 'cancelled';
@@ -54,6 +54,7 @@
     scan: 'Сканирование',
     refresh_meta: 'Актуализация меты',
     bpm: 'Анализ BPM',
+    series_covers: 'Постеры сериалов',
     artist_images: 'Портреты исполнителей',
     cleanup: 'Очистка каталога',
     dedupe: 'Вычистка дубликатов',
@@ -369,6 +370,7 @@
           >Актуализировать мету</button
         >
         <button on:click={() => enqueue('bpm')} title="Посчитать BPM трекам без него">BPM</button>
+        <button on:click={() => enqueue('series_covers')} title="Найти постеры сериалов и их сезонов без обложек (TVMaze, бесплатно)">Постеры сериалов</button>
         <button on:click={runArtistImages} title="Загрузить портреты исполнителей (Deezer)">
           Портреты{#if artistImg.pending} ({artistImg.pending}){/if}
         </button>

@@ -216,8 +216,10 @@ func main() {
 	// with the periodic metadata loop disabled.
 	bpmAnalyzer := metadata.NewBPMAnalyzer(appDB.Pool(), log, cfg.AubioTrackBin, cfg.BPMWorkers)
 	var artistImages *metadata.ArtistImages
+	var containerCovers *metadata.ContainerCovers
 	if coverStore != nil {
 		artistImages = metadata.NewArtistImages(appDB.Pool(), log, coverStore)
+		containerCovers = metadata.NewContainerCovers(appDB.Pool(), log, coverStore)
 	}
 
 	// Admin job queue: serialized maintenance work (scan / metadata refresh per
@@ -256,13 +258,23 @@ func main() {
 			return artistImages.RunOnce(ctx)
 		})
 	}
+	if containerCovers != nil {
+		jobQueue.Register(jobs.KindSeriesCovers, func(ctx context.Context, j *jobs.Job) error {
+			n, err := containerCovers.RunOnce(ctx)
+			if err != nil {
+				return err
+			}
+			j.Note = fmt.Sprintf("получено постеров: %d", n)
+			return nil
+		})
+	}
 	jobQueue.Start(cleanupCtx)
 	if cfg.MetadataEnabled && coverStore != nil {
 		enricher := metadata.NewEnricher(appDB.Pool(), log, coverStore, cfg.TMDBAPIKey, cfg.TagBackupDir)
 		jobQueue.Register(jobs.KindEnrich, func(ctx context.Context, _ *jobs.Job) error {
 			return enricher.RunOnce(ctx)
 		})
-		go runMetadataLoop(cleanupCtx, log, cfg.MetadataInterval, bpmAnalyzer, enricher, artistImages)
+		go runMetadataLoop(cleanupCtx, log, cfg.MetadataInterval, bpmAnalyzer, enricher, artistImages, containerCovers)
 	}
 	// Admin: on-demand BPM recalculation (fills tracks with NULL bpm) + progress,
 	// without needing a rescan.
@@ -486,7 +498,7 @@ func countQuery(ctx context.Context, pool *pgxpool.Pool, q string) int64 {
 
 // runMetadataLoop runs BPM analysis and external enrichment shortly after start
 // and then on a fixed interval, until the context is cancelled.
-func runMetadataLoop(ctx context.Context, log *slog.Logger, interval time.Duration, bpm *metadata.BPMAnalyzer, enricher *metadata.Enricher, artistImages *metadata.ArtistImages) {
+func runMetadataLoop(ctx context.Context, log *slog.Logger, interval time.Duration, bpm *metadata.BPMAnalyzer, enricher *metadata.Enricher, artistImages *metadata.ArtistImages, containerCovers *metadata.ContainerCovers) {
 	if interval <= 0 {
 		interval = 6 * time.Hour
 	}
@@ -500,6 +512,11 @@ func runMetadataLoop(ctx context.Context, log *slog.Logger, interval time.Durati
 		if artistImages != nil {
 			if err := artistImages.RunOnce(ctx); err != nil {
 				log.Warn("artist images run failed", "error", err)
+			}
+		}
+		if containerCovers != nil {
+			if _, err := containerCovers.RunOnce(ctx); err != nil {
+				log.Warn("container covers run failed", "error", err)
 			}
 		}
 	}

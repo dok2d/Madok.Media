@@ -23,8 +23,9 @@ const (
 	KindBPM          Kind = "bpm"
 	KindArtistImages Kind = "artist_images"
 	KindCleanup      Kind = "cleanup"
-	KindEnrich       Kind = "enrich" // external metadata recognition (MusicBrainz/TMDB)
-	KindDedupe       Kind = "dedupe" // hide byte-identical duplicate files
+	KindEnrich       Kind = "enrich"        // external metadata recognition (MusicBrainz/TMDB)
+	KindDedupe       Kind = "dedupe"        // hide byte-identical duplicate files
+	KindSeriesCovers Kind = "series_covers" // fetch series/season posters (TVMaze)
 )
 
 type Status string

@@ -190,6 +190,7 @@
     align-items: center;
     flex-wrap: wrap;
     gap: var(--space-2);
+    margin-bottom: var(--space-3);
   }
   .head h1 {
     margin: 0;
