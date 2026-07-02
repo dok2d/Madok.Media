@@ -124,8 +124,10 @@ func ffprobeICYTitle(ctx context.Context, streamURL string) string {
 		return ""
 	}
 	// Same SSRF stance as the raw reader: only probe hosts that resolve to
-	// public addresses (ffprobe follows redirects/DNS on its own, so this is a
-	// best-effort pre-check; stations are admin-managed).
+	// public addresses. ffprobe does its own DNS/redirects, so this is a
+	// best-effort pre-check; adding a station is admin-only (see addRadio), which
+	// bounds the surface, and -protocol_whitelist below denies a redirect from
+	// pivoting to file:/gopher:/data: even if it reaches an internal responder.
 	if !resolvesPublic(ctx, u.Hostname()) {
 		return ""
 	}
@@ -141,6 +143,7 @@ func ffprobeICYTitle(ctx context.Context, streamURL string) string {
 	defer cancel()
 	out, err := exec.CommandContext(pctx, "ffprobe",
 		"-v", "error", "-print_format", "json", "-show_format",
+		"-protocol_whitelist", "http,https,tcp,tls,crypto",
 		"-icy", "1", "-user_agent", "Madok/1.0", streamURL).Output()
 	title := ""
 	if err == nil {

@@ -1,6 +1,9 @@
 package config
 
 import (
+	"crypto/rand"
+	"encoding/hex"
+	"fmt"
 	"os"
 	"runtime"
 	"strconv"
@@ -107,6 +110,29 @@ func Load() *Config {
 		ShutdownTimeout: parseDuration(envOr("SHUTDOWN_TIMEOUT", "30s")),
 	}
 	return c
+}
+
+// Validate enforces security-critical invariants at startup. Returns a warning
+// string (non-fatal, e.g. an auto-generated ephemeral secret) or an error that
+// must abort the boot.
+func (c *Config) Validate() (warn string, err error) {
+	switch {
+	case c.SessionCookieSecret == "":
+		// An empty HMAC key makes streaming tokens forgeable by anyone (the MAC
+		// is HMAC(key="", …)). Rather than serve media to the whole internet on a
+		// misconfigured deploy, generate a strong ephemeral key. It won't survive
+		// a restart or work across replicas — operators MUST set it in prod.
+		b := make([]byte, 32)
+		if _, e := rand.Read(b); e != nil {
+			return "", fmt.Errorf("generate ephemeral session secret: %w", e)
+		}
+		c.SessionCookieSecret = hex.EncodeToString(b)
+		warn = "SESSION_COOKIE_SECRET is not set — generated an EPHEMERAL secret. " +
+			"Streaming tokens and Last.fm-token encryption will break on restart and across replicas. Set it in production."
+	case len(c.SessionCookieSecret) < 32:
+		return "", fmt.Errorf("SESSION_COOKIE_SECRET is too short (%d chars); use at least 32", len(c.SessionCookieSecret))
+	}
+	return warn, nil
 }
 
 func envInt(key string, fallback int) int {

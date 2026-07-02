@@ -112,6 +112,11 @@ func (s *Store) subtitleVTT(w http.ResponseWriter, r *http.Request) {
 	switch {
 	case strings.HasPrefix(track, "embedded-"):
 		idx := strings.TrimPrefix(track, "embedded-")
+		// Must be a plain stream index — it becomes an ffmpeg -map argument.
+		if _, cerr := strconv.Atoi(idx); cerr != nil {
+			writeErr(w, http.StatusBadRequest, "bad_track", "invalid subtitle track")
+			return
+		}
 		vtt, err = ffmpegToVTT(ctx, path, "0:"+idx)
 	case strings.HasPrefix(track, "ext-"):
 		extPath := filepath.Join(filepath.Dir(path), strings.TrimPrefix(track, "ext-"))

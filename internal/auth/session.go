@@ -8,6 +8,8 @@ import (
 	"log/slog"
 	"time"
 
+	"crypto/sha256"
+	"encoding/hex"
 	"github.com/jackc/pgx/v5/pgxpool"
 )
 
@@ -24,6 +26,14 @@ func NewSessionStore(pool *pgxpool.Pool, log *slog.Logger, ttl time.Duration) *S
 		ttl = 30 * 24 * time.Hour // default: 30 days
 	}
 	return &SessionStore{pool: pool, log: log, ttl: ttl}
+}
+
+// hashToken derives the DB key from the raw cookie token. Storing the hash (not
+// the token itself) means a leaked sessions table / backup / query log can't be
+// replayed as a live session — the raw token exists only in the user's cookie.
+func hashToken(token string) string {
+	sum := sha256.Sum256([]byte(token))
+	return hex.EncodeToString(sum[:])
 }
 
 // generateToken creates a cryptographically secure random token (32 bytes → base64url).
@@ -48,7 +58,7 @@ func (s *SessionStore) Create(ctx context.Context, userID string, userAgent, ipA
 
 	_, err = s.pool.Exec(
 		ctx, query,
-		token, userID, expiresAt, time.Now(), userAgent, []byte(ipAddr),
+		hashToken(token), userID, expiresAt, time.Now(), userAgent, []byte(ipAddr),
 	)
 	if err != nil {
 		return "", fmt.Errorf("create session: %w", err)
@@ -61,10 +71,11 @@ func (s *SessionStore) Create(ctx context.Context, userID string, userAgent, ipA
 // Get retrieves a session by its token. Returns an error if not found or expired.
 func (s *SessionStore) Get(ctx context.Context, token string) (*Session, error) {
 	var sess Session
+	h := hashToken(token)
 	err := s.pool.QueryRow(
 		ctx,
 		`SELECT id, user_id, expires_at, created_at, last_seen_at FROM sessions WHERE id = $1`,
-		token,
+		h,
 	).Scan(&sess.ID, &sess.UserID, &sess.ExpiresAt, &sess.CreatedAt, &sess.LastSeen)
 	if err != nil {
 		return nil, fmt.Errorf("get session: %w", err)
@@ -78,14 +89,14 @@ func (s *SessionStore) Get(ctx context.Context, token string) (*Session, error) 
 	// generated WAL on every GET. One touch per minute is plenty for "last seen".
 	_, _ = s.pool.Exec(ctx,
 		`UPDATE sessions SET last_seen_at = now() WHERE id = $1 AND last_seen_at < now() - interval '60 seconds'`,
-		token)
+		h)
 
 	return &sess, nil
 }
 
 // Delete removes a session from the database.
 func (s *SessionStore) Delete(ctx context.Context, token string) error {
-	result, err := s.pool.Exec(ctx, `DELETE FROM sessions WHERE id = $1`, token)
+	result, err := s.pool.Exec(ctx, `DELETE FROM sessions WHERE id = $1`, hashToken(token))
 	if err != nil {
 		return fmt.Errorf("delete session: %w", err)
 	}

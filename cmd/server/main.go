@@ -42,6 +42,17 @@ func main() {
 
 	log := logging.New(cfg.LogLevel, cfg.LogFormat)
 
+	// Security-critical config invariants (empty HMAC secret → forgeable tokens).
+	if warn, err := cfg.Validate(); err != nil {
+		log.Error("invalid configuration", "error", err)
+		os.Exit(1)
+	} else if warn != "" {
+		log.Warn("configuration warning", "warning", warn)
+	}
+	if cfg.MetricsToken == "" {
+		log.Warn("/metrics is served without a token (set METRICS_TOKEN to protect it)")
+	}
+
 	ctx := context.Background()
 
 	appDB, err := db.New(ctx, cfg.DatabaseURL, log)
@@ -105,6 +116,10 @@ func main() {
 	router.Use(ratemw.TrustedRealIP(cfg.TLSTrustedProxies))
 	router.Use(logging.Middleware(log))
 	router.Use(chixmw.Recoverer)
+	router.Use(ratemw.SecurityHeaders)
+	// 16 MB ceiling: covers/avatars (≤2 MB) and JSON stay well under; media
+	// downloads are GET (exempt). Stops memory-spiking oversized request bodies.
+	router.Use(ratemw.MaxBodyBytes(16 << 20))
 	router.Use(chixmw.Timeout(60 * time.Second))
 	router.Use(metrics.Middleware)
 	router.Use(ratemw.APIRateLimit(authRateLimiter))

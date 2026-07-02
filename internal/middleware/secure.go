@@ -1,0 +1,44 @@
+package middleware
+
+import "net/http"
+
+// SecurityHeaders adds defense-in-depth response headers to every response.
+// The API is JSON and the SPA is a self-contained bundle, so a strict CSP with
+// no inline/eval and self-only sources fits without breaking anything; media
+// and covers are same-origin. connect-src stays 'self' — the browser never
+// talks to third parties directly (artist images / Deezer are server-side).
+func SecurityHeaders(next http.Handler) http.Handler {
+	const csp = "default-src 'self'; " +
+		"img-src 'self' data:; " +
+		"media-src 'self' blob:; " +
+		"style-src 'self' 'unsafe-inline'; " + // Svelte scoped styles inject <style>
+		"script-src 'self'; " +
+		"connect-src 'self'; " +
+		"frame-ancestors 'none'; " +
+		"base-uri 'self'; " +
+		"form-action 'self'; " +
+		"object-src 'none'"
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		h := w.Header()
+		h.Set("X-Content-Type-Options", "nosniff")
+		h.Set("X-Frame-Options", "DENY")
+		h.Set("Referrer-Policy", "no-referrer")
+		h.Set("Content-Security-Policy", csp)
+		next.ServeHTTP(w, r)
+	})
+}
+
+// MaxBodyBytes caps the request body of every non-GET request to guard against
+// memory-spiking oversized payloads. Uploads (avatar/cover) are well under this
+// and additionally apply their own io.LimitReader, so a generous ceiling keeps
+// them working while stopping absurd bodies.
+func MaxBodyBytes(limit int64) func(http.Handler) http.Handler {
+	return func(next http.Handler) http.Handler {
+		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if r.Body != nil && r.Method != http.MethodGet && r.Method != http.MethodHead {
+				r.Body = http.MaxBytesReader(w, r.Body, limit)
+			}
+			next.ServeHTTP(w, r)
+		})
+	}
+}

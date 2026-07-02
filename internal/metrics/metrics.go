@@ -5,6 +5,7 @@ package metrics
 
 import (
 	"context"
+	"crypto/subtle"
 	"net/http"
 	"strconv"
 	"time"
@@ -119,8 +120,12 @@ func Handler(token string) http.Handler {
 	if token == "" {
 		return h
 	}
+	want := "Bearer " + token
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.Header.Get("Authorization") != "Bearer "+token && r.URL.Query().Get("token") != token {
+		// Constant-time compare; header only (a ?token= query would leak the
+		// secret into access logs and Referer).
+		got := r.Header.Get("Authorization")
+		if subtle.ConstantTimeCompare([]byte(got), []byte(want)) != 1 {
 			http.Error(w, "forbidden", http.StatusForbidden)
 			return
 		}
