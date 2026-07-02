@@ -295,7 +295,19 @@ class AudioEngine {
     });
     for (let i = 0; i < this.eq.length - 1; i++) this.eq[i].connect(this.eq[i + 1]);
     this.eq[this.eq.length - 1].connect(this.master);
-    this.master.connect(this.ctx.destination);
+    // Safety limiter before the destination: ReplayGain can legitimately boost
+    // quiet tracks above unity (positive dB tags) and the EQ adds up to +12 dB —
+    // without a ceiling that hard-clips at the DAC. A compressor configured as
+    // a brickwall limiter (-1 dB, 20:1, instant attack) keeps the loudness
+    // leveling audible while making clipping inaudible.
+    const limiter = this.ctx.createDynamicsCompressor();
+    limiter.threshold.value = -1;
+    limiter.knee.value = 0;
+    limiter.ratio.value = 20;
+    limiter.attack.value = 0.001;
+    limiter.release.value = 0.1;
+    this.master.connect(limiter);
+    limiter.connect(this.ctx.destination);
 
     for (const el of [this.primary, this.secondary]) {
       const src = this.ctx.createMediaElementSource(el);

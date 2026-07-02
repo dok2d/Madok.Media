@@ -1,6 +1,7 @@
 package admin
 
 import (
+	"io"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -89,4 +90,97 @@ func isBackupName(name string) bool {
 		return false
 	}
 	return strings.HasSuffix(name, ".dump")
+}
+
+// uploadedBackupLimit bounds a single uploaded dump (the global body cap
+// exempts this route, so it enforces its own).
+const uploadedBackupLimit = 8 << 30 // 8 GiB
+
+// handleBackupUpload accepts a pg_dump file (multipart field "file") and stores
+// it in the backup directory under an "uploaded_" prefix — outside the sidecar's
+// retention glob (<db>_*.dump), so rotation never deletes operator uploads.
+// The file is written to a temp name and renamed only on full success, and is
+// NEVER auto-restored: restoring stays an explicit pg_restore in the db
+// container (a live app restoring its own database would be a footgun).
+func (s *Store) handleBackupUpload(w http.ResponseWriter, r *http.Request) {
+	if s.dbBackupDir == "" {
+		writeErr(w, http.StatusNotFound, "not_found", "backups not configured")
+		return
+	}
+	r.Body = http.MaxBytesReader(w, r.Body, uploadedBackupLimit)
+	// 32 MB in memory; the rest of the multipart body streams to temp files.
+	if err := r.ParseMultipartForm(32 << 20); err != nil {
+		writeErr(w, http.StatusBadRequest, "bad_upload", "malformed upload: "+err.Error())
+		return
+	}
+	file, hdr, err := r.FormFile("file")
+	if err != nil {
+		writeErr(w, http.StatusBadRequest, "bad_upload", "field 'file' is required")
+		return
+	}
+	defer file.Close()
+
+	name := sanitizeUploadName(hdr.Filename)
+	if name == "" {
+		writeErr(w, http.StatusBadRequest, "bad_name", "имя файла должно оканчиваться на .dump")
+		return
+	}
+	dst := filepath.Join(s.dbBackupDir, name)
+	if _, err := os.Stat(dst); err == nil {
+		writeErr(w, http.StatusConflict, "exists", "файл с таким именем уже есть")
+		return
+	}
+
+	tmp, err := os.CreateTemp(s.dbBackupDir, ".upload-*")
+	if err != nil {
+		// Typically a read-only mount from the pre-upload compose file.
+		writeErr(w, http.StatusInternalServerError, "io_error",
+			"каталог бэкапов недоступен для записи (смонтируйте pg_backups без :ro): "+err.Error())
+		return
+	}
+	tmpName := tmp.Name()
+	defer os.Remove(tmpName) // no-op after successful rename
+
+	if _, err := io.Copy(tmp, file); err != nil {
+		tmp.Close()
+		writeErr(w, http.StatusInternalServerError, "io_error", "запись прервана: "+err.Error())
+		return
+	}
+	if err := tmp.Close(); err != nil {
+		writeErr(w, http.StatusInternalServerError, "io_error", err.Error())
+		return
+	}
+	if err := os.Rename(tmpName, dst); err != nil {
+		writeErr(w, http.StatusInternalServerError, "io_error", err.Error())
+		return
+	}
+	fi, _ := os.Stat(dst)
+	var size int64
+	if fi != nil {
+		size = fi.Size()
+	}
+	s.log.Info("backup uploaded", "name", name, "size", size)
+	writeJSON(w, http.StatusCreated, BackupInfo{Name: name, SizeBytes: size, ModTime: time.Now()})
+}
+
+// sanitizeUploadName reduces a client filename to a safe bare name with an
+// "uploaded_" prefix and .dump suffix; returns "" when unusable.
+func sanitizeUploadName(raw string) string {
+	base := filepath.Base(strings.ReplaceAll(raw, `\`, "/"))
+	base = strings.Map(func(r rune) rune {
+		switch {
+		case r >= 'a' && r <= 'z', r >= 'A' && r <= 'Z', r >= '0' && r <= '9',
+			r == '.', r == '-', r == '_':
+			return r
+		default:
+			return '_'
+		}
+	}, base)
+	if !strings.HasSuffix(base, ".dump") || len(base) <= len(".dump") || strings.Contains(base, "..") {
+		return ""
+	}
+	if !strings.HasPrefix(base, "uploaded_") {
+		base = "uploaded_" + base
+	}
+	return base
 }

@@ -98,6 +98,39 @@
     const d = new Date(iso);
     return isNaN(d.getTime()) ? iso : d.toLocaleString();
   }
+  let backupInput: HTMLInputElement;
+  let uploading = false;
+  let uploadMsg = '';
+  async function uploadBackup(e: Event) {
+    const file = (e.target as HTMLInputElement).files?.[0];
+    if (!file) return;
+    if (!file.name.endsWith('.dump')) {
+      uploadMsg = 'Ожидается файл pg_dump с расширением .dump';
+      return;
+    }
+    uploading = true;
+    uploadMsg = '';
+    try {
+      const fd = new FormData();
+      fd.append('file', file);
+      const res = await fetch('/api/v1/admin/backups', {
+        method: 'POST',
+        credentials: 'include',
+        body: fd,
+      });
+      if (!res.ok) {
+        const j = await res.json().catch(() => null);
+        throw new Error(j?.error?.message ?? `HTTP ${res.status}`);
+      }
+      uploadMsg = 'Загружено. Восстановление выполняется вручную: pg_restore в контейнере db.';
+      await loadBackups();
+    } catch (err) {
+      uploadMsg = 'Ошибка: ' + (err as Error).message;
+    } finally {
+      uploading = false;
+      if (backupInput) backupInput.value = '';
+    }
+  }
 
   let cleaning = false;
   let cleanupMsg = '';
@@ -197,9 +230,32 @@
       </tbody>
     </table>
   {/if}
+  {#if backupsConfigured}
+    <div class="uploadrow">
+      <input
+        type="file"
+        accept=".dump"
+        bind:this={backupInput}
+        on:change={uploadBackup}
+        style="display:none"
+      />
+      <button on:click={() => backupInput.click()} disabled={uploading}>
+        {uploading ? 'Загрузка…' : 'Загрузить бэкап (.dump)'}
+      </button>
+      <span class="lbl">Файл ляжет рядом с автоматическими (префикс uploaded_), ротация его не тронет.</span>
+    </div>
+    {#if uploadMsg}<p class="lbl">{uploadMsg}</p>{/if}
+  {/if}
 </div>
 
 <style>
+  .uploadrow {
+    display: flex;
+    align-items: center;
+    gap: var(--space-3);
+    flex-wrap: wrap;
+    margin-top: var(--space-3);
+  }
   .backups {
     width: 100%;
     border-collapse: collapse;

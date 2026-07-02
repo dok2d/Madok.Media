@@ -119,7 +119,7 @@ func main() {
 	router.Use(ratemw.SecurityHeaders)
 	// 16 MB ceiling: covers/avatars (≤2 MB) and JSON stay well under; media
 	// downloads are GET (exempt). Stops memory-spiking oversized request bodies.
-	router.Use(ratemw.MaxBodyBytes(16 << 20))
+	router.Use(ratemw.MaxBodyBytes(16<<20, "/api/v1/admin/backups"))
 	router.Use(chixmw.Timeout(60 * time.Second))
 	router.Use(metrics.Middleware)
 	router.Use(ratemw.APIRateLimit(authRateLimiter))

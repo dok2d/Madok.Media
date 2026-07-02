@@ -56,8 +56,10 @@ services:
       - ${MEDIA_VIDEO_HOST:-/opt/media/video}:/opt/media/video:ro
       - cache_covers:/var/cache/covers
       - tmp_hls:/tmp/hls
-      # Read-only view of the pg_dump sidecar output, for the admin "Backups" UI.
-      - pg_backups:/backups:ro
+      # pg_dump sidecar output, surfaced in the admin "Backups" UI. Writable so
+      # the admin can also UPLOAD a dump (e.g. migrated from another server);
+      # the app itself never deletes or restores anything here.
+      - pg_backups:/backups
     networks:
       - internal
     # Rootless podman drops the host user's supplementary groups inside the user
