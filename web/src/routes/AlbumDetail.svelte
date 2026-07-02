@@ -19,6 +19,7 @@
 
   let album: Album | null = null;
   let tracks: Track[] = [];
+  let genres: { id: string; name: string }[] = [];
   let error = '';
   // ?track=<id> — softly highlight that track and scroll to it (no playback).
   $: highlight = new URLSearchParams($querystring).get('track') ?? '';
@@ -96,10 +97,11 @@
   async function load(id: string) {
     error = '';
     try {
-      const res = await api.get<{ album: Album; tracks: Track[] }>('/albums/' + id);
+      const res = await api.get<{ album: Album; tracks: Track[]; genres: { id: string; name: string }[] }>('/albums/' + id);
       if (id !== loadedId) return;
       album = res.album;
       tracks = res.tracks ?? [];
+      genres = res.genres ?? [];
     } catch (e) {
       error = (e as Error).message;
     }
@@ -121,9 +123,15 @@
           disabled={likeBusy}><Icon name="heart" size={20} /></button
         >
       </h1>
-      <p class="muted">
+      <p class="muted meta">
         <ArtistLinks artists={album.artists} artistId={album.artist_id} artistName={album.artist_name} />{#if album.year}
-          · {album.year}{/if}
+          <span class="dot">·</span> <span class="year">{album.year}</span>{/if}
+        {#if genres.length}
+          <span class="dot">·</span>
+          {#each genres as g (g.id)}
+            <a class="gchip" href={'#/music/genres/' + g.id}>{g.name}</a>
+          {/each}
+        {/if}
       </p>
       <div class="actions">
         <button class="primary" on:click={() => engine.playQueue(tracks, 0)} disabled={!tracks.length}
@@ -247,5 +255,30 @@
   }
   h1 .like:hover {
     color: var(--danger);
+  }
+  .meta {
+    display: flex;
+    align-items: center;
+    gap: 0.35rem;
+    flex-wrap: wrap;
+  }
+  .meta .dot {
+    opacity: 0.6;
+  }
+  .meta .year {
+    font-variant-numeric: tabular-nums;
+  }
+  .gchip {
+    padding: 0.05rem 0.5rem;
+    border-radius: var(--radius-pill);
+    border: 1px solid var(--border);
+    background: var(--bg-secondary);
+    color: var(--text-secondary);
+    font-size: var(--fs-xs);
+    text-decoration: none;
+  }
+  .gchip:hover {
+    border-color: var(--accent);
+    color: var(--accent);
   }
 </style>

@@ -17,13 +17,14 @@
 
 <div class="album">
   <a class="art" href={'#/music/albums/' + id} style={`background-image:url('/api/v1/covers/${id}?size=512'), url('${coverPlaceholder('music')}')`}>
+    {#if year}<span class="ybadge">{year}</span>{/if}
     <div class="overlay">
       <span class="title">{title}</span>
     </div>
   </a>
-  {#if names || year}
+  {#if names}
     <span class="below">
-      {#if names}<ArtistLinks {artists} {artistId} {artistName} muted />{/if}{#if names && year} · {/if}{#if year}<span class="year">{year}</span>{/if}
+      <ArtistLinks {artists} {artistId} {artistName} muted />
     </span>
   {/if}
 </div>
@@ -42,6 +43,20 @@
     background-position: center;
     background-color: var(--bg-secondary);
     text-decoration: none;
+  }
+  /* Year lives ON the cover (top-right pill) — the cell never grows for it. */
+  .ybadge {
+    position: absolute;
+    top: 0.4rem;
+    right: 0.4rem;
+    padding: 0.1rem 0.45rem;
+    border-radius: var(--radius-pill);
+    background: rgba(0, 0, 0, 0.55);
+    color: #fff;
+    font-size: var(--fs-xs);
+    font-variant-numeric: tabular-nums;
+    text-shadow: none;
+    backdrop-filter: blur(2px);
   }
   .overlay {
     position: absolute;

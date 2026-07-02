@@ -431,7 +431,34 @@ func (s *Store) getAlbum(w http.ResponseWriter, r *http.Request) {
 	}
 	_ = json.Unmarshal(artistsJSON, &a.Artists)
 	tracks, _ := s.tracksByAlbum(ctx, id, userID(r))
-	writeJSON(w, http.StatusOK, map[string]interface{}{"album": a, "tracks": tracks})
+	genres, _ := s.albumGenres(ctx, id)
+	writeJSON(w, http.StatusOK, map[string]interface{}{"album": a, "tracks": tracks, "genres": genres})
+}
+
+// albumGenres returns the distinct genres of an album: its own genre plus the
+// genres of its tracks (mixed-genre albums list them all).
+func (s *Store) albumGenres(ctx context.Context, albumID string) ([]Genre, error) {
+	rows, err := s.pool.Query(ctx, `
+		SELECT DISTINCT g.id, g.name FROM (
+			SELECT t.genre_id AS gid FROM tracks t
+			WHERE t.album_id = $1 AND t.deleted_at IS NULL AND t.genre_id IS NOT NULL
+			UNION
+			SELECT al.genre_id FROM albums al WHERE al.id = $1 AND al.genre_id IS NOT NULL
+		) u JOIN genres g ON g.id = u.gid
+		ORDER BY g.name`, albumID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := []Genre{}
+	for rows.Next() {
+		var g Genre
+		if err := rows.Scan(&g.ID, &g.Name); err != nil {
+			return nil, err
+		}
+		out = append(out, g)
+	}
+	return out, rows.Err()
 }
 
 func (s *Store) tracksByAlbum(ctx context.Context, albumID, uid string) ([]Track, error) {
