@@ -57,15 +57,45 @@
     const path = href.replace('#', '');
     return loc === path;
   }
+
+  // Long groups (7+ items) scroll inside a capped box with the scrollbar
+  // hidden; this action keeps edge-fade hints honest — shown only towards the
+  // side that actually has more content.
+  function scrollEdges(node: HTMLElement) {
+    const wrap = node.parentElement as HTMLElement;
+    const update = () => {
+      wrap.classList.toggle('more-above', node.scrollTop > 4);
+      wrap.classList.toggle('more-below', node.scrollTop + node.clientHeight < node.scrollHeight - 4);
+    };
+    node.addEventListener('scroll', update, { passive: true });
+    const ro = new ResizeObserver(update);
+    ro.observe(node);
+    const mo = new MutationObserver(update); // sections load async
+    mo.observe(node, { childList: true });
+    update();
+    return {
+      destroy() {
+        node.removeEventListener('scroll', update);
+        ro.disconnect();
+        mo.disconnect();
+      },
+    };
+  }
 </script>
 
 <nav class="sidebar">
-  {#each groups as g}
+  {#each groups as g (g.title)}
     <div class="group">
       <div class="group-title">{g.title}</div>
-      {#each g.items as it}
-        <a href={it.href} class:active={active(it.href, $location)}>{it.label}</a>
-      {/each}
+      <div class="itemswrap">
+        <div class="items" class:scrolly={g.items.length > 6} use:scrollEdges>
+          {#each g.items as it (it.href)}
+            <a href={it.href} class:active={active(it.href, $location)}>{it.label}</a>
+          {/each}
+        </div>
+        <div class="fade top" aria-hidden="true"></div>
+        <div class="fade bottom" aria-hidden="true"></div>
+      </div>
     </div>
   {/each}
   {#if $user?.role === 'admin'}
@@ -98,6 +128,41 @@
     padding: 0.4rem 0.5rem;
     border-radius: 6px;
     color: var(--text-primary);
+  }
+  .itemswrap {
+    position: relative;
+  }
+  /* 7+ items: cap at ~6.5 rows — the half-visible row is itself the "there's
+     more" affordance — and hide the scrollbar; fades below carry the hint. */
+  .items.scrolly {
+    max-height: calc(2.3rem * 6.5);
+    overflow-y: auto;
+    scrollbar-width: none;
+  }
+  .items.scrolly::-webkit-scrollbar {
+    display: none;
+  }
+  .fade {
+    position: absolute;
+    left: 0;
+    right: 0;
+    height: 26px;
+    pointer-events: none;
+    opacity: 0;
+    transition: opacity 0.15s ease;
+  }
+  .fade.top {
+    top: 0;
+    background: linear-gradient(var(--bg-secondary), transparent);
+  }
+  .fade.bottom {
+    bottom: 0;
+    background: linear-gradient(transparent, var(--bg-secondary));
+  }
+  /* Toggled from JS (classList in the scrollEdges action), hence :global. */
+  .itemswrap:global(.more-above) .fade.top,
+  .itemswrap:global(.more-below) .fade.bottom {
+    opacity: 1;
   }
   .sidebar a.active {
     background: var(--accent);
