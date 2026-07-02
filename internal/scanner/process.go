@@ -270,7 +270,7 @@ func (e *Engine) upsertAlbum(ctx context.Context, title string, artistID *string
 	var id string
 	err := e.pool.QueryRow(ctx, `
 		INSERT INTO albums (title, artist_id) VALUES ($1, $2)
-		ON CONFLICT (COALESCE(artist_id, '00000000-0000-0000-0000-000000000000'::uuid), title) DO UPDATE SET title = EXCLUDED.title
+		ON CONFLICT (COALESCE(artist_id, '00000000-0000-0000-0000-000000000000'::uuid), lower(title)) DO UPDATE SET title = albums.title
 		RETURNING id`, title, artistID).Scan(&id)
 	if err != nil {
 		return nil, fmt.Errorf("upsert album: %w", err)
@@ -285,7 +285,7 @@ func (e *Engine) upsertGenre(ctx context.Context, name string) (*string, error) 
 	var id string
 	err := e.pool.QueryRow(ctx, `
 		INSERT INTO genres (name) VALUES ($1)
-		ON CONFLICT (name) DO UPDATE SET name = EXCLUDED.name
+		ON CONFLICT (lower(name)) DO UPDATE SET name = genres.name
 		RETURNING id`, name).Scan(&id)
 	if err != nil {
 		return nil, fmt.Errorf("upsert genre: %w", err)

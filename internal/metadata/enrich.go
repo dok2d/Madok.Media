@@ -206,7 +206,7 @@ func (e *Enricher) upsertGenre(ctx context.Context, name string) (*string, error
 	}
 	var id string
 	err := e.pool.QueryRow(ctx,
-		`INSERT INTO genres (name) VALUES ($1) ON CONFLICT (name) DO UPDATE SET name = EXCLUDED.name RETURNING id`,
+		`INSERT INTO genres (name) VALUES ($1) ON CONFLICT (lower(name)) DO UPDATE SET name = genres.name RETURNING id`,
 		name).Scan(&id)
 	if err != nil {
 		return nil, err

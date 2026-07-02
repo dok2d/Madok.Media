@@ -1,29 +1,36 @@
 <script lang="ts">
   import { querystring, push } from 'svelte-spa-router';
   import { api } from '../api/client';
-  import type { Track, Album, Artist, Movie, Series } from '../api/types';
-  import ArtistLinks from '../lib/ArtistLinks.svelte';
+  import type { Track, Album, Artist } from '../api/types';
+  import TrackList from '../lib/TrackList.svelte';
+  import AlbumCard from '../lib/AlbumCard.svelte';
+  import Icon from '../lib/Icon.svelte';
 
-  interface EpisodeHit {
+  interface VideoItemHit {
     id: string;
     title: string;
-    series_id: string;
-    series_title: string;
-    season: number;
-    number: number;
+    year?: number;
+    poster_path?: string;
+    description?: string;
+  }
+  interface VideoContainerHit {
+    id: string;
+    title: string;
+    label?: string;
+    cover_id?: string;
   }
   interface Results {
     artists?: Artist[];
     albums?: Album[];
     tracks?: Track[];
-    movies?: Movie[];
-    series?: Series[];
-    episodes?: EpisodeHit[];
+    video_items?: VideoItemHit[];
+    video_containers?: VideoContainerHit[];
   }
 
   let q = '';
   let results: Results = {};
   let error = '';
+  let loading = false;
 
   // Re-run search whenever the query string changes.
   $: {
@@ -40,12 +47,15 @@
     error = '';
     results = {};
     if (!query) return;
+    loading = true;
     try {
       const res = await api.get<Results>('/search', { q: query });
       if (my !== searchSeq) return;
       results = res;
     } catch (e) {
-      error = (e as Error).message;
+      if (my === searchSeq) error = (e as Error).message;
+    } finally {
+      if (my === searchSeq) loading = false;
     }
   }
 
@@ -61,79 +71,273 @@
     }, 300);
   }
   $: hasResults = Object.values(results).some((v) => (v as unknown[])?.length);
+  function initial(name: string): string {
+    return (name || '?').trim().charAt(0).toUpperCase();
+  }
+
+  // View mode: rich cards or the compact text list; persisted across visits.
+  let view: 'cards' | 'list' = (localStorage.getItem('searchView') as 'cards' | 'list') || 'cards';
+  function setView(v: 'cards' | 'list') {
+    view = v;
+    localStorage.setItem('searchView', v);
+  }
 </script>
 
-<h1>Поиск</h1>
-<input class="searchbox" type="search" placeholder="Что ищем?" bind:value={input} on:input={onInput} />
+<div class="head">
+  <h1>Поиск</h1>
+  <div class="views">
+    <button class:active={view === 'cards'} on:click={() => setView('cards')}><Icon name="grid" size={14} /> Плитка</button>
+    <button class:active={view === 'list'} on:click={() => setView('list')}><Icon name="list" size={14} /> Список</button>
+  </div>
+</div>
+<input class="searchbox" type="search" placeholder="Треки, альбомы, исполнители, видео…" bind:value={input} on:input={onInput} />
 {#if error}<p class="err">{error}</p>{/if}
-{#if q && !hasResults && !error}<p class="muted">По запросу «{q}» ничего не найдено.</p>{/if}
+{#if loading && !hasResults}
+  <div class="skels">{#each Array(4) as _, i (i)}<div class="skeleton srow"></div>{/each}</div>
+{/if}
+{#if q && !hasResults && !error && !loading}
+  <p class="muted empty">По запросу «{q}» ничего не найдено.</p>
+{/if}
 
 {#if results.artists?.length}
   <h2>Исполнители</h2>
-  <ul>
-    {#each results.artists as a}<li><a href={'#/music/artists/' + a.id}>{a.name}</a></li>{/each}
-  </ul>
+  {#if view === 'list'}
+    <ul>
+      {#each results.artists as a (a.id)}<li><a href={'#/music/artists/' + a.id}>{a.name}</a></li>{/each}
+    </ul>
+  {:else}
+  <div class="row">
+    {#each results.artists as a (a.id)}
+      <a class="artist" href={'#/music/artists/' + a.id}>
+        <span class="face">
+          {#if a.has_image}
+            <img src={`/api/v1/covers/${a.id}?size=256`} alt="" loading="lazy" />
+          {:else}
+            <span class="letter">{initial(a.name)}</span>
+          {/if}
+        </span>
+        <span class="nm">{a.name}</span>
+      </a>
+    {/each}
+  </div>
+  {/if}
 {/if}
+
 {#if results.albums?.length}
   <h2>Альбомы</h2>
-  <ul>
-    {#each results.albums as a}<li><a href={'#/music/albums/' + a.id}>{a.title}</a></li>{/each}
-  </ul>
+  {#if view === 'list'}
+    <ul>
+      {#each results.albums as a (a.id)}
+        <li>
+          <a href={'#/music/albums/' + a.id}>{a.title}</a>
+          {#if a.artist_name}<span class="muted"> — {a.artist_name}</span>{/if}
+        </li>
+      {/each}
+    </ul>
+  {:else}
+  <div class="row">
+    {#each results.albums as a (a.id)}
+      <div class="albumwrap">
+        <AlbumCard id={a.id} title={a.title} artistId={a.artist_id} artistName={a.artist_name} artists={a.artists} year={a.year} />
+      </div>
+    {/each}
+  </div>
+  {/if}
 {/if}
+
 {#if results.tracks?.length}
   <h2>Треки</h2>
-  <ul>
-    {#each results.tracks as t}
-      <li>
-        {#if t.album_id}<a href={`#/music/albums/${t.album_id}?track=${t.id}`}>{t.title}</a
-          >{:else}{t.title}{/if}
-        <span class="muted"
-          >— <ArtistLinks artists={t.artists} artistId={t.artist_id} artistName={t.artist_name} muted /></span
-        >
-      </li>
+  <TrackList tracks={results.tracks} compact />
+{/if}
+
+{#if results.video_containers?.length}
+  <h2>Видео-разделы</h2>
+  {#if view === 'list'}
+    <ul>
+      {#each results.video_containers as c (c.id)}
+        <li><a href={'#/video/containers/' + c.id}>{c.title}</a>{#if c.label}<span class="muted"> · {c.label}</span>{/if}</li>
+      {/each}
+    </ul>
+  {:else}
+  <div class="row">
+    {#each results.video_containers as c (c.id)}
+      <a class="vcard" href={'#/video/containers/' + c.id}>
+        <span class="vthumb">
+          {#if c.cover_id}
+            <img src={`/api/v1/covers/${c.cover_id}?size=512`} alt="" loading="lazy" />
+          {:else}
+            <Icon name="folder" size={26} />
+          {/if}
+        </span>
+        <span class="vtitle">{c.title}</span>
+        {#if c.label}<span class="vsub muted">{c.label}</span>{/if}
+      </a>
     {/each}
-  </ul>
+  </div>
+  {/if}
 {/if}
-{#if results.movies?.length}
-  <h2>Фильмы</h2>
-  <ul>
-    {#each results.movies as m}<li><a href={'#/video/movies/' + m.id}>{m.title}</a></li>{/each}
-  </ul>
-{/if}
-{#if results.series?.length}
-  <h2>Сериалы</h2>
-  <ul>
-    {#each results.series as s}<li><a href={'#/video/series/' + s.id}>{s.title}</a></li>{/each}
-  </ul>
-{/if}
-{#if results.episodes?.length}
-  <h2>Эпизоды</h2>
-  <ul>
-    {#each results.episodes as e}
-      <li>
-        <a href={'#/video/episodes/' + e.id}>{e.title}</a>
-        <span class="muted">{e.series_title} · S{e.season}E{e.number}</span>
-      </li>
+
+{#if results.video_items?.length}
+  <h2>Видео</h2>
+  {#if view === 'list'}
+    <ul>
+      {#each results.video_items as v (v.id)}
+        <li><a href={'#/video/items/' + v.id}>{v.title}</a>{#if v.year}<span class="muted"> ({v.year})</span>{/if}</li>
+      {/each}
+    </ul>
+  {:else}
+  <div class="row">
+    {#each results.video_items as v (v.id)}
+      <a class="vcard" href={'#/video/items/' + v.id}>
+        <span class="vthumb">
+          {#if v.poster_path}
+            <img src={`/api/v1/covers/${v.id}?size=512`} alt="" loading="lazy" />
+          {:else}
+            <Icon name="film" size={26} />
+          {/if}
+        </span>
+        <span class="vtitle">{v.title}{#if v.year} <span class="muted">({v.year})</span>{/if}</span>
+      </a>
     {/each}
-  </ul>
+  </div>
+  {/if}
 {/if}
 
 <style>
-  .searchbox {
-    width: min(480px, 100%);
-    margin-bottom: 1rem;
+  .head {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: var(--space-2);
   }
-  .err {
-    color: var(--danger);
+  .views button.active {
+    background: var(--accent);
+    color: var(--accent-text);
+    border-color: var(--accent);
   }
-  .muted {
-    color: var(--text-secondary);
+  .views {
+    display: flex;
+    gap: var(--space-2);
   }
   ul {
     list-style: none;
     padding: 0;
+    margin: 0;
   }
   li {
-    padding: 0.25rem 0;
+    padding: 0.3rem 0;
+    border-bottom: 1px solid var(--border);
+  }
+  .searchbox {
+    width: min(520px, 100%);
+    margin-bottom: var(--space-4);
+    font-size: var(--fs-lg);
+    padding: 0.55rem 0.8rem;
+  }
+  h2 {
+    margin-top: var(--space-5);
+  }
+  .empty {
+    padding: var(--space-6) 0;
+    text-align: center;
+  }
+  .row {
+    display: flex;
+    gap: var(--space-4);
+    overflow-x: auto;
+    padding-bottom: var(--space-2);
+  }
+  .albumwrap {
+    width: var(--tile);
+    flex: 0 0 auto;
+  }
+  /* Artist chips */
+  .artist {
+    flex: 0 0 auto;
+    width: 108px;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    text-align: center;
+    color: var(--text-primary);
+    text-decoration: none;
+  }
+  .face {
+    width: 88px;
+    height: 88px;
+    border-radius: var(--radius-pill);
+    overflow: hidden;
+    background: var(--bg-secondary);
+    display: grid;
+    place-items: center;
+    box-shadow: var(--shadow-1);
+  }
+  .face img {
+    width: 100%;
+    height: 100%;
+    object-fit: cover;
+  }
+  .letter {
+    font-size: var(--fs-xl);
+    font-weight: var(--weight-bold);
+    color: var(--text-secondary);
+  }
+  .artist .nm {
+    margin-top: 0.4rem;
+    font-size: var(--fs-sm);
+    font-weight: var(--weight-semibold);
+    max-width: 100%;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .artist:hover .nm {
+    color: var(--accent);
+  }
+  /* Video cards */
+  .vcard {
+    flex: 0 0 auto;
+    width: 200px;
+    color: var(--text-primary);
+    text-decoration: none;
+    display: flex;
+    flex-direction: column;
+    gap: 0.3rem;
+  }
+  .vthumb {
+    aspect-ratio: 16 / 9;
+    border-radius: var(--radius-md);
+    background: var(--bg-secondary);
+    overflow: hidden;
+    display: grid;
+    place-items: center;
+    color: var(--text-secondary);
+  }
+  .vthumb img {
+    width: 100%;
+    height: 100%;
+    object-fit: cover;
+  }
+  .vtitle {
+    font-size: var(--fs-sm);
+    font-weight: var(--weight-semibold);
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .vcard:hover .vtitle {
+    color: var(--accent);
+  }
+  .vsub {
+    font-size: var(--fs-xs);
+  }
+  .skels {
+    display: flex;
+    flex-direction: column;
+    gap: var(--space-2);
+  }
+  .skeleton.srow {
+    height: 56px;
   }
 </style>

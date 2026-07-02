@@ -169,7 +169,7 @@ func (s *Store) patchTrack(ctx context.Context, id string, e TrackEdit) error {
 		}
 	}
 	if e.Genre != "" {
-		genreID, err = s.upsertSimple(ctx, `INSERT INTO genres (name) VALUES ($1) ON CONFLICT (name) DO UPDATE SET name=EXCLUDED.name RETURNING id`, e.Genre)
+		genreID, err = s.upsertSimple(ctx, `INSERT INTO genres (name) VALUES ($1) ON CONFLICT (lower(name)) DO UPDATE SET name=genres.name RETURNING id`, e.Genre)
 		if err != nil {
 			return fmt.Errorf("upsert genre: %w", err)
 		}
@@ -210,7 +210,7 @@ func (s *Store) upsertSimple(ctx context.Context, query, name string) (*string, 
 func (s *Store) upsertAlbum(ctx context.Context, title string, artistID *string) (*string, error) {
 	var id string
 	if err := s.pool.QueryRow(ctx,
-		`INSERT INTO albums (title, artist_id) VALUES ($1,$2) ON CONFLICT (COALESCE(artist_id, '00000000-0000-0000-0000-000000000000'::uuid), title) DO UPDATE SET title=EXCLUDED.title RETURNING id`,
+		`INSERT INTO albums (title, artist_id) VALUES ($1,$2) ON CONFLICT (COALESCE(artist_id, '00000000-0000-0000-0000-000000000000'::uuid), lower(title)) DO UPDATE SET title=albums.title RETURNING id`,
 		title, artistID).Scan(&id); err != nil {
 		return nil, err
 	}
