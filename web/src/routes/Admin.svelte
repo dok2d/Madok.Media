@@ -23,16 +23,41 @@
     await loadBackups();
   });
 
-  const cards: [keyof Dash, string][] = [
-    ['users', 'Пользователей'],
-    ['active_users_week', 'Активных за неделю'],
-    ['tracks', 'Треков'],
-    ['videos', 'Видео'],
-    ['video_groups', 'Видео-групп'],
-    ['failed_files', 'Failed-файлов'],
-    ['unidentified', 'Не опознано'],
-    ['pending_scrobbles', 'Pending скроблов'],
+  // Grouped stats table; `warn` rows highlight non-zero values (they mean
+  // "needs attention"), `href` links straight to where the number is handled.
+  interface StatRow {
+    key: keyof Dash;
+    label: string;
+    hint?: string;
+    href?: string;
+    warn?: boolean;
+  }
+  const statGroups: { title: string; rows: StatRow[] }[] = [
+    {
+      title: 'Пользователи',
+      rows: [
+        { key: 'users', label: 'Всего', href: '#/admin/users' },
+        { key: 'active_users_week', label: 'Активных за неделю', hint: 'Слушали или смотрели что-то за последние 7 дней' },
+      ],
+    },
+    {
+      title: 'Каталог',
+      rows: [
+        { key: 'tracks', label: 'Треков' },
+        { key: 'videos', label: 'Видео' },
+        { key: 'video_groups', label: 'Видео-групп', hint: 'Сериалы, подкасты и прочие контейнеры' },
+      ],
+    },
+    {
+      title: 'Требует внимания',
+      rows: [
+        { key: 'failed_files', label: 'Файлы с ошибками', hint: 'Не удалось обработать при сканировании', href: '#/admin/scanner', warn: true },
+        { key: 'unidentified', label: 'Не опознано', hint: 'Треки без исполнителя/альбома или с заглушками «(Unknown …)»', href: '#/admin/unidentified', warn: true },
+        { key: 'pending_scrobbles', label: 'Скробблы в очереди', hint: 'Ждут отправки в Last.fm', warn: true },
+      ],
+    },
   ];
+  const fmtNum = (n: number) => n.toLocaleString('ru-RU');
 
   interface Backup {
     name: string;
@@ -111,13 +136,25 @@
 
 {#if error}<p class="err">{error}</p>{/if}
 {#if d}
-  <div class="grid">
-    {#each cards as [key, label]}
-      <div class="card stat">
-        <div class="num">{d[key]}</div>
-        <div class="lbl">{label}</div>
-      </div>
-    {/each}
+  <div class="card statcard">
+    <table class="stats">
+      <tbody>
+        {#each statGroups as g (g.title)}
+          <tr class="ghead"><th colspan="2">{g.title}</th></tr>
+          {#each g.rows as row (row.key)}
+            <tr>
+              <td class="lblcell">
+                {#if row.href}<a href={row.href}>{row.label}</a>{:else}{row.label}{/if}
+                {#if row.hint}<span class="hintline muted">{row.hint}</span>{/if}
+              </td>
+              <td class="val" class:warnval={row.warn && d[row.key] > 0} class:okval={row.warn && d[row.key] === 0}>
+                {fmtNum(d[row.key])}
+              </td>
+            </tr>
+          {/each}
+        {/each}
+      </tbody>
+    </table>
   </div>
 {/if}
 
@@ -231,22 +268,58 @@
     border-color: var(--accent);
     color: var(--accent);
   }
-  .grid {
-    display: grid;
-    grid-template-columns: repeat(auto-fill, minmax(180px, 1fr));
-    gap: var(--space-3);
+  .statcard {
+    max-width: 560px;
+    padding: var(--space-2) var(--space-3);
   }
-  .stat {
-    text-align: center;
-    display: flex;
-    flex-direction: column;
-    gap: var(--space-1);
-    justify-content: center;
+  .stats {
+    width: 100%;
+    border-collapse: collapse;
   }
-  .num {
-    font-size: var(--fs-xl);
+  .stats .ghead th {
+    text-align: left;
+    color: var(--text-secondary);
+    font-size: var(--fs-xs);
     font-weight: var(--weight-semibold);
-    line-height: 1.2;
+    text-transform: uppercase;
+    letter-spacing: 0.05em;
+    padding: var(--space-3) 0 var(--space-1);
+  }
+  .stats tr:first-child.ghead th {
+    padding-top: var(--space-1);
+  }
+  .stats td {
+    padding: 0.35rem 0;
+    border-top: 1px solid var(--border);
+    vertical-align: middle;
+  }
+  .lblcell a {
+    color: var(--text-primary);
+    text-decoration: underline;
+    text-decoration-color: var(--border);
+    text-underline-offset: 3px;
+  }
+  .lblcell a:hover {
+    color: var(--accent);
+    text-decoration-color: var(--accent);
+  }
+  .hintline {
+    display: block;
+    font-size: var(--fs-xs);
+  }
+  .val {
+    text-align: right;
+    font-size: var(--fs-md);
+    font-weight: var(--weight-semibold);
+    font-variant-numeric: tabular-nums;
+    white-space: nowrap;
+    padding-left: var(--space-3);
+  }
+  .val.warnval {
+    color: var(--warning);
+  }
+  .val.okval {
+    color: var(--success);
   }
   .lbl {
     color: var(--text-secondary);
