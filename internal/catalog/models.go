@@ -53,6 +53,7 @@ type Track struct {
 	BPM             *int        `json:"bpm,omitempty"`
 	ReplayGainTrack *float64    `json:"replaygain_track,omitempty"`
 	ReplayGainAlbum *float64    `json:"replaygain_album,omitempty"`
+	HasLyrics       bool        `json:"has_lyrics"`
 	CreatedAt       time.Time   `json:"created_at"`
 }
 

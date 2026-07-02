@@ -307,7 +307,9 @@
   </div>
 
   <div class="right">
-    {#if track && !$player.radio}
+    <!-- has_lyrics === false — текста заведомо нет; undefined (трек собран на
+         клиенте, напр. из истории) — наличие неизвестно, кнопку оставляем. -->
+    {#if track && !$player.radio && track.has_lyrics !== false}
       <button class="icon" title="Текст песни" on:click={openLyrics}><Icon name="text" /></button>
     {/if}
     <button class="icon" class:on={showEq} title="Эквалайзер" on:click={() => (showEq = !showEq)}

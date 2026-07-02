@@ -320,7 +320,8 @@ const trackSelect = `
 	SELECT t.id, COALESCE(o.title, t.title), t.artist_id, COALESCE(o.artist, ar.name),
 		t.album_id, COALESCE(o.album, al.title),
 		COALESCE(o.track_no, t.track_no), COALESCE(o.disc_no, t.disc_no), COALESCE(o.year, t.year),
-		t.genre_id, t.duration_seconds, t.bitrate, t.format, t.bpm, t.replaygain_track, t.replaygain_album, t.created_at,
+		t.genre_id, t.duration_seconds, t.bitrate, t.format, t.bpm, t.replaygain_track, t.replaygain_album,
+		(t.lyrics IS NOT NULL AND t.lyrics <> ''), t.created_at,
 		` + trackArtistsAgg + `
 	FROM tracks t
 	LEFT JOIN artists ar ON ar.id = t.artist_id
@@ -540,7 +541,7 @@ func scanTracks(rows interface {
 		var artistsJSON []byte
 		if err := rows.Scan(&t.ID, &t.Title, &t.ArtistID, &t.ArtistName, &t.AlbumID, &t.AlbumTitle,
 			&t.TrackNo, &t.DiscNo, &t.Year, &t.GenreID, &t.DurationSeconds, &t.Bitrate, &t.Format, &t.BPM,
-			&t.ReplayGainTrack, &t.ReplayGainAlbum, &t.CreatedAt, &artistsJSON); err != nil {
+			&t.ReplayGainTrack, &t.ReplayGainAlbum, &t.HasLyrics, &t.CreatedAt, &artistsJSON); err != nil {
 			return nil, err
 		}
 		_ = json.Unmarshal(artistsJSON, &t.Artists)

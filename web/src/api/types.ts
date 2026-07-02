@@ -117,6 +117,7 @@ export interface Track {
   bpm?: number;
   replaygain_track?: number;
   replaygain_album?: number;
+  has_lyrics?: boolean;
 }
 
 export interface Album {
