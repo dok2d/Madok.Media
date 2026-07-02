@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { coverFallback } from '../lib/coverFallback';
   import { querystring, push } from 'svelte-spa-router';
   import { api } from '../api/client';
   import type { Track, Album, Artist } from '../api/types';
@@ -111,7 +112,7 @@
       <a class="artist" href={'#/music/artists/' + a.id}>
         <span class="face">
           {#if a.has_image}
-            <img src={`/api/v1/covers/${a.id}?size=256`} alt="" loading="lazy" />
+            <img src={`/api/v1/covers/${a.id}?size=256`} alt="" loading="lazy" use:coverFallback={'artist'} />
           {:else}
             <span class="letter">{initial(a.name)}</span>
           {/if}
@@ -164,7 +165,7 @@
       <a class="vcard" href={'#/video/containers/' + c.id}>
         <span class="vthumb">
           {#if c.cover_id}
-            <img src={`/api/v1/covers/${c.cover_id}?size=512`} alt="" loading="lazy" />
+            <img src={`/api/v1/covers/${c.cover_id}?size=512`} alt="" loading="lazy" use:coverFallback={'film'} />
           {:else}
             <Icon name="folder" size={26} />
           {/if}
@@ -191,7 +192,7 @@
       <a class="vcard" href={'#/video/items/' + v.id}>
         <span class="vthumb">
           {#if v.poster_path}
-            <img src={`/api/v1/covers/${v.id}?size=512`} alt="" loading="lazy" />
+            <img src={`/api/v1/covers/${v.id}?size=512`} alt="" loading="lazy" use:coverFallback={'film'} />
           {:else}
             <Icon name="film" size={26} />
           {/if}

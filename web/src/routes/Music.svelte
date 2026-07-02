@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { coverPlaceholder } from '../lib/coverFallback';
   import { onMount } from 'svelte';
   import { api } from '../api/client';
   import type { Track, Album, Section, HomeBlock } from '../api/types';
@@ -173,7 +174,7 @@
     <a class="pod" href="#/music/playlist-of-day">
       <div
         class="art"
-        style={podCover ? `background-image:url('/api/v1/covers/${podCover}?size=512')` : ''}
+        style={podCover ? `background-image:url('/api/v1/covers/${podCover}?size=512'), url('${coverPlaceholder('music')}')` : ''}
         class:gradient={!podCover}
       >
         <span class="badge"><Icon name="star" size={14} /> Плейлист дня</span>

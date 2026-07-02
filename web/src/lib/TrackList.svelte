@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { coverFallback } from './coverFallback';
   import { createEventDispatcher } from 'svelte';
   import { confirmModal } from './modal';
   import { api } from '../api/client';
@@ -131,7 +132,7 @@
           {#if compact}
             <td class="cov">
               <button class="covbtn" on:click={() => play(i)} aria-label="Воспроизвести">
-                {#if t.album_id}<img src={`/api/v1/covers/${t.album_id}?size=128`} alt="" loading="lazy" />
+                {#if t.album_id}<img src={`/api/v1/covers/${t.album_id}?size=128`} alt="" loading="lazy" use:coverFallback={'music'} />
                 {:else}<span class="ph"><Icon name="music" size={16} /></span>{/if}
               </button>
             </td>

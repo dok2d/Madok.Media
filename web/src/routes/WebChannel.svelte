@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { coverFallback } from '../lib/coverFallback';
   import { api } from '../api/client';
   import { totalKeeper } from '../lib/pagedList';
   import Crumbs from '../lib/Crumbs.svelte';
@@ -77,7 +78,7 @@
           <td class="thumb">
             <a href={'#/video/movies/' + v.id}>
               {#if v.poster_path}
-                <img src={`/api/v1/covers/${v.id}?size=512`} alt="" loading="lazy" />
+                <img src={`/api/v1/covers/${v.id}?size=512`} alt="" loading="lazy" use:coverFallback={'film'} />
               {:else}
                 <span class="ph"><Icon name="play" size={18} /></span>
               {/if}

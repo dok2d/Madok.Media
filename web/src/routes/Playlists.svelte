@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { coverPlaceholder } from '../lib/coverFallback';
   import { onMount } from 'svelte';
   import { api } from '../api/client';
   import Menu from '../lib/Menu.svelte';
@@ -153,7 +154,7 @@
           {#if view === 'grid'}
             <div
               class="art"
-              style={p.cover_path ? `background-image:url('/api/v1/covers/${p.cover_path}?size=512')` : ''}
+              style={p.cover_path ? `background-image:url('/api/v1/covers/${p.cover_path}?size=512'), url('${coverPlaceholder('playlist')}')` : ''}
             >
               <span class="title">{#if p.is_smart}<Icon name="sparkles" size={13} /> {/if}{p.name}</span>
             </div>

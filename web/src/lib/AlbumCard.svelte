@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { coverPlaceholder } from './coverFallback';
   import type { ArtistRef } from '../api/types';
   import ArtistLinks from './ArtistLinks.svelte';
 
@@ -15,7 +16,7 @@
 </script>
 
 <div class="album">
-  <a class="art" href={'#/music/albums/' + id} style={`background-image:url('/api/v1/covers/${id}?size=512')`}>
+  <a class="art" href={'#/music/albums/' + id} style={`background-image:url('/api/v1/covers/${id}?size=512'), url('${coverPlaceholder('music')}')`}>
     <div class="overlay">
       <span class="title">{title}</span>
     </div>

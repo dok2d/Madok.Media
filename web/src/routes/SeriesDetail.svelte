@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { coverFallback } from '../lib/coverFallback';
   import { push } from 'svelte-spa-router';
   import { api } from '../api/client';
   import type { Series } from '../api/types';
@@ -97,7 +98,7 @@
 {#if series}
   <div class="titlebar">
     {#if hasCover}
-      <img class="poster" src={`/api/v1/covers/${series.id}?size=512&v=${coverBust}`} alt="" />
+      <img class="poster" src={`/api/v1/covers/${series.id}?size=512&v=${coverBust}`} alt="" use:coverFallback={'film'} />
     {/if}
     <div class="meta">
       <h1>{series.title}</h1>

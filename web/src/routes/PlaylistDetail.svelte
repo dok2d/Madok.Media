@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { coverFallback } from '../lib/coverFallback';
   import { push } from 'svelte-spa-router';
   import { api } from '../api/client';
   import type { Track } from '../api/types';
@@ -110,6 +111,7 @@
         class="cover"
         src={`/api/v1/covers/${pl.cover_path}?size=512${coverVer ? '&v=' + coverVer : ''}`}
         alt=""
+        use:coverFallback={'playlist'}
       />{/if}
     <div>
       {#if editingName && editable}

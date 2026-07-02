@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { coverFallback } from '../lib/coverFallback';
   import { push } from 'svelte-spa-router';
   import { api } from '../api/client';
   import type { Album, Artist, Track } from '../api/types';
@@ -89,9 +90,9 @@
       {/if}
     </div>
     {#if artist.has_image}
-      <img class="art portrait" src={`/api/v1/covers/${artist.id}?size=512`} alt="" />
+      <img class="art portrait" src={`/api/v1/covers/${artist.id}?size=512`} alt="" use:coverFallback={'artist'} />
     {:else if artId}
-      <img class="art" src={`/api/v1/covers/${artId}?size=512`} alt="" />
+      <img class="art" src={`/api/v1/covers/${artId}?size=512`} alt="" use:coverFallback={'music'} />
     {/if}
   </div>
 
@@ -126,9 +127,9 @@
       <a class="sim" href={'#/music/artists/' + a.id}>
         <span class="simface">
           {#if a.has_image}
-            <img src={`/api/v1/covers/${a.id}?size=256`} alt="" loading="lazy" />
+            <img src={`/api/v1/covers/${a.id}?size=256`} alt="" loading="lazy" use:coverFallback={'artist'} />
           {:else if a.cover_album_id}
-            <img src={`/api/v1/covers/${a.cover_album_id}?size=256`} alt="" loading="lazy" />
+            <img src={`/api/v1/covers/${a.cover_album_id}?size=256`} alt="" loading="lazy" use:coverFallback={'artist'} />
           {:else}
             <span class="simletter">{a.name.charAt(0).toUpperCase()}</span>
           {/if}

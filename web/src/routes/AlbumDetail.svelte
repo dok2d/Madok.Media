@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { coverFallback } from '../lib/coverFallback';
   import { onMount } from 'svelte';
   import { confirmModal } from '../lib/modal';
   import { clickOutside } from '../lib/clickOutside';
@@ -85,7 +86,7 @@
 {#if error}<p class="err">{error}</p>{/if}
 {#if album}
   <div class="header">
-    {#if album.id}<img class="cover" src={`/api/v1/covers/${album.id}?size=512`} alt="" />{/if}
+    {#if album.id}<img class="cover" src={`/api/v1/covers/${album.id}?size=512`} alt="" use:coverFallback={'music'} />{/if}
     <div>
       <h1>{album.title}</h1>
       <p class="muted">

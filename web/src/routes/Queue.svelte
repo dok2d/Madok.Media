@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { coverFallback } from '../lib/coverFallback';
   import { player } from '../stores/player';
   import { engine } from '../audio/engine';
   import { isLeaderStore } from '../audio/crosstab';
@@ -61,7 +62,7 @@
           <td class="cov">
             <button class="covbtn" title="Воспроизвести" on:click={() => engine.setActiveIndex(i)}>
               {#if i === $player.activeIndex}<span class="ph"><Icon name="play" size={16} /></span>
-              {:else if t.album_id}<img src={`/api/v1/covers/${t.album_id}?size=128`} alt="" loading="lazy" />
+              {:else if t.album_id}<img src={`/api/v1/covers/${t.album_id}?size=128`} alt="" loading="lazy" use:coverFallback={'music'} />
               {:else}<span class="ph">{i + 1}</span>{/if}
             </button>
           </td>

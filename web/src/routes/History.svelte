@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { coverFallback } from '../lib/coverFallback';
   import { onMount } from 'svelte';
   import { api } from '../api/client';
   import { engine } from '../audio/engine';
@@ -100,7 +101,7 @@
         <li>
           <button class="cov" title="Воспроизвести" on:click={() => play(e)}>
             {#if e.album_id}
-              <img src={`/api/v1/covers/${e.album_id}?size=128`} alt="" loading="lazy" />
+              <img src={`/api/v1/covers/${e.album_id}?size=128`} alt="" loading="lazy" use:coverFallback={'music'} />
             {:else}
               <span class="ph"><Icon name="music" size={14} /></span>
             {/if}
