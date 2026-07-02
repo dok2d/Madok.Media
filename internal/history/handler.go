@@ -40,6 +40,7 @@ func (s *Store) Routes(r chi.Router) {
 	r.Post("/api/v1/episodes/{id}/watched", s.handleWatched)
 	r.Post("/api/v1/items/{id}/watched", s.handleWatchedItem)
 	r.Get("/api/v1/users/me/history", s.handleHistory)
+	r.Delete("/api/v1/users/me/history/tracks/{id}", s.handleHistoryDeleteTrack)
 	r.Get("/api/v1/tracks/{id}/last-position", s.handleLastPosition)
 }
 
@@ -184,6 +185,21 @@ func (s *Store) handleWatchedItem(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]string{"status": "watched"})
+}
+
+// handleHistoryDeleteTrack erases ALL of the user's listening events for one
+// track. An accidental background play would otherwise keep feeding the taste
+// profile (wave affinities, top genres, most played) forever — deleting the
+// events is the only way to un-teach it.
+func (s *Store) handleHistoryDeleteTrack(w http.ResponseWriter, r *http.Request) {
+	trackID := chi.URLParam(r, "id")
+	ct, err := s.pool.Exec(r.Context(),
+		`DELETE FROM listening_events WHERE user_id = $1 AND track_id = $2`, uid(r), trackID)
+	if err != nil {
+		writeErr(w, http.StatusInternalServerError, "db_error", err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]interface{}{"status": "deleted", "events": ct.RowsAffected()})
 }
 
 func (s *Store) handleHistory(w http.ResponseWriter, r *http.Request) {

@@ -7,6 +7,7 @@
   import Icon from '../lib/Icon.svelte';
   import ArtistLinks from '../lib/ArtistLinks.svelte';
   import { fmtDurationBlank } from '../lib/format';
+  import { confirmModal } from '../lib/modal';
 
   interface Entry {
     started_at: string;
@@ -76,6 +77,20 @@
     return acc;
   }, []);
 
+  // Erases ALL plays of the track — an accidental background listen otherwise
+  // keeps feeding the taste profile (wave, top genres, most played).
+  async function removeFromHistory(e: Entry) {
+    if (
+      !(await confirmModal(
+        `Удалить «${e.title}» из истории? Сотрутся ВСЕ его прослушивания — рекомендации и волна перестанут его учитывать.`,
+        { ok: 'Удалить', danger: true },
+      ))
+    )
+      return;
+    await api.del(`/users/me/history/tracks/${e.track_id}`);
+    entries = entries.filter((x) => x.track_id !== e.track_id);
+  }
+
   function play(e: Entry) {
     void engine.playQueue(
       [{ id: e.track_id, title: e.title, artist_id: e.artist_id, artist_name: e.artist_name, album_id: e.album_id } as Track],
@@ -125,6 +140,11 @@
             {/if}
             {timeOf(e.started_at)}
           </span>
+          <button
+            class="rm"
+            title="Удалить из истории (сотрутся все прослушивания трека)"
+            on:click={() => removeFromHistory(e)}><Icon name="x" size={14} /></button
+          >
         </li>
       {/each}
     </ul>
@@ -212,6 +232,23 @@
   }
   .part {
     color: var(--warning);
+  }
+  .rm {
+    flex: 0 0 auto;
+    background: none;
+    border: none;
+    padding: 0.3rem;
+    min-width: 28px;
+    min-height: 28px;
+    border-radius: var(--radius-pill);
+    color: var(--text-secondary);
+    opacity: 0.35;
+  }
+  li:hover .rm {
+    opacity: 1;
+  }
+  .rm:hover {
+    color: var(--danger);
   }
   .more {
     margin: var(--space-4) 0;
