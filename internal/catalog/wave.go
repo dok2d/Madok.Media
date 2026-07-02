@@ -8,6 +8,7 @@ package catalog
 
 import (
 	"encoding/json"
+	"math/rand"
 	"net/http"
 )
 
@@ -97,7 +98,16 @@ func (s *Store) pickWaveTrack(
 	//               that carries a brand-new user until signals accumulate;
 	//   dec_aff   — preferred decades (an 80s-rock listener stays in era);
 	//   bad_art   — artists the user keeps disliking are demoted early.
-	// random() jitter keeps consecutive waves from being identical.
+	//
+	// Affinities are NORMALIZED to 0..1 (divided by the user's max) before
+	// weighting. Raw ln-scores made the gap between the #1 artist and the tail
+	// ~5-6 points — beyond any jitter or repeat penalty — so the wave orbited
+	// the same 2-3 artists of one genre. Normalized terms keep the ORDER of
+	// preferences but bound the gap, letting variety pressure actually work:
+	//   sess_art      — artist fatigue over the whole wave session;
+	//   recent_genres — genre fatigue over the last few picks.
+	// The final pick is a weighted draw among the top candidates (see below),
+	// not a hard argmax.
 	rows, err := s.pool.Query(r.Context(), `
 		WITH last_track AS (
 			SELECT artist_id, genre_id FROM tracks WHERE id = $6::uuid
@@ -145,6 +155,17 @@ func (s *Store) pickWaveTrack(
 		), recent_artists AS (
 			SELECT DISTINCT artist_id FROM tracks
 			WHERE id = ANY($10::uuid[]) AND artist_id IS NOT NULL
+		), sess_art AS (
+			SELECT artist_id AS id, count(*) AS n FROM tracks
+			WHERE id = ANY($5::uuid[]) AND artist_id IS NOT NULL GROUP BY artist_id
+		), recent_genres AS (
+			SELECT t2.genre_id AS id, count(*) AS n FROM tracks t2
+			WHERE t2.id = ANY($10::uuid[]) AND t2.genre_id IS NOT NULL GROUP BY t2.genre_id
+		), art_max AS (SELECT COALESCE(max(score), 0) AS m FROM art_aff
+		), gen_max AS (SELECT COALESCE(max(score), 0) AS m FROM gen_aff
+		), dec_max AS (SELECT COALESCE(max(score), 0) AS m FROM dec_aff
+		), pop_max AS (SELECT COALESCE(max(score), 0) AS m FROM pop
+		), bad_max AS (SELECT COALESCE(max(score), 0) AS m FROM bad_art
 		), recent AS (
 			SELECT DISTINCT track_id FROM listening_events
 			WHERE user_id = $1 AND started_at > now() - ($9::float * interval '1 hour')
@@ -155,7 +176,11 @@ func (s *Store) pickWaveTrack(
 		LEFT JOIN dec_aff da ON t.year IS NOT NULL AND da.dec = (t.year/10)*10
 		LEFT JOIN pop pp ON pp.id = t.id
 		LEFT JOIN bad_art ba ON ba.id = t.artist_id
+		LEFT JOIN sess_art sa ON sa.id = t.artist_id
+		LEFT JOIN recent_genres rg ON rg.id = t.genre_id
 		LEFT JOIN favorites f ON f.user_id = $1 AND f.track_id = t.id
+		CROSS JOIN art_max am CROSS JOIN gen_max gm CROSS JOIN dec_max dm
+		CROSS JOIN pop_max pm CROSS JOIN bad_max bm
 		WHERE t.deleted_at IS NULL AND t.section_id IS NULL
 		  AND COALESCE(t.duration_seconds, 240) BETWEEN 60 AND 900
 		  AND (t.bpm IS NULL OR t.bpm BETWEEN $2 AND $3)
@@ -163,22 +188,24 @@ func (s *Store) pickWaveTrack(
 		  AND NOT EXISTS (SELECT 1 FROM dislikes d WHERE d.user_id = $1 AND d.track_id = t.id)
 		  AND NOT EXISTS (SELECT 1 FROM recent rc WHERE rc.track_id = t.id)
 		ORDER BY (
-			COALESCE(aa.score, 0) * 1.5
-			+ COALESCE(ga.score, 0)
-			+ COALESCE(da.score, 0) * 0.4
-			+ COALESCE(pp.score, 0) * 0.4
-			- COALESCE(ba.score, 0) * 0.8
-			+ CASE WHEN f.track_id IS NOT NULL THEN 1.5 ELSE 0 END
+			COALESCE(aa.score / NULLIF(am.m, 0), 0) * 3.0
+			+ COALESCE(ga.score / NULLIF(gm.m, 0), 0) * 2.2
+			+ COALESCE(da.score / NULLIF(dm.m, 0), 0) * 0.8
+			+ COALESCE(pp.score / NULLIF(pm.m, 0), 0) * 0.8
+			- COALESCE(ba.score / NULLIF(bm.m, 0), 0) * 1.5
+			+ CASE WHEN f.track_id IS NOT NULL THEN 1.2 ELSE 0 END
 			+ CASE WHEN t.bpm IS NULL THEN -0.5
 			       ELSE -abs(t.bpm - $4)::float / 30.0 END
 			+ CASE WHEN t.artist_id IN (SELECT artist_id FROM recent_artists) THEN -2.0 ELSE 0 END
+			- COALESCE(ln(1 + sa.n), 0) * 1.2
+			- COALESCE(rg.n, 0) * 0.5
 			+ CASE WHEN t.artist_id IS NOT NULL
 			        AND t.artist_id = (SELECT artist_id FROM last_track) THEN $7::float ELSE 0 END
 			+ CASE WHEN t.genre_id IS NOT NULL
 			        AND t.genre_id = (SELECT genre_id FROM last_track) THEN $8::float ELSE 0 END
-			+ random() * 2.5
+			+ random()
 		) DESC
-		LIMIT 1`,
+		LIMIT 12`,
 		uid, mood.lo, mood.hi, mood.center, req.Exclude, lastID, artistShift, genreShift,
 		noRepeatHours, lastFew)
 	if err != nil {
@@ -192,5 +219,23 @@ func (s *Store) pickWaveTrack(
 	if len(tracks) == 0 {
 		return nil, nil
 	}
-	return &tracks[0], nil
+	// Weighted draw among the top candidates instead of a hard argmax: rank i
+	// gets weight 0.72^i (top pick ~29%, #2 ~21%, …). Even when affinity gaps
+	// are large, the wave keeps sampling beyond the single best row — this is
+	// the main anti-looping lever alongside the fatigue penalties above.
+	total, w := 0.0, 1.0
+	weights := make([]float64, len(tracks))
+	for i := range tracks {
+		weights[i] = w
+		total += w
+		w *= 0.72
+	}
+	pick := rand.Float64() * total
+	for i := range tracks {
+		if pick < weights[i] {
+			return &tracks[i], nil
+		}
+		pick -= weights[i]
+	}
+	return &tracks[len(tracks)-1], nil
 }
