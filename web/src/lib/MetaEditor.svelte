@@ -127,13 +127,33 @@
     dispatch('close');
   }
 
-  function play(it: Item) {
+  // Video preview opens inline (a nested modal) instead of navigating to the
+  // player page — leaving the editor would drop unsaved edits.
+  let previewItem: Item | null = null;
+  let previewURL = '';
+  let previewErr = '';
+  async function play(it: Item) {
     if (it.kind === 'track') {
       void engine.playQueue([{ id: it.id, title: it.title, artist_name: it.artist } as Track], 0);
-    } else {
-      dispatch('close');
-      push('/video/items/' + it.id);
+      return;
     }
+    previewItem = it;
+    previewURL = '';
+    previewErr = '';
+    try {
+      const r = await api.get<{ raw_url: string }>('/video/play-url/item/' + it.id);
+      previewURL = r.raw_url;
+    } catch (e) {
+      previewErr = (e as Error).message;
+    }
+  }
+  function closePreview() {
+    previewItem = null;
+    previewURL = '';
+  }
+  function openFull(it: Item) {
+    dispatch('close');
+    push('/video/items/' + it.id);
   }
   function baseName(p: string): string {
     return p.split('/').pop() ?? p;
@@ -167,7 +187,7 @@
         {#if videos.length}
           <label><span>Описание</span><input bind:value={bDescription} placeholder="не менять" /></label>
         {/if}
-        <label><span>Год</span><input bind:value={bYear} placeholder="не менять" type="number" /></label>
+        <label><span>Год</span><input bind:value={bYear} placeholder="не менять" type="number" class="nospin" inputmode="numeric" /></label>
         <button on:click={applyBulk}>Подставить</button>
       </div>
     </details>
@@ -192,7 +212,7 @@
                 <td><input bind:value={it.artist} /></td>
                 <td><input bind:value={it.album} /></td>
                 <td class="mid"><input bind:value={it.genre} /></td>
-                <td class="num"><input type="number" bind:value={it.year} /></td>
+                <td class="num"><input type="number" class="nospin" inputmode="numeric" bind:value={it.year} /></td>
                 <td class="numxs"><input type="number" bind:value={it.track_no} /></td>
                 <td class="numxs"><input type="number" bind:value={it.disc_no} /></td>
               </tr>
@@ -219,7 +239,7 @@
                   </button>
                 </td>
                 <td><input bind:value={it.title} title={baseName(it.path)} /></td>
-                <td class="num"><input type="number" bind:value={it.year} /></td>
+                <td class="num"><input type="number" class="nospin" inputmode="numeric" bind:value={it.year} /></td>
                 <td class="grow"><input bind:value={it.description} /></td>
               </tr>
             {/each}
@@ -242,7 +262,30 @@
   </svelte:fragment>
 </Modal>
 
+{#if previewItem}
+  <Modal title={`Предпросмотр — ${previewItem.title || baseName(previewItem.path)}`} width="820px" on:close={closePreview}>
+    {#if previewErr}
+      <p class="err">{previewErr}</p>
+    {:else if previewURL}
+      <!-- svelte-ignore a11y-media-has-caption -->
+      <video class="preview" src={previewURL} controls autoplay></video>
+    {:else}
+      <p class="muted">Загрузка…</p>
+    {/if}
+    <svelte:fragment slot="actions">
+      <button on:click={() => previewItem && openFull(previewItem)}>Открыть в плеере</button>
+      <button class="primary" on:click={closePreview}>Закрыть</button>
+    </svelte:fragment>
+  </Modal>
+{/if}
+
 <style>
+  .preview {
+    width: 100%;
+    max-height: 60vh;
+    background: #000;
+    border-radius: var(--radius-sm);
+  }
   .intro {
     margin: 0;
     font-size: var(--fs-sm);

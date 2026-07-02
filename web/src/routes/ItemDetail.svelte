@@ -112,7 +112,7 @@
     title="Редактирование"
     fields={[
       { key: 'title', label: 'Название', value: item.title ?? '' },
-      { key: 'year', label: 'Год', value: item.year ?? 0, type: 'number' },
+      { key: 'year', label: 'Год', value: item.year ?? 0, type: 'year' },
       { key: 'description', label: 'Описание', value: item.description ?? '', type: 'textarea' },
     ]}
     on:save={save}

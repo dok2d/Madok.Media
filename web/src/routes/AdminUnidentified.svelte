@@ -191,7 +191,7 @@
             <td><input bind:value={t.artist} disabled={t.saved} /></td>
             <td><input bind:value={t.album} disabled={t.saved} /></td>
             <td class="genre"><input bind:value={t.genre} disabled={t.saved} /></td>
-            <td><input class="year" type="number" bind:value={t.year} disabled={t.saved} /></td>
+            <td><input class="year nospin" type="number" inputmode="numeric" bind:value={t.year} disabled={t.saved} /></td>
             <td class="act save">
               {#if t.saved}
                 <span class="okmark" title="Сохранено"><Icon name="check" size={16} /></span>

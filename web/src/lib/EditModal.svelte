@@ -3,12 +3,13 @@
   import Modal from './Modal.svelte';
 
   export let title = 'Редактирование';
-  // fields: editable rows. type 'number' renders a numeric input.
+  // fields: editable rows. 'number' → numeric input; 'year' → numeric without
+  // spinner arrows; 'textarea' → multiline.
   export let fields: {
     key: string;
     label: string;
     value: string | number;
-    type?: 'text' | 'number' | 'textarea';
+    type?: 'text' | 'number' | 'year' | 'textarea';
   }[] = [];
 
   const dispatch = createEventDispatcher<{ save: Record<string, string | number>; close: void }>();
@@ -23,7 +24,9 @@
   {#each fields as f}
     <label>
       {f.label}
-      {#if f.type === 'number'}
+      {#if f.type === 'year'}
+        <input type="number" class="nospin" inputmode="numeric" bind:value={values[f.key]} />
+      {:else if f.type === 'number'}
         <input type="number" bind:value={values[f.key]} />
       {:else if f.type === 'textarea'}
         <textarea rows="4" bind:value={values[f.key]}></textarea>

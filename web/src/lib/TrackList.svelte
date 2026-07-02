@@ -203,7 +203,7 @@
       { key: 'title', label: 'Название', value: editing.title ?? '' },
       { key: 'artist', label: 'Исполнитель', value: editing.artist_name ?? '' },
       { key: 'album', label: 'Альбом', value: editing.album_title ?? '' },
-      { key: 'year', label: 'Год', value: editing.year ?? 0, type: 'number' },
+      { key: 'year', label: 'Год', value: editing.year ?? 0, type: 'year' },
       { key: 'track_no', label: '№ трека', value: editing.track_no ?? 0, type: 'number' },
       { key: 'disc_no', label: '№ диска', value: editing.disc_no ?? 0, type: 'number' },
     ]}

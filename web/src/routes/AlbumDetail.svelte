@@ -123,7 +123,7 @@
     title="Редактирование альбома"
     fields={[
       { key: 'title', label: 'Название', value: album.title ?? '' },
-      { key: 'year', label: 'Год', value: album.year ?? 0, type: 'number' },
+      { key: 'year', label: 'Год', value: album.year ?? 0, type: 'year' },
       { key: 'description', label: 'Описание', value: album.description ?? '' , type: 'textarea' },
     ]}
     on:save={saveAlbum}

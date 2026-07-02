@@ -239,6 +239,18 @@ select:focus {
   color: var(--danger);
 }
 
+/* Number inputs without the increment/decrement spinners (e.g. year fields):
+   the arrows invite accidental ±1 changes and add no value for a 4-digit year. */
+.nospin::-webkit-outer-spin-button,
+.nospin::-webkit-inner-spin-button {
+  -webkit-appearance: none;
+  margin: 0;
+}
+.nospin {
+  -moz-appearance: textfield;
+  appearance: textfield;
+}
+
 /* Loading skeleton: pages set only the size, the shimmer lives here once. */
 .skeleton {
   border-radius: var(--radius-md);

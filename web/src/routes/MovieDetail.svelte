@@ -108,7 +108,7 @@
     title="Редактирование"
     fields={[
       { key: 'title', label: 'Название', value: movie.title ?? '' },
-      { key: 'year', label: 'Год', value: movie.year ?? 0, type: 'number' },
+      { key: 'year', label: 'Год', value: movie.year ?? 0, type: 'year' },
       { key: 'description', label: 'Описание', value: movie.description ?? '' , type: 'textarea' },
     ]}
     on:save={saveMovie}
