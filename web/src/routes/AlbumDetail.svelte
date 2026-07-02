@@ -69,7 +69,30 @@
   $: if (params.id && params.id !== loadedId) {
     loadedId = params.id;
     void load(params.id);
+    void refreshLiked(params.id);
   }
+  // Album like (favorite_albums).
+  let liked = false;
+  let likeBusy = false;
+  async function refreshLiked(id: string) {
+    try {
+      liked = (await api.get<{ liked: boolean }>(`/favorites/albums/${id}`)).liked;
+    } catch {
+      liked = false;
+    }
+  }
+  async function toggleLike() {
+    if (!album || likeBusy) return;
+    likeBusy = true;
+    try {
+      if (liked) await api.del(`/favorites/albums/${album.id}`);
+      else await api.post(`/favorites/albums/${album.id}`, {});
+      liked = !liked;
+    } finally {
+      likeBusy = false;
+    }
+  }
+
   async function load(id: string) {
     error = '';
     try {
@@ -88,7 +111,16 @@
   <div class="header">
     {#if album.id}<img class="cover" src={`/api/v1/covers/${album.id}?size=512`} alt="" use:coverFallback={'music'} />{/if}
     <div>
-      <h1>{album.title}</h1>
+      <h1>
+        {album.title}
+        <button
+          class="icon like"
+          class:on={liked}
+          title={liked ? 'Убрать из избранного' : 'В избранное'}
+          on:click={toggleLike}
+          disabled={likeBusy}><Icon name="heart" size={20} /></button
+        >
+      </h1>
       <p class="muted">
         <ArtistLinks artists={album.artists} artistId={album.artist_id} artistName={album.artist_name} />{#if album.year}
           · {album.year}{/if}
@@ -201,6 +233,19 @@
     background: var(--bg-secondary);
   }
   .plmenu .danger {
+    color: var(--danger);
+  }
+  h1 .like {
+    background: none;
+    border: none;
+    padding: 0.3rem;
+    vertical-align: middle;
+    color: var(--text-secondary);
+  }
+  h1 .like.on {
+    color: var(--danger);
+  }
+  h1 .like:hover {
     color: var(--danger);
   }
 </style>

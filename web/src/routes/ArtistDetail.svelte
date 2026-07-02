@@ -6,6 +6,7 @@
   import AlbumCard from '../lib/AlbumCard.svelte';
   import TrackList from '../lib/TrackList.svelte';
   import EditModal from '../lib/EditModal.svelte';
+  import Icon from '../lib/Icon.svelte';
   import { confirmModal } from '../lib/modal';
   import { user } from '../stores/auth';
 
@@ -24,6 +25,28 @@
   let error = '';
   $: isAdmin = $user?.role === 'admin';
   let editing = false;
+
+  // Artist like (favorite_artists).
+  let liked = false;
+  let likeBusy = false;
+  async function refreshLiked(id: string) {
+    try {
+      liked = (await api.get<{ liked: boolean }>(`/favorites/artists/${id}`)).liked;
+    } catch {
+      liked = false;
+    }
+  }
+  async function toggleLike() {
+    if (!artist || likeBusy) return;
+    likeBusy = true;
+    try {
+      if (liked) await api.del(`/favorites/artists/${artist.id}`);
+      else await api.post(`/favorites/artists/${artist.id}`, {});
+      liked = !liked;
+    } finally {
+      likeBusy = false;
+    }
+  }
 
   async function save(e: CustomEvent<Record<string, string | number>>) {
     if (!artist) return;
@@ -52,6 +75,7 @@
   $: if (params.id && params.id !== loadedId) {
     loadedId = params.id;
     void load(params.id);
+    void refreshLiked(params.id);
   }
   async function load(id: string) {
     error = '';
@@ -80,7 +104,16 @@
 {#if artist}
   <div class="header">
     <div class="meta">
-      <h1>{artist.name}</h1>
+      <h1>
+        {artist.name}
+        <button
+          class="icon like"
+          class:on={liked}
+          title={liked ? 'Убрать из избранного' : 'В избранное'}
+          on:click={toggleLike}
+          disabled={likeBusy}><Icon name="heart" size={20} /></button
+        >
+      </h1>
       {#if artist.bio}<p class="muted">{artist.bio}</p>{/if}
       {#if isAdmin}
         <div class="adminbtns">
@@ -234,5 +267,18 @@
   }
   .sim:hover .simname {
     color: var(--accent);
+  }
+  h1 .like {
+    background: none;
+    border: none;
+    padding: 0.3rem;
+    vertical-align: middle;
+    color: var(--text-secondary);
+  }
+  h1 .like.on {
+    color: var(--danger);
+  }
+  h1 .like:hover {
+    color: var(--danger);
   }
 </style>

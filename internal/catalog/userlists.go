@@ -69,6 +69,91 @@ func (s *Store) removeFavorite(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]string{"status": "removed"})
 }
 
+// ── Artist / album likes ───────────────────────────────────────────
+// Same shape as track favorites: EXISTS check, idempotent add, delete.
+
+func (s *Store) listFavoriteArtists(w http.ResponseWriter, r *http.Request) {
+	uid := userID(r)
+	rows, err := s.pool.Query(r.Context(), `
+		SELECT ar.id, ar.name, ar.sort_name, ar.bio, ar.created_at, ar.has_image,
+			COALESCE(
+				(SELECT al.id FROM albums al WHERE al.artist_id = ar.id ORDER BY al.year DESC NULLS LAST, al.created_at DESC LIMIT 1),
+				(SELECT aa.album_id FROM album_artists aa WHERE aa.artist_id = ar.id LIMIT 1)
+			)
+		FROM artists ar JOIN favorite_artists f ON f.artist_id = ar.id AND f.user_id = $1
+		ORDER BY f.created_at DESC`, uid)
+	if err != nil {
+		writeErr(w, http.StatusInternalServerError, "db_error", err.Error())
+		return
+	}
+	defer rows.Close()
+	out := []Artist{}
+	for rows.Next() {
+		var a Artist
+		if err := rows.Scan(&a.ID, &a.Name, &a.SortName, &a.Bio, &a.CreatedAt, &a.HasImage, &a.CoverAlbumID); err != nil {
+			writeErr(w, http.StatusInternalServerError, "db_error", err.Error())
+			return
+		}
+		out = append(out, a)
+	}
+	writeJSON(w, http.StatusOK, map[string]interface{}{"data": out})
+}
+
+func (s *Store) listFavoriteAlbums(w http.ResponseWriter, r *http.Request) {
+	uid := userID(r)
+	rows, err := s.pool.Query(r.Context(), `
+		SELECT al.id, al.title, al.artist_id, ar.name, al.year, al.genre_id, al.cover_path, al.description, al.created_at,
+			`+albumArtistsAgg+`
+		FROM albums al
+		LEFT JOIN artists ar ON ar.id = al.artist_id
+		JOIN favorite_albums f ON f.album_id = al.id AND f.user_id = $1
+		ORDER BY f.created_at DESC`, uid)
+	if err != nil {
+		writeErr(w, http.StatusInternalServerError, "db_error", err.Error())
+		return
+	}
+	defer rows.Close()
+	out, err := scanAlbums(rows)
+	if err != nil {
+		writeErr(w, http.StatusInternalServerError, "db_error", err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]interface{}{"data": out})
+}
+
+// entityFavorite makes the check/add/remove trio for one liked-entity table.
+func (s *Store) entityFavorite(table, column string) (check, add, remove http.HandlerFunc) {
+	check = func(w http.ResponseWriter, r *http.Request) {
+		var liked bool
+		if err := s.pool.QueryRow(r.Context(),
+			`SELECT EXISTS(SELECT 1 FROM `+table+` WHERE user_id=$1 AND `+column+`=$2)`,
+			userID(r), chi.URLParam(r, "id")).Scan(&liked); err != nil {
+			writeErr(w, http.StatusInternalServerError, "db_error", err.Error())
+			return
+		}
+		writeJSON(w, http.StatusOK, map[string]bool{"liked": liked})
+	}
+	add = func(w http.ResponseWriter, r *http.Request) {
+		if _, err := s.pool.Exec(r.Context(),
+			`INSERT INTO `+table+` (user_id, `+column+`) VALUES ($1,$2) ON CONFLICT DO NOTHING`,
+			userID(r), chi.URLParam(r, "id")); err != nil {
+			writeErr(w, http.StatusBadRequest, "invalid_id", "could not add favorite")
+			return
+		}
+		writeJSON(w, http.StatusOK, map[string]string{"status": "added"})
+	}
+	remove = func(w http.ResponseWriter, r *http.Request) {
+		if _, err := s.pool.Exec(r.Context(),
+			`DELETE FROM `+table+` WHERE user_id=$1 AND `+column+`=$2`,
+			userID(r), chi.URLParam(r, "id")); err != nil {
+			writeErr(w, http.StatusInternalServerError, "db_error", err.Error())
+			return
+		}
+		writeJSON(w, http.StatusOK, map[string]string{"status": "removed"})
+	}
+	return
+}
+
 func (s *Store) listDislikes(w http.ResponseWriter, r *http.Request) {
 	p := parseList(r, trackSort, "title")
 	uid := userID(r)
