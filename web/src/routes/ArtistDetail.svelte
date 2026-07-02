@@ -16,6 +16,9 @@
   let artist: Artist | null = null;
   let albums: Album[] = [];
   let tracks: Track[] = [];
+  let tracksTotal = 0;
+  let moreLoading = false;
+  let loading = false; // artist→artist navigation: dim old content, no unmount
   interface SimArtist {
     id: string;
     name: string;
@@ -80,14 +83,22 @@
   }
   async function load(id: string) {
     error = '';
+    loading = true;
+    window.scrollTo(0, 0);
     try {
-      const res = await api.get<{ artist: Artist; albums: Album[]; tracks: Track[] }>(
-        '/artists/' + id,
-      );
+      // Tracks come paged (first 100 + total) — a prolific artist no longer
+      // ships thousands of rows on every similar-artist hop.
+      const res = await api.get<{
+        artist: Artist;
+        albums: Album[];
+        tracks: Track[];
+        tracks_total: number;
+      }>('/artists/' + id);
       if (id !== loadedId) return; // a newer navigation superseded this response
       artist = res.artist;
       albums = res.albums ?? [];
       tracks = res.tracks ?? [];
+      tracksTotal = res.tracks_total ?? tracks.length;
       // Similar artists load independently — never block the page on them.
       api
         .get<{ data: SimArtist[] }>(`/artists/${id}/similar`)
@@ -97,12 +108,29 @@
         .catch(() => (similar = []));
     } catch (e) {
       error = (e as Error).message;
+    } finally {
+      if (id === loadedId) loading = false;
+    }
+  }
+  async function loadMoreTracks() {
+    if (moreLoading || !artist) return;
+    moreLoading = true;
+    try {
+      const r = await api.get<{ data: Track[] }>(`/artists/${artist.id}/tracks`, {
+        offset: tracks.length,
+      });
+      tracks = [...tracks, ...(r.data ?? [])];
+    } catch (e) {
+      error = (e as Error).message;
+    } finally {
+      moreLoading = false;
     }
   }
 </script>
 
 {#if error}<p class="err">{error}</p>{/if}
 {#if artist}
+<div class="page" class:dim={loading}>
   <div class="hero">
     <div class="heroinner">
       {#if artist.has_image}
@@ -124,7 +152,7 @@
           >
         </h1>
         <p class="stats muted">
-          {albums.length ? `альбомов: ${albums.length} · ` : ''}треков: {tracks.length}
+          {albums.length ? `альбомов: ${albums.length} · ` : ''}треков: {tracksTotal}
         </p>
         {#if artist.bio}<p class="bio muted">{artist.bio}</p>{/if}
         <div class="heroactions">
@@ -181,10 +209,16 @@
     </div>
   {/if}
   {#if tracks.length}
-    <h2>Треки</h2>
-    <p class="ordhint muted">Сначала — то, что вы слушаете чаще; не прослушанное — от новых альбомов к старым.</p>
+    <h2>Треки {#if tracksTotal > tracks.length}<span class="tcount muted">{tracks.length} из {tracksTotal}</span>{/if}</h2>
+    <p class="ordhint muted">Сначала самые прослушиваемые; не прослушанное — от новых альбомов к старым.</p>
     <TrackList {tracks} compact />
+    {#if tracks.length < tracksTotal}
+      <button class="more" on:click={loadMoreTracks} disabled={moreLoading}>
+        {moreLoading ? 'Загрузка…' : `Показать ещё (${tracksTotal - tracks.length})`}
+      </button>
+    {/if}
   {/if}
+</div>
 {/if}
 
 <style>
@@ -346,5 +380,19 @@
   }
   h1 .like:hover {
     color: var(--danger);
+  }
+  .page {
+    transition: opacity 0.15s ease;
+  }
+  .page.dim {
+    opacity: 0.55;
+    pointer-events: none;
+  }
+  .tcount {
+    font-size: var(--fs-sm);
+    font-weight: 400;
+  }
+  .more {
+    margin: var(--space-3) 0;
   }
 </style>

@@ -178,6 +178,8 @@ func (s *Store) similarArtists(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]interface{}{"data": out})
 }
 
+const artistTracksPage = 100
+
 func (s *Store) getArtist(w http.ResponseWriter, r *http.Request) {
 	id := chi.URLParam(r, "id")
 	ctx := r.Context()
@@ -189,31 +191,69 @@ func (s *Store) getArtist(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	albums, _ := s.albumsByArtist(ctx, id)
-	tracks, _ := s.tracksByArtist(ctx, id, userID(r))
-	writeJSON(w, http.StatusOK, map[string]interface{}{"artist": a, "albums": albums, "tracks": tracks})
+	// Tracks are PAGED: a prolific artist can hold thousands, and shipping the
+	// whole list froze artist→artist navigation. The first page rides along
+	// here; the rest loads via /artists/{id}/tracks on demand.
+	tracks, total, _ := s.tracksByArtist(ctx, id, userID(r), artistTracksPage, 0)
+	writeJSON(w, http.StatusOK, map[string]interface{}{
+		"artist": a, "albums": albums, "tracks": tracks, "tracks_total": total,
+	})
 }
 
-// tracksByArtist returns tracks where the artist is any of the credited
-// artists. Order: most-played first (play counts across ALL users — the
-// server-wide popularity of the artist's work); never-played tracks follow,
-// newest albums first, keeping the in-album disc/track order.
-func (s *Store) tracksByArtist(ctx context.Context, artistID, uid string) ([]Track, error) {
+// artistTracks serves further pages of the artist's track list.
+func (s *Store) artistTracks(w http.ResponseWriter, r *http.Request) {
+	id := chi.URLParam(r, "id")
+	limit := atoiOr(r.URL.Query().Get("limit"), artistTracksPage)
+	if limit < 1 || limit > 500 {
+		limit = artistTracksPage
+	}
+	offset := atoiOr(r.URL.Query().Get("offset"), 0)
+	if offset < 0 {
+		offset = 0
+	}
+	tracks, total, err := s.tracksByArtist(r.Context(), id, userID(r), limit, offset)
+	if err != nil {
+		writeErr(w, http.StatusInternalServerError, "db_error", err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]interface{}{"data": tracks, "total": total})
+}
+
+// tracksByArtist returns one page of tracks where the artist is any of the
+// credited artists, plus the total. Order: most-played first (play counts
+// across ALL users — server-wide popularity); never-played tracks follow,
+// newest albums first, keeping the in-album disc/track order. The play-count
+// aggregate is scoped to THIS artist's tracks — aggregating the whole
+// listening_events table per page load was the slow part.
+func (s *Store) tracksByArtist(ctx context.Context, artistID, uid string, limit, offset int) ([]Track, int, error) {
+	var total int
+	if err := s.pool.QueryRow(ctx, `
+		SELECT count(*) FROM tracks t
+		WHERE t.deleted_at IS NULL AND t.section_id IS NULL
+		  AND t.id IN (SELECT track_id FROM track_artists WHERE artist_id = $1)
+		  AND NOT EXISTS (SELECT 1 FROM dislikes d WHERE d.track_id = t.id AND d.user_id = $2)`,
+		artistID, uid).Scan(&total); err != nil {
+		return nil, 0, err
+	}
 	rows, err := s.pool.Query(ctx, trackSelect+`
 		LEFT JOIN (
-			SELECT track_id, count(*) AS plays FROM listening_events
-			GROUP BY track_id
+			SELECT le.track_id, count(*) AS plays FROM listening_events le
+			WHERE le.track_id IN (SELECT track_id FROM track_artists WHERE artist_id = $1)
+			GROUP BY le.track_id
 		) pc ON pc.track_id = t.id
 		WHERE t.deleted_at IS NULL AND t.section_id IS NULL
 		  AND t.id IN (SELECT track_id FROM track_artists WHERE artist_id = $1)
 		  AND NOT EXISTS (SELECT 1 FROM dislikes d WHERE d.track_id = t.id AND d.user_id = $2)
 		ORDER BY COALESCE(pc.plays, 0) DESC,
 			al.year DESC NULLS LAST, al.created_at DESC NULLS LAST, al.title NULLS LAST,
-			t.disc_no NULLS FIRST, t.track_no NULLS FIRST, t.title`, artistID, uid)
+			t.disc_no NULLS FIRST, t.track_no NULLS FIRST, t.title
+		LIMIT $3 OFFSET $4`, artistID, uid, limit, offset)
 	if err != nil {
-		return nil, err
+		return nil, 0, err
 	}
 	defer rows.Close()
-	return scanTracks(rows)
+	tracks, err := scanTracks(rows)
+	return tracks, total, err
 }
 
 func (s *Store) albumsByArtist(ctx context.Context, artistID string) ([]Album, error) {
