@@ -428,6 +428,24 @@ class AudioEngine {
     await this.loadActive(true);
   }
 
+  // playWaveFromTrack starts a SEEDED wave: the chosen track plays first, then
+  // the server picks by similarity to it (genre / similar artists / BPM era),
+  // with the seed's own artist deliberately de-emphasised.
+  async playWaveFromTrack(t: Track): Promise<void> {
+    crosstab.claimOwnership();
+    this.stopRadio();
+    player.update((s) => ({
+      ...s,
+      queue: [t],
+      originalQueue: [t],
+      activeIndex: 0,
+      shuffleMode: false,
+      radio: null,
+      wave: { mood: 'work', seedTrackId: t.id },
+    }));
+    await this.loadActive(true);
+  }
+
   stopWave(): void {
     if (this.forwardIfRemote('stopWave', [])) return;
     player.update((s) => ({ ...s, wave: null }));
@@ -441,6 +459,7 @@ class AudioEngine {
     try {
       const res = await api.post<{ track: Track | null }>('/wave/next', {
         mood: s.wave.mood,
+        seed_track_id: s.wave.seedTrackId ?? '',
         last_track_id: last?.id ?? '',
         last_completion: completion,
         exclude: s.queue.map((t) => t.id).slice(-500),
@@ -468,14 +487,16 @@ class AudioEngine {
     await this.loadActive(true);
   }
 
-  // startSimilarFlow switches into wave mode seeded by the just-finished queue:
-  // its tracks are excluded, the mood follows the last track's BPM.
+  // startSimilarFlow switches into wave mode after an album/playlist ends.
+  // The wave is SEEDED by the last played track (similar-to-this scoring) —
+  // much closer to «продолжать похожее» than the old BPM→mood guess, which
+  // stays only as the fallback mood for an empty queue.
   private async startSimilarFlow(): Promise<void> {
     const s = get(player);
     const last = s.queue[s.queue.length - 1] ?? null;
     const bpm = last?.bpm ?? null;
     const mood: WaveMood = bpm == null ? 'work' : bpm < 100 ? 'calm' : bpm < 125 ? 'work' : 'drive';
-    player.update((st) => ({ ...st, wave: { mood } }));
+    player.update((st) => ({ ...st, wave: { mood, seedTrackId: last?.id } }));
     await this.waveAdvance(1);
   }
 

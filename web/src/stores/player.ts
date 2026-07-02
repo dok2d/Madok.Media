@@ -40,7 +40,7 @@ export interface PlayerState {
   } | null;
   // "Моя волна": endless personal radio; the queue holds only tracks the wave
   // has already played (+ the current one), the next is fetched on demand.
-  wave: { mood: WaveMood } | null;
+  wave: { mood: WaveMood; seedTrackId?: string } | null;
 }
 
 export const EQ_BANDS = [31, 62, 125, 250, 500, 1000, 2000, 4000, 8000, 16000];

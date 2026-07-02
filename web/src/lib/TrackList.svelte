@@ -62,6 +62,10 @@
     void engine.playNextInQueue(t);
     openMenu = null;
   }
+  function waveFrom(t: Track) {
+    void engine.playWaveFromTrack(t);
+    openMenu = null;
+  }
   async function like(t: Track) {
     await api.post(`/favorites/tracks/${t.id}`);
     openMenu = null;
@@ -185,6 +189,9 @@
                 <button on:click={() => play(i)}>Воспроизвести</button>
                 <button on:click={() => addQueue(t)}>В очередь</button>
                 <button on:click={() => playNext(t)}>После текущего</button>
+                <button on:click={() => waveFrom(t)} title="Бесконечная подборка максимально похожих треков"
+                  ><Icon name="wave" size={13} /> Волна по треку</button
+                >
                 <button on:click={() => like(t)}>Лайк</button>
                 <button class="danger" on:click={() => dislike(t)}>Дизлайк</button>
                 <button on:click={() => { api.download(`/audio/download/${t.id}`); openMenu = null; }}

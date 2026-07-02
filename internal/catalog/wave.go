@@ -10,7 +10,10 @@ import (
 	"encoding/json"
 	"math/rand"
 	"net/http"
+	"regexp"
 )
+
+var uuidLikeRe = regexp.MustCompile(`^[0-9a-fA-F-]{36}$`)
 
 type waveMood struct {
 	lo, hi int     // hard BPM window (NULL bpm always allowed, with a small penalty)
@@ -30,6 +33,7 @@ var waveMoods = map[string]waveMood{
 
 type waveNextReq struct {
 	Mood           string   `json:"mood"`
+	SeedTrackID    string   `json:"seed_track_id"` // non-empty → track-seeded wave (similar-to-this)
 	LastTrackID    string   `json:"last_track_id"`
 	LastCompletion float64  `json:"last_completion"` // 0..1 of the previous wave track
 	Exclude        []string `json:"exclude"`         // already played in this wave session
@@ -48,6 +52,9 @@ func (s *Store) waveNext(w http.ResponseWriter, r *http.Request) {
 	}
 	if req.Exclude == nil {
 		req.Exclude = []string{}
+	}
+	if req.SeedTrackID != "" && !uuidLikeRe.MatchString(req.SeedTrackID) {
+		req.SeedTrackID = ""
 	}
 	if len(req.Exclude) > 500 {
 		req.Exclude = req.Exclude[len(req.Exclude)-500:]
@@ -72,9 +79,15 @@ func (s *Store) waveNext(w http.ResponseWriter, r *http.Request) {
 
 	// First pass avoids anything heard in the last 12h; a small library can
 	// exhaust that, so the fallback only blocks the last 15 minutes.
-	track, err := s.pickWaveTrack(r, uid, mood, req, lastID, artistShift, genreShift, 12)
+	pick := func(noRepeatHours float64) (*Track, error) {
+		if req.SeedTrackID != "" {
+			return s.pickSeededTrack(r, uid, req, lastID, artistShift, genreShift, noRepeatHours)
+		}
+		return s.pickWaveTrack(r, uid, mood, req, lastID, artistShift, genreShift, noRepeatHours)
+	}
+	track, err := pick(12)
 	if err == nil && track == nil {
-		track, err = s.pickWaveTrack(r, uid, mood, req, lastID, artistShift, genreShift, 0.25)
+		track, err = pick(0.25)
 	}
 	if err != nil {
 		writeErr(w, http.StatusInternalServerError, "db_error", err.Error())
@@ -220,13 +233,17 @@ func (s *Store) pickWaveTrack(
 	if err != nil {
 		return nil, err
 	}
+	return drawWeighted(tracks), nil
+}
+
+// drawWeighted picks among the top candidates instead of a hard argmax: rank i
+// gets weight 0.72^i (top pick ~29%, #2 ~21%, …). Even when affinity gaps are
+// large, the wave keeps sampling beyond the single best row — this is the main
+// anti-looping lever alongside the fatigue penalties.
+func drawWeighted(tracks []Track) *Track {
 	if len(tracks) == 0 {
-		return nil, nil
+		return nil
 	}
-	// Weighted draw among the top candidates instead of a hard argmax: rank i
-	// gets weight 0.72^i (top pick ~29%, #2 ~21%, …). Even when affinity gaps
-	// are large, the wave keeps sampling beyond the single best row — this is
-	// the main anti-looping lever alongside the fatigue penalties above.
 	total, w := 0.0, 1.0
 	weights := make([]float64, len(tracks))
 	for i := range tracks {
@@ -237,9 +254,115 @@ func (s *Store) pickWaveTrack(
 	pick := rand.Float64() * total
 	for i := range tracks {
 		if pick < weights[i] {
-			return &tracks[i], nil
+			return &tracks[i]
 		}
 		pick -= weights[i]
 	}
-	return &tracks[len(tracks)-1], nil
+	return &tracks[len(tracks)-1]
+}
+
+// pickSeededTrack scores candidates by SIMILARITY TO ONE TRACK instead of the
+// user's overall taste — «волна по треку». Weights differ from the regular
+// wave on purpose:
+//   - the seed's GENRE is the strongest signal (+2.5);
+//   - artists similar to the seed's artist (the Deezer artist_similar cache)
+//     rank high (+1.8);
+//   - the seed's OWN artist gets a deliberately moderate +1.2 — enough to
+//     appear, not enough to turn the wave into "this artist's discography";
+//   - closeness of BPM (to the seed's, not to a mood center) and of decade;
+//   - the user's normalized taste still whispers (×0.8 / ×0.5), dislikes and
+//     variety/fatigue penalties work exactly like in the regular wave.
+func (s *Store) pickSeededTrack(
+	r *http.Request, uid string, req waveNextReq,
+	lastID interface{}, artistShift, genreShift, noRepeatHours float64,
+) (*Track, error) {
+	lastFew := req.Exclude
+	if len(lastFew) > 5 {
+		lastFew = lastFew[len(lastFew)-5:]
+	}
+	rows, err := s.pool.Query(r.Context(), `
+		WITH seed AS (
+			SELECT artist_id, genre_id, year, bpm FROM tracks WHERE id = $2::uuid
+		), seed_sim AS (
+			SELECT similar_id AS id FROM artist_similar
+			WHERE artist_id = (SELECT artist_id FROM seed)
+		), last_track AS (
+			SELECT artist_id, genre_id FROM tracks WHERE id = $6::uuid
+		), ev AS (
+			SELECT t.artist_id, t.genre_id FROM listening_events le
+			JOIN tracks t ON t.id = le.track_id
+			WHERE le.user_id = $1 AND le.started_at > now() - interval '180 days'
+		), art_aff AS (
+			SELECT artist_id AS id, ln(1 + count(*))::float AS score FROM ev
+			WHERE artist_id IS NOT NULL GROUP BY artist_id
+		), gen_aff AS (
+			SELECT genre_id AS id, ln(1 + count(*))::float AS score FROM ev
+			WHERE genre_id IS NOT NULL GROUP BY genre_id
+		), art_max AS (SELECT COALESCE(max(score), 0) AS m FROM art_aff
+		), gen_max AS (SELECT COALESCE(max(score), 0) AS m FROM gen_aff
+		), bad_art AS (
+			SELECT t.artist_id AS id, ln(1 + count(*))::float AS score
+			FROM dislikes d JOIN tracks t ON t.id = d.track_id
+			WHERE d.user_id = $1 AND t.artist_id IS NOT NULL
+			GROUP BY t.artist_id
+		), bad_max AS (SELECT COALESCE(max(score), 0) AS m FROM bad_art
+		), recent_artists AS (
+			SELECT DISTINCT artist_id FROM tracks
+			WHERE id = ANY($7::uuid[]) AND artist_id IS NOT NULL
+		), sess_art AS (
+			SELECT artist_id AS id, count(*) AS n FROM tracks
+			WHERE id = ANY($3::uuid[]) AND artist_id IS NOT NULL GROUP BY artist_id
+		), recent_genres AS (
+			SELECT t2.genre_id AS id, count(*) AS n FROM tracks t2
+			WHERE t2.id = ANY($7::uuid[]) AND t2.genre_id IS NOT NULL GROUP BY t2.genre_id
+		), recent AS (
+			SELECT DISTINCT track_id FROM listening_events
+			WHERE user_id = $1 AND started_at > now() - ($8::float * interval '1 hour')
+		)
+		`+trackSelect+`
+		LEFT JOIN art_aff aa ON aa.id = t.artist_id
+		LEFT JOIN gen_aff ga ON ga.id = t.genre_id
+		LEFT JOIN bad_art ba ON ba.id = t.artist_id
+		LEFT JOIN sess_art sa ON sa.id = t.artist_id
+		LEFT JOIN recent_genres rg ON rg.id = t.genre_id
+		LEFT JOIN favorites f ON f.user_id = $1 AND f.track_id = t.id
+		CROSS JOIN art_max am CROSS JOIN gen_max gm CROSS JOIN bad_max bm
+		WHERE t.deleted_at IS NULL AND t.section_id IS NULL
+		  AND t.id <> $2::uuid
+		  AND COALESCE(t.duration_seconds, 240) BETWEEN 60 AND 900
+		  AND NOT (t.id = ANY($3::uuid[]))
+		  AND NOT EXISTS (SELECT 1 FROM dislikes d WHERE d.user_id = $1 AND d.track_id = t.id)
+		  AND NOT EXISTS (SELECT 1 FROM recent rc WHERE rc.track_id = t.id)
+		ORDER BY (
+			CASE WHEN t.genre_id IS NOT NULL AND t.genre_id = (SELECT genre_id FROM seed) THEN 2.5 ELSE 0 END
+			+ CASE WHEN t.artist_id IN (SELECT id FROM seed_sim) THEN 1.8 ELSE 0 END
+			+ CASE WHEN t.artist_id IS NOT NULL AND t.artist_id = (SELECT artist_id FROM seed) THEN 1.2 ELSE 0 END
+			+ CASE WHEN t.year IS NOT NULL AND (SELECT year FROM seed) IS NOT NULL
+			       THEN 0.8 * (1 - LEAST(abs(t.year - (SELECT year FROM seed)), 20)::float / 20.0) ELSE 0 END
+			+ CASE WHEN t.bpm IS NULL OR (SELECT bpm FROM seed) IS NULL THEN -0.2
+			       ELSE -abs(t.bpm - (SELECT bpm FROM seed))::float / 40.0 END
+			+ COALESCE(aa.score / NULLIF(am.m, 0), 0) * 0.8
+			+ COALESCE(ga.score / NULLIF(gm.m, 0), 0) * 0.5
+			+ CASE WHEN f.track_id IS NOT NULL THEN 0.8 ELSE 0 END
+			- COALESCE(ba.score / NULLIF(bm.m, 0), 0) * 1.5
+			- COALESCE(ln(1 + sa.n), 0) * 1.2
+			- COALESCE(rg.n, 0) * 0.5
+			+ CASE WHEN t.artist_id IN (SELECT artist_id FROM recent_artists) THEN -2.0 ELSE 0 END
+			+ CASE WHEN t.artist_id IS NOT NULL
+			        AND t.artist_id = (SELECT artist_id FROM last_track) THEN $4::float ELSE 0 END
+			+ CASE WHEN t.genre_id IS NOT NULL
+			        AND t.genre_id = (SELECT genre_id FROM last_track) THEN $5::float ELSE 0 END
+			+ random()
+		) DESC
+		LIMIT 12`,
+		uid, req.SeedTrackID, req.Exclude, artistShift, genreShift, lastID, lastFew, noRepeatHours)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	tracks, err := scanTracks(rows)
+	if err != nil {
+		return nil, err
+	}
+	return drawWeighted(tracks), nil
 }
