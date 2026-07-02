@@ -40,6 +40,11 @@
   let showSleep = false; // sleep-timer popover
 
   $: track = $player.queue[$player.activeIndex] ?? null;
+  // Broken/missing cover (404, dead radio npCover URL) falls back to the same
+  // placeholder as "no cover at all"; the flag resets whenever the source changes.
+  let coverErr = false;
+  $: coverSrc = $player.radio?.npCover ?? (track?.album_id ? `/api/v1/covers/${track.album_id}?size=128` : '');
+  $: coverSrc, (coverErr = false);
   // Live ICY "Artist - Track" for the current radio station, if broadcast.
   $: radioNow = $player.radio?.nowPlaying ?? '';
 
@@ -171,10 +176,8 @@
       on:click={() => dispatch('expand')}
       on:keydown={(e) => (e.key === 'Enter' || e.key === ' ') && dispatch('expand')}
     >
-      {#if $player.radio?.npCover}
-        <img class="mcover" src={$player.radio.npCover} alt="" />
-      {:else if track?.album_id}
-        <img class="mcover" src={`/api/v1/covers/${track.album_id}?size=128`} alt="" />
+      {#if coverSrc && !coverErr}
+        <img class="mcover" src={coverSrc} alt="" on:error={() => (coverErr = true)} />
       {:else}
         <span class="mcover ph"><Icon name={$player.radio ? 'radio' : 'music'} size={18} /></span>
       {/if}
@@ -203,10 +206,10 @@
   {:else}
   <div class="meta">
     {#if track}
-      {#if $player.radio?.npCover}
-        <img class="cover" src={$player.radio.npCover} alt="" />
-      {:else if track.album_id}
-        <img class="cover" src={`/api/v1/covers/${track.album_id}?size=128`} alt="" />
+      {#if coverSrc && !coverErr}
+        <img class="cover" src={coverSrc} alt="" on:error={() => (coverErr = true)} />
+      {:else}
+        <span class="cover ph"><Icon name={$player.radio ? 'radio' : 'music'} size={22} /></span>
       {/if}
       <div class="names">
         {#if track.album_id}
@@ -425,8 +428,12 @@
     display: inline-flex;
     align-items: center;
     justify-content: center;
-    background: var(--bg-secondary);
-    color: var(--text-secondary);
+    background: linear-gradient(
+      135deg,
+      color-mix(in srgb, var(--accent) 28%, var(--bg-secondary)),
+      var(--bg-secondary)
+    );
+    color: color-mix(in srgb, var(--accent) 55%, var(--text-secondary));
   }
   .minibar .mnames {
     flex: 1;
@@ -464,6 +471,18 @@
     height: 48px;
     border-radius: 4px;
     object-fit: cover;
+    flex: 0 0 auto;
+  }
+  .cover.ph {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    background: linear-gradient(
+      135deg,
+      color-mix(in srgb, var(--accent) 28%, var(--bg-secondary)),
+      var(--bg-secondary)
+    );
+    color: color-mix(in srgb, var(--accent) 55%, var(--text-secondary));
   }
   .names {
     min-width: 0;
