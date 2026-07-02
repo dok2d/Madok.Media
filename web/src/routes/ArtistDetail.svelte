@@ -17,8 +17,8 @@
   let albums: Album[] = [];
   let tracks: Track[] = [];
   let tracksTotal = 0;
-  let moreLoading = false;
   let loading = false; // artist→artist navigation: dim old content, no unmount
+  const ALBUM_PREVIEW = 12;
   interface SimArtist {
     id: string;
     name: string;
@@ -112,20 +112,6 @@
       if (id === loadedId) loading = false;
     }
   }
-  async function loadMoreTracks() {
-    if (moreLoading || !artist) return;
-    moreLoading = true;
-    try {
-      const r = await api.get<{ data: Track[] }>(`/artists/${artist.id}/tracks`, {
-        offset: tracks.length,
-      });
-      tracks = [...tracks, ...(r.data ?? [])];
-    } catch (e) {
-      error = (e as Error).message;
-    } finally {
-      moreLoading = false;
-    }
-  }
 </script>
 
 {#if error}<p class="err">{error}</p>{/if}
@@ -201,22 +187,26 @@
     />
   {/if}
   {#if albums.length}
-    <h2>Альбомы</h2>
+    <h2>
+      Альбомы
+      {#if albums.length > ALBUM_PREVIEW}
+        <a class="alllink" href={'#/music/artists/' + artist.id + '/albums'}>Все альбомы ({albums.length}) →</a>
+      {/if}
+    </h2>
     <div class="grid">
-      {#each albums as a (a.id)}
+      {#each albums.slice(0, ALBUM_PREVIEW) as a (a.id)}
         <AlbumCard id={a.id} title={a.title} artistId={a.artist_id} artistName={a.artist_name} artists={a.artists} year={a.year} />
       {/each}
     </div>
   {/if}
   {#if tracks.length}
-    <h2>Треки {#if tracksTotal > tracks.length}<span class="tcount muted">{tracks.length} из {tracksTotal}</span>{/if}</h2>
-    <p class="ordhint muted">Сначала самые прослушиваемые; не прослушанное — от новых альбомов к старым.</p>
+    <h2>
+      Популярные треки
+      {#if tracksTotal > tracks.length}
+        <a class="alllink" href={'#/music/artists/' + artist.id + '/tracks'}>Все треки ({tracksTotal}) →</a>
+      {/if}
+    </h2>
     <TrackList {tracks} compact />
-    {#if tracks.length < tracksTotal}
-      <button class="more" on:click={loadMoreTracks} disabled={moreLoading}>
-        {moreLoading ? 'Загрузка…' : `Показать ещё (${tracksTotal - tracks.length})`}
-      </button>
-    {/if}
   {/if}
 </div>
 {/if}
@@ -323,10 +313,6 @@
     flex: 0 0 auto;
     font-size: var(--fs-sm);
   }
-  .ordhint {
-    margin: -0.35rem 0 var(--space-2);
-    font-size: var(--fs-xs);
-  }
   .sim {
     flex: 0 0 auto;
     width: 76px;
@@ -388,11 +374,13 @@
     opacity: 0.55;
     pointer-events: none;
   }
-  .tcount {
+  .alllink {
     font-size: var(--fs-sm);
     font-weight: 400;
+    margin-left: var(--space-3);
+    color: var(--text-secondary);
   }
-  .more {
-    margin: var(--space-3) 0;
+  .alllink:hover {
+    color: var(--accent);
   }
 </style>

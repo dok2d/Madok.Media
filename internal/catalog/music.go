@@ -191,10 +191,11 @@ func (s *Store) getArtist(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	albums, _ := s.albumsByArtist(ctx, id)
-	// Tracks are PAGED: a prolific artist can hold thousands, and shipping the
-	// whole list froze artist→artist navigation. The first page rides along
-	// here; the rest loads via /artists/{id}/tracks on demand.
-	tracks, total, _ := s.tracksByArtist(ctx, id, userID(r), artistTracksPage, 0)
+	// The artist page carries only a PREVIEW of the track list (top by plays);
+	// the full list lives on /music/artists/{id}/tracks with endless scroll —
+	// a prolific artist can hold thousands of tracks, and shipping them all
+	// froze artist→artist navigation.
+	tracks, total, _ := s.tracksByArtist(ctx, id, userID(r), 15, 0)
 	writeJSON(w, http.StatusOK, map[string]interface{}{
 		"artist": a, "albums": albums, "tracks": tracks, "tracks_total": total,
 	})
@@ -216,7 +217,22 @@ func (s *Store) artistTracks(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusInternalServerError, "db_error", err.Error())
 		return
 	}
-	writeJSON(w, http.StatusOK, map[string]interface{}{"data": tracks, "total": total})
+	var name string
+	_ = s.pool.QueryRow(r.Context(), `SELECT name FROM artists WHERE id=$1`, id).Scan(&name)
+	writeJSON(w, http.StatusOK, map[string]interface{}{"data": tracks, "total": total, "artist_name": name})
+}
+
+// artistAlbums serves the standalone "all albums of an artist" page.
+func (s *Store) artistAlbums(w http.ResponseWriter, r *http.Request) {
+	id := chi.URLParam(r, "id")
+	albums, err := s.albumsByArtist(r.Context(), id)
+	if err != nil {
+		writeErr(w, http.StatusInternalServerError, "db_error", err.Error())
+		return
+	}
+	var name string
+	_ = s.pool.QueryRow(r.Context(), `SELECT name FROM artists WHERE id=$1`, id).Scan(&name)
+	writeJSON(w, http.StatusOK, map[string]interface{}{"data": albums, "artist_name": name})
 }
 
 // tracksByArtist returns one page of tracks where the artist is any of the

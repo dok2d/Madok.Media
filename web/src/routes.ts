@@ -6,6 +6,8 @@ import Music from './routes/Music.svelte';
 import Wrapped from './routes/Wrapped.svelte';
 import Artists from './routes/Artists.svelte';
 import ArtistDetail from './routes/ArtistDetail.svelte';
+import ArtistTracks from './routes/ArtistTracks.svelte';
+import ArtistAlbums from './routes/ArtistAlbums.svelte';
 import Albums from './routes/Albums.svelte';
 import AlbumDetail from './routes/AlbumDetail.svelte';
 import Genres from './routes/Genres.svelte';
@@ -51,6 +53,8 @@ export const routes: Record<string, ComponentType> = {
   '/music/wrapped': Wrapped,
   '/music/artists': Artists,
   '/music/artists/:id': ArtistDetail,
+  '/music/artists/:id/tracks': ArtistTracks,
+  '/music/artists/:id/albums': ArtistAlbums,
   '/music/albums': Albums,
   '/music/albums/:id': AlbumDetail,
   '/music/genres': Genres,
