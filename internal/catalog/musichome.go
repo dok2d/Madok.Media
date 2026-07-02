@@ -163,6 +163,52 @@ func (s *Store) homeChannelNodes(ctx context.Context, sectionID string, cap int)
 	return nodes
 }
 
+// musicDiscover backs the home «Открыть новое» row: albums the user has NEVER
+// played a single track of, ranked toward their genre taste (plays + likes×3,
+// normalized) with jitter so the row rotates between visits. It used to be
+// /sections/random, which happily resurfaced albums the user knows by heart —
+// the opposite of discovery. New users (no history) get a taste-agnostic
+// random sample, so the row is never empty.
+func (s *Store) musicDiscover(w http.ResponseWriter, r *http.Request) {
+	limit := clampLimit(atoiOr(r.URL.Query().Get("limit"), 18))
+	uid := userID(r)
+	rows, err := s.pool.Query(r.Context(), `
+		WITH gen_taste AS (
+			SELECT t.genre_id AS gid,
+			       (count(*) + 3 * count(*) FILTER (WHERE f.track_id IS NOT NULL))::float AS score
+			FROM listening_events le
+			JOIN tracks t ON t.id = le.track_id
+			LEFT JOIN favorites f ON f.user_id = le.user_id AND f.track_id = t.id
+			WHERE le.user_id = $1 AND t.genre_id IS NOT NULL AND t.section_id IS NULL
+			GROUP BY t.genre_id
+		), gen_max AS (SELECT COALESCE(max(score), 0) AS m FROM gen_taste
+		), played AS (
+			SELECT DISTINCT t.album_id FROM listening_events le
+			JOIN tracks t ON t.id = le.track_id
+			WHERE le.user_id = $1 AND t.album_id IS NOT NULL
+		)
+		SELECT al.id, al.title, al.artist_id, ar.name, al.year, al.genre_id, al.cover_path, al.description, al.created_at,
+			`+albumArtistsAgg+`
+		FROM albums al
+		LEFT JOIN artists ar ON ar.id = al.artist_id
+		LEFT JOIN gen_taste gt ON gt.gid = al.genre_id
+		CROSS JOIN gen_max gm
+		WHERE al.id NOT IN (SELECT album_id FROM played)`+catalogAlbumFilter+`
+		ORDER BY COALESCE(gt.score / NULLIF(gm.m, 0), 0) * 2.0 + random() DESC
+		LIMIT $2`, uid, limit)
+	if err != nil {
+		writeErr(w, http.StatusInternalServerError, "db_error", err.Error())
+		return
+	}
+	defer rows.Close()
+	out, err := scanAlbums(rows)
+	if err != nil {
+		writeErr(w, http.StatusInternalServerError, "db_error", err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]interface{}{"data": out})
+}
+
 // topGenres ranks genres for a user by a weighted score of plays + likes (likes
 // count triple), then loads each genre's albums. New users with no history fall
 // back to the most populated genres so the page is never empty. It returns both

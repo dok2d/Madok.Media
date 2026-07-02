@@ -120,11 +120,15 @@
         sections = [];
       });
     // Personalised / discovery rows from existing endpoints — as album tiles.
+    // «Открыть новое» — albums the user has never played, taste-ranked server-side.
     const rows = Promise.all([
       albumsRow('/sections/recent-played', { limit: 30 }),
       albumsRow('/sections/most-played', { limit: 30 }),
       albumsRow('/favorites/tracks', { limit: 30 }),
-      albumsRow('/sections/random', { limit: 30 }),
+      api
+        .get<{ data: Album[] }>('/music/discover', { limit: 18 })
+        .then((r) => r.data ?? [])
+        .catch(() => [] as Album[]),
     ]).then((r) => {
       [recentPlayedAlbums, mostPlayedAlbums, favoriteAlbums, discoverAlbums] = r;
     });
