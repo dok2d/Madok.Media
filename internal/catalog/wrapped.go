@@ -86,21 +86,27 @@ func activeWrappedWindows(t time.Time) []wrappedWindow {
 func (s *Store) buildWrapped(ctx context.Context, uid string, wnd wrappedWindow) (*Wrapped, error) {
 	w := &Wrapped{Kind: wnd.kind, Label: wnd.label, PeriodStart: wnd.start, PeriodEnd: wnd.end}
 
-	// Totals. Plays shorter than 30s are noise (instant skips).
+	// Totals. Plays shorter than 30s are noise (instant skips). Section tracks
+	// (podcasts/audiobooks) are excluded everywhere in the recap — the catalog
+	// isolation rule; an audiobook binge must not become «топ-исполнитель года».
 	if err := s.pool.QueryRow(ctx, `
 		SELECT COALESCE(sum(played_seconds)/60, 0), count(*), count(DISTINCT track_id)
-		FROM listening_events
-		WHERE user_id=$1 AND started_at >= $2 AND started_at < $3 AND played_seconds >= 30`,
+		FROM listening_events le
+		WHERE user_id=$1 AND started_at >= $2 AND started_at < $3 AND played_seconds >= 30
+		  AND EXISTS (SELECT 1 FROM tracks t WHERE t.id = le.track_id AND t.section_id IS NULL)`,
 		uid, wnd.start, wnd.end).Scan(&w.TotalMinutes, &w.TotalPlays, &w.TotalTracks); err != nil {
 		return nil, err
 	}
 
-	// Top tracks: by play count, then listened time.
+	// Top tracks: by play count, then listened time. Filtering section/deleted
+	// tracks HERE keeps all 20 rank slots useful (tracksByIDs would silently
+	// drop them after ranking otherwise).
 	rows, err := s.pool.Query(ctx, `
-		SELECT track_id, count(*) AS plays
-		FROM listening_events
-		WHERE user_id=$1 AND started_at >= $2 AND started_at < $3 AND played_seconds >= 30
-		GROUP BY track_id ORDER BY plays DESC, sum(played_seconds) DESC LIMIT 20`,
+		SELECT le.track_id, count(*) AS plays
+		FROM listening_events le
+		JOIN tracks t ON t.id = le.track_id AND t.section_id IS NULL AND t.deleted_at IS NULL
+		WHERE le.user_id=$1 AND le.started_at >= $2 AND le.started_at < $3 AND le.played_seconds >= 30
+		GROUP BY le.track_id ORDER BY plays DESC, sum(le.played_seconds) DESC LIMIT 20`,
 		uid, wnd.start, wnd.end)
 	if err != nil {
 		return nil, err
@@ -139,7 +145,7 @@ func (s *Store) buildWrapped(ctx context.Context, uid string, wnd wrappedWindow)
 	rows, err = s.pool.Query(ctx, `
 		SELECT ar.id, ar.name, count(*) AS plays, COALESCE(sum(le.played_seconds)/60, 0)
 		FROM listening_events le
-		JOIN tracks t ON t.id = le.track_id
+		JOIN tracks t ON t.id = le.track_id AND t.section_id IS NULL
 		JOIN artists ar ON ar.id = t.artist_id
 		WHERE le.user_id=$1 AND le.started_at >= $2 AND le.started_at < $3 AND le.played_seconds >= 30
 		GROUP BY ar.id, ar.name ORDER BY plays DESC LIMIT 10`,
@@ -165,7 +171,7 @@ func (s *Store) buildWrapped(ctx context.Context, uid string, wnd wrappedWindow)
 	rows, err = s.pool.Query(ctx, `
 		SELECT g.id, g.name, count(*) AS plays
 		FROM listening_events le
-		JOIN tracks t ON t.id = le.track_id
+		JOIN tracks t ON t.id = le.track_id AND t.section_id IS NULL
 		JOIN genres g ON g.id = t.genre_id
 		WHERE le.user_id=$1 AND le.started_at >= $2 AND le.started_at < $3 AND le.played_seconds >= 30
 		GROUP BY g.id, g.name ORDER BY plays DESC LIMIT 5`,
@@ -230,10 +236,11 @@ func (s *Store) saveWrapped(w http.ResponseWriter, r *http.Request) {
 
 	ctx := r.Context()
 	rows, err := s.pool.Query(ctx, `
-		SELECT track_id
-		FROM listening_events
-		WHERE user_id=$1 AND started_at >= $2 AND started_at < $3 AND played_seconds >= 30
-		GROUP BY track_id ORDER BY count(*) DESC, sum(played_seconds) DESC LIMIT 50`,
+		SELECT le.track_id
+		FROM listening_events le
+		JOIN tracks t ON t.id = le.track_id AND t.section_id IS NULL AND t.deleted_at IS NULL
+		WHERE le.user_id=$1 AND le.started_at >= $2 AND le.started_at < $3 AND le.played_seconds >= 30
+		GROUP BY le.track_id ORDER BY count(*) DESC, sum(le.played_seconds) DESC LIMIT 50`,
 		uid, wnd.start, wnd.end)
 	if err != nil {
 		writeErr(w, http.StatusInternalServerError, "db_error", err.Error())
