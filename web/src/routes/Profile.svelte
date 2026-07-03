@@ -88,6 +88,16 @@
     setScrubTheme((e.target as HTMLSelectElement).value as ScrubTheme);
   }
 
+  // Праздничное оформление: авто по календарю; «off» в seasonOverride
+  // выключает его насовсем (тот же ключ используется и для превью тем).
+  let seasonalOn = localStorage.getItem('seasonOverride') !== 'off';
+  function onSeasonal(e: Event) {
+    seasonalOn = (e.target as HTMLInputElement).checked;
+    if (seasonalOn) localStorage.removeItem('seasonOverride');
+    else localStorage.setItem('seasonOverride', 'off');
+    location.reload(); // слой декора рендерится при старте приложения
+  }
+
   onMount(loadLastfm);
 </script>
 
@@ -130,6 +140,10 @@
           <option value="dark">Тёмная</option>
           <option value="system">Как в системе</option>
         </select>
+      </label>
+      <label class="check">
+        <input type="checkbox" checked={seasonalOn} on:change={onSeasonal} />
+        <span>Праздничное оформление (Новый год, Хэллоуин, День музыки — по календарю)</span>
       </label>
       <label>
         <span class="lbl">Бегунок таймлайна</span>
