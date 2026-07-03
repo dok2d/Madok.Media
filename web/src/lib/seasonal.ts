@@ -12,6 +12,15 @@
 export type Season = 'newyear' | 'halloween' | 'musicday' | null;
 
 export function activeSeason(d: Date = new Date()): Season {
+  // Manual preview: localStorage.setItem('seasonOverride','newyear') + reload
+  // ('halloween' | 'musicday' | 'off'; removeItem to return to the calendar).
+  try {
+    const o = localStorage.getItem('seasonOverride');
+    if (o === 'off') return null;
+    if (o === 'newyear' || o === 'halloween' || o === 'musicday') return o;
+  } catch {
+    /* storage unavailable */
+  }
   const m = d.getMonth() + 1;
   const day = d.getDate();
   if ((m === 12 && day >= 20) || (m === 1 && day <= 10)) return 'newyear';

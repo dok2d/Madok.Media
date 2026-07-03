@@ -74,9 +74,19 @@
   $: sleepLeftMin = sleepEndsAt ? Math.max(1, Math.round((sleepEndsAt - Date.now()) / 60000)) : 0;
 
 
+  // While dragging, the trail must follow the THUMB (the input's live value),
+  // not the still-playing position — otherwise they visibly detach.
+  let scrubDrag: number | null = null;
+  function onScrubInput(e: Event) {
+    scrubDrag = Number((e.target as HTMLInputElement).value);
+  }
   function onSeek(e: Event) {
+    scrubDrag = null;
     engine.seek(Number((e.target as HTMLInputElement).value));
   }
+  $: scrubPos = $player.duration
+    ? Math.min(100, ((scrubDrag ?? $player.position) / $player.duration) * 100)
+    : 0;
   function onVolume(e: Event) {
     engine.setVolume(Number((e.target as HTMLInputElement).value));
   }
@@ -302,11 +312,12 @@
       <input
         type="range"
         class={'scrub scrub-' + $scrubTheme}
-        style={`--pos:${$player.duration ? Math.min(100, ($player.position / $player.duration) * 100) : 0}%`}
+        style={`--pos:${scrubPos}%`}
         min="0"
         max={$player.duration || 0}
         step="0.1"
         value={$player.position}
+        on:input={onScrubInput}
         on:change={onSeek}
         aria-label="Прогресс"
         disabled={!track}
@@ -672,8 +683,10 @@
     cursor: pointer;
   }
   /* ── Timeline scrubber themes (Profile → Интерфейс) ──
-     The filled part is painted as a themed "trail" sized by --pos; the thumb
-     is a character emoji rendered via an SVG data URI. */
+     The filled part is a themed "trail" sized by --pos; thumbs are
+     self-contained SVG drawings (identical on every device, facing the
+     direction of travel — emoji glyphs faced left and rendered unpredictably
+     across platforms). */
   input.scrub {
     -webkit-appearance: none;
     appearance: none;
@@ -704,7 +717,7 @@
   input.scrub::-moz-range-progress {
     background: transparent; /* the gradient layer already paints the fill */
   }
-  /* 🦆 пруд: сине-зелёный шлейф */
+  /* Уточка: сине-зелёный «пруд» позади */
   input.scrub-duck {
     --trail-a: #0d9488;
     --trail-b: #38bdf8;
@@ -713,12 +726,10 @@
   input.scrub-duck::-moz-range-thumb {
     width: 24px;
     height: 24px;
-    background: transparent
-      url('data:image/svg+xml;utf8,<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24"><text y="19" font-size="18">🦆</text></svg>')
-      center / contain no-repeat;
+    background: transparent url('data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20viewBox%3D%220%200%2024%2024%22%3E%3Cellipse%20cx%3D%2210%22%20cy%3D%2215.5%22%20rx%3D%228%22%20ry%3D%225.5%22%20fill%3D%22%23fbbf24%22%2F%3E%3Cpath%20d%3D%22M3.5%2014.5%20Q7%2012.5%209.5%2014.5%20Q7%2017%203.5%2015.8%20Z%22%20fill%3D%22%23f59e0b%22%2F%3E%3Ccircle%20cx%3D%2215.5%22%20cy%3D%229%22%20r%3D%224.6%22%20fill%3D%22%23fcd34d%22%2F%3E%3Cpolygon%20points%3D%2219.6%2C7.8%2024%2C9.4%2019.6%2C10.8%22%20fill%3D%22%23f97316%22%2F%3E%3Ccircle%20cx%3D%2217%22%20cy%3D%228%22%20r%3D%221%22%20fill%3D%22%231f2937%22%2F%3E%3C%2Fsvg%3E') center / contain no-repeat;
     border-radius: 0;
   }
-  /* 🚀 ракета: красно-белый шлейф */
+  /* Ракета: красно-белый шлейф */
   input.scrub-rocket {
     --trail-a: #ef4444;
     --trail-b: #fafafa;
@@ -727,12 +738,10 @@
   input.scrub-rocket::-moz-range-thumb {
     width: 24px;
     height: 24px;
-    background: transparent
-      url('data:image/svg+xml;utf8,<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24"><text y="19" font-size="18">🚀</text></svg>')
-      center / contain no-repeat;
+    background: transparent url('data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20viewBox%3D%220%200%2024%2024%22%3E%3Cpolygon%20points%3D%224.5%2C11%200.5%2C12%204.5%2C13%22%20fill%3D%22%23f59e0b%22%2F%3E%3Cpolygon%20points%3D%226%2C9.5%203%2C6.5%206%2C12%22%20fill%3D%22%23ef4444%22%2F%3E%3Cpolygon%20points%3D%226%2C14.5%203%2C17.5%206%2C12%22%20fill%3D%22%23ef4444%22%2F%3E%3Crect%20x%3D%225%22%20y%3D%229%22%20width%3D%2211%22%20height%3D%226%22%20rx%3D%223%22%20fill%3D%22%23e5e7eb%22%2F%3E%3Cpolygon%20points%3D%2215%2C9%2022%2C12%2015%2C15%22%20fill%3D%22%23ef4444%22%2F%3E%3Ccircle%20cx%3D%2210.5%22%20cy%3D%2212%22%20r%3D%221.9%22%20fill%3D%22%2360a5fa%22%2F%3E%3C%2Fsvg%3E') center / contain no-repeat;
     border-radius: 0;
   }
-  /* ☄️ комета: золотой шлейф */
+  /* Комета: золотой шлейф */
   input.scrub-comet {
     --trail-a: #f59e0b;
     --trail-b: #fde68a;
@@ -741,9 +750,7 @@
   input.scrub-comet::-moz-range-thumb {
     width: 24px;
     height: 24px;
-    background: transparent
-      url('data:image/svg+xml;utf8,<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24"><text y="19" font-size="18">☄️</text></svg>')
-      center / contain no-repeat;
+    background: transparent url('data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20viewBox%3D%220%200%2024%2024%22%3E%3Cpath%20d%3D%22M13%208.5%20Q5%205.5%200.5%204.5%20Q7%2010%2012.5%2011.2%20Q5%2012%201%2019%20Q8%2015.5%2013%2015%20Z%22%20fill%3D%22%23fde68a%22%20opacity%3D%220.85%22%2F%3E%3Ccircle%20cx%3D%2217%22%20cy%3D%2212%22%20r%3D%225.2%22%20fill%3D%22%23fbbf24%22%2F%3E%3Ccircle%20cx%3D%2215.5%22%20cy%3D%2210.5%22%20r%3D%221.6%22%20fill%3D%22%23fef3c7%22%2F%3E%3C%2Fsvg%3E') center / contain no-repeat;
     border-radius: 0;
   }
 </style>
