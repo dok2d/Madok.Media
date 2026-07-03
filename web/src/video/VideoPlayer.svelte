@@ -351,7 +351,15 @@
 
   function nextChapter() {
     const t = nextChapterTime(chapters, video.currentTime);
-    if (t !== null) video.currentTime = t;
+    if (t !== null) {
+      video.currentTime = t;
+      return;
+    }
+    // Past the last chapter: a virtual mark on the final frame, so «дальше»
+    // can always reach the very end of the episode.
+    if (video.duration && isFinite(video.duration)) {
+      video.currentTime = Math.max(0, video.duration - 0.3);
+    }
   }
   function prevChapter() {
     const t = prevChapterTime(chapters, video.currentTime);
