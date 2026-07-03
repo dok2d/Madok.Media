@@ -34,6 +34,9 @@
   import SeasonalDecor from './lib/SeasonalDecor.svelte';
   import { activeSeason } from './lib/seasonal';
   const season = activeSeason();
+  // No snow over the movie: the decor layer hides on video-watch pages
+  // (routes that embed the player), staying up on grids/lists.
+  $: decorHidden = /^\/video\/(items|movies|episodes)\//.test($location);
 
   onMount(async () => {
     applyTheme($theme);
@@ -90,7 +93,7 @@
 
 <audio bind:this={audioEl} data-testid="audio-element"></audio>
 
-{#if season}
+{#if season && !decorHidden}
   <SeasonalDecor {season} />
 {/if}
 
