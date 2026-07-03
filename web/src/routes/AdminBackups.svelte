@@ -19,17 +19,23 @@
   let disks: Disk[] = [];
   let configured = true;
   let creating = false;
+  let lastError = '';
   let loaded = false;
   let error = '';
 
   async function load() {
     try {
-      const r = await api.get<{ data: Backup[]; configured: boolean; creating: boolean; disks: Disk[] }>(
-        '/admin/backups',
-      );
+      const r = await api.get<{
+        data: Backup[];
+        configured: boolean;
+        creating: boolean;
+        last_error: string;
+        disks: Disk[];
+      }>('/admin/backups');
       backups = r.data ?? [];
       configured = r.configured;
       creating = r.creating ?? false;
+      lastError = r.last_error ?? '';
       disks = r.disks ?? [];
     } catch (e) {
       error = (e as Error).message;
@@ -128,6 +134,7 @@
   </div>
 </div>
 {#if error}<p class="err">{error}</p>{/if}
+{#if lastError}<p class="err">Последний ручной бэкап не удался: {lastError}</p>{/if}
 {#if uploadMsg}<p class="muted">{uploadMsg}</p>{/if}
 
 {#if disks.length}

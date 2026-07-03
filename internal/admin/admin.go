@@ -21,6 +21,21 @@ type Store struct {
 	databaseURL string // for on-demand pg_dump (manual backups)
 	disks       []DiskPath
 	backingUp   atomic.Bool // single-flight for manual pg_dump
+	// lastBackupErr keeps the last manual-dump failure so the UI can show it
+	// (previously the error died in server logs and the button "just did
+	// nothing").
+	lastBackupErr atomicString
+}
+
+// atomicString is a tiny typed wrapper over atomic.Value for status strings.
+type atomicString struct{ v atomic.Value }
+
+func (a *atomicString) Store(s string) { a.v.Store(s) }
+func (a *atomicString) Load() string {
+	if s, ok := a.v.Load().(string); ok {
+		return s
+	}
+	return ""
 }
 
 // DiskPath is a labeled mount whose free space the backups page displays.

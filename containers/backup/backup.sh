@@ -7,6 +7,10 @@ BACKUP_DIR="${BACKUP_DIR:-/backups}"
 KEEP="${KEEP:-30}"
 INTERVAL_HOURS="${INTERVAL_HOURS:-12}"
 mkdir -p "$BACKUP_DIR"
+# The app container (uid 1000) writes manual dumps and uploads here; this
+# sidecar runs as root and would otherwise leave the volume root-owned.
+chown 1000:1000 "$BACKUP_DIR" 2>/dev/null || true
+chmod 0775 "$BACKUP_DIR" 2>/dev/null || true
 
 while true; do
   ts="$(date -u +%Y%m%dT%H%M%SZ)"

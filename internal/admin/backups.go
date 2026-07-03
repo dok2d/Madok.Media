@@ -2,6 +2,7 @@ package admin
 
 import (
 	"context"
+	"fmt"
 	"io"
 	"net/http"
 	"os"
@@ -50,8 +51,9 @@ func (s *Store) handleBackups(w http.ResponseWriter, r *http.Request) {
 	sort.Slice(out, func(i, j int) bool { return out[i].ModTime.After(out[j].ModTime) })
 	writeJSON(w, http.StatusOK, map[string]interface{}{
 		"data": out, "configured": true,
-		"creating": s.backingUp.Load(),
-		"disks":    s.diskStats(),
+		"creating":   s.backingUp.Load(),
+		"last_error": s.lastBackupErr.Load(),
+		"disks":      s.diskStats(),
 	})
 }
 
@@ -96,6 +98,17 @@ func (s *Store) handleBackupCreate(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusServiceUnavailable, "pg_dump_missing", "pg_dump is not available in the app image")
 		return
 	}
+	// Fail FAST and visibly on an unwritable dir (the volume is populated by
+	// the root sidecar; before it chowns the mount, uid-1000 app couldn't
+	// write — the dump died silently in the logs).
+	probe := filepath.Join(s.dbBackupDir, ".write_probe")
+	if err := os.WriteFile(probe, []byte("x"), 0o644); err != nil {
+		writeErr(w, http.StatusServiceUnavailable, "backups_readonly",
+			"каталог бэкапов недоступен на запись из приложения: "+err.Error()+
+				" (перезапустите backup-контейнер: он выставит права)")
+		return
+	}
+	_ = os.Remove(probe)
 	if !s.backingUp.CompareAndSwap(false, true) {
 		writeJSON(w, http.StatusAccepted, map[string]string{"status": "already_running"})
 		return
@@ -110,13 +123,20 @@ func (s *Store) handleBackupCreate(w http.ResponseWriter, r *http.Request) {
 		cmd := exec.CommandContext(ctx, "pg_dump", "-Fc", "-d", s.databaseURL, "-f", tmp)
 		if combined, err := cmd.CombinedOutput(); err != nil {
 			_ = os.Remove(tmp)
-			s.log.Error("manual pg_dump failed", "error", err, "output", string(combined))
+			msg := strings.TrimSpace(string(combined))
+			if len(msg) > 300 {
+				msg = msg[:300] + "…"
+			}
+			s.lastBackupErr.Store(fmt.Sprintf("%v: %s", err, msg))
+			s.log.Error("manual pg_dump failed", "error", err, "output", msg)
 			return
 		}
 		if err := os.Rename(tmp, out); err != nil {
+			s.lastBackupErr.Store("rename: " + err.Error())
 			s.log.Error("manual pg_dump rename failed", "error", err)
 			return
 		}
+		s.lastBackupErr.Store("")
 		s.log.Info("manual backup created", "file", name)
 	}()
 	writeJSON(w, http.StatusAccepted, map[string]string{"status": "started"})
