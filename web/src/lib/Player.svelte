@@ -686,19 +686,37 @@
     cursor: pointer;
   }
   /* ── Timeline scrubber themes (Profile → Интерфейс) ──
-     The trail length is computed to end exactly under the THUMB CENTER:
-     halfThumb + (100% − thumb) × fraction. A naive percentage width lagged
-     the thumb by up to half its size, growing along the track. Thumbs are
-     self-contained SVG drawings (consistent everywhere, facing travel). */
+     Canonical cross-engine range styling: the global input rule gives every
+     input padding+border, so painting the bar on the INPUT background put the
+     trail (padding-box) and the thumb travel (content-box) in different
+     coordinate systems — the residual drift. The bar now lives on the styled
+     TRACK pseudo-elements, padding/border are zeroed, and the trail length is
+     halfThumb + (100% − thumb) × fraction so it ends under the thumb centre. */
   input.scrub {
     --thumb: 14px;
+    --trail: calc(var(--thumb) / 2 + (100% - var(--thumb)) * var(--posf, 0));
     -webkit-appearance: none;
     appearance: none;
+    height: 30px;
+    padding: 0;
+    border: none;
+    background: transparent;
+    box-sizing: border-box;
+  }
+  input.scrub::-webkit-slider-runnable-track {
     height: 6px;
     border-radius: var(--radius-pill);
     background:
       linear-gradient(90deg, var(--trail-a, var(--accent)), var(--trail-b, var(--accent)))
-        0 / calc(var(--thumb) / 2 + (100% - var(--thumb)) * var(--posf, 0)) 100% no-repeat,
+        0 / var(--trail) 100% no-repeat,
+      var(--bg-secondary);
+  }
+  input.scrub::-moz-range-track {
+    height: 6px;
+    border-radius: var(--radius-pill);
+    background:
+      linear-gradient(90deg, var(--trail-a, var(--accent)), var(--trail-b, var(--accent)))
+        0 / var(--trail) 100% no-repeat,
       var(--bg-secondary);
   }
   input.scrub::-webkit-slider-thumb {
@@ -706,6 +724,8 @@
     appearance: none;
     width: var(--thumb);
     height: var(--thumb);
+    /* WebKit aligns the thumb's TOP to the track top — recentre it. */
+    margin-top: calc((6px - var(--thumb)) / 2);
     border-radius: var(--radius-pill);
     background: var(--accent);
     border: none;
@@ -720,11 +740,11 @@
     cursor: pointer;
   }
   input.scrub::-moz-range-progress {
-    background: transparent; /* the gradient layer already paints the fill */
+    background: transparent; /* the track gradient already paints the fill */
   }
   /* Уточка: сине-зелёный «пруд» позади */
   input.scrub-duck {
-    --thumb: 26px;
+    --thumb: 30px;
     --trail-a: #0d9488;
     --trail-b: #38bdf8;
   }
@@ -752,7 +772,7 @@
   }
   input.scrub-comet::-webkit-slider-thumb,
   input.scrub-comet::-moz-range-thumb {
-    background: transparent url('data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20viewBox%3D%220%200%2024%2024%22%3E%3Cpath%20d%3D%22M12.5%206.5%20Q4%203%20-0.5%202%20Q6.5%209%2011.8%2010.6%20Q3.5%2012%200%2022%20Q7.5%2016.5%2012.5%2016.8%20Z%22%20fill%3D%22%23fde68a%22%20opacity%3D%220.9%22%2F%3E%3Ccircle%20cx%3D%2216.5%22%20cy%3D%2212%22%20r%3D%227%22%20fill%3D%22%23fbbf24%22%2F%3E%3Ccircle%20cx%3D%2214.3%22%20cy%3D%229.8%22%20r%3D%222.2%22%20fill%3D%22%23fef3c7%22%2F%3E%3C%2Fsvg%3E') center / contain no-repeat;
+    background: transparent url('data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20viewBox%3D%220%200%2024%2024%22%3E%3Cpath%20d%3D%22M17%206.2%20L0%202.5%20Q6.5%2012%200%2021.5%20L17%2017.8%20Z%22%20fill%3D%22%23fde68a%22%2F%3E%3Cpath%20d%3D%22M15%209%20L4%207.2%20Q8%2012%204%2016.8%20L15%2015%20Z%22%20fill%3D%22%23fef3c7%22%20opacity%3D%220.9%22%2F%3E%3Ccircle%20cx%3D%2216.5%22%20cy%3D%2212%22%20r%3D%227%22%20fill%3D%22%23fbbf24%22%2F%3E%3Ccircle%20cx%3D%2214.3%22%20cy%3D%229.8%22%20r%3D%222.2%22%20fill%3D%22%23fef3c7%22%2F%3E%3C%2Fsvg%3E') center / contain no-repeat;
     border-radius: 0;
   }
 </style>
