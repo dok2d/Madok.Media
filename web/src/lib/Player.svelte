@@ -744,13 +744,13 @@
   }
   /* Уточка: сине-зелёный «пруд» позади */
   input.scrub-duck {
-    --thumb: 30px;
+    --thumb: 34px;
     --trail-a: #0d9488;
     --trail-b: #38bdf8;
   }
   input.scrub-duck::-webkit-slider-thumb,
   input.scrub-duck::-moz-range-thumb {
-    background: transparent url('data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20viewBox%3D%220%200%2024%2024%22%3E%3Cellipse%20cx%3D%2210%22%20cy%3D%2213%22%20rx%3D%228%22%20ry%3D%225.5%22%20fill%3D%22%23fbbf24%22%2F%3E%3Cpath%20d%3D%22M3.5%2012%20Q7%2010%209.5%2012%20Q7%2014.5%203.5%2013.3%20Z%22%20fill%3D%22%23f59e0b%22%2F%3E%3Ccircle%20cx%3D%2215.5%22%20cy%3D%226.5%22%20r%3D%224.6%22%20fill%3D%22%23fcd34d%22%2F%3E%3Cpolygon%20points%3D%2219.6%2C5.3%2024%2C6.9%2019.6%2C8.3%22%20fill%3D%22%23f97316%22%2F%3E%3Ccircle%20cx%3D%2217%22%20cy%3D%225.5%22%20r%3D%221%22%20fill%3D%22%231f2937%22%2F%3E%3C%2Fsvg%3E') center / contain no-repeat;
+    background: transparent url('data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20viewBox%3D%220%200%2024%2024%22%3E%3Cg%20transform%3D%22translate%281.95%20-1.33%29%20scale%280.85%29%22%3E%3Cellipse%20cx%3D%2210%22%20cy%3D%2213%22%20rx%3D%228%22%20ry%3D%225.5%22%20fill%3D%22%23fbbf24%22%2F%3E%3Cpath%20d%3D%22M3.5%2012%20Q7%2010%209.5%2012%20Q7%2014.5%203.5%2013.3%20Z%22%20fill%3D%22%23f59e0b%22%2F%3E%3Ccircle%20cx%3D%2215.5%22%20cy%3D%226.5%22%20r%3D%224.6%22%20fill%3D%22%23fcd34d%22%2F%3E%3Cpolygon%20points%3D%2219.6%2C5.3%2024%2C6.9%2019.6%2C8.3%22%20fill%3D%22%23f97316%22%2F%3E%3Ccircle%20cx%3D%2217%22%20cy%3D%225.5%22%20r%3D%221%22%20fill%3D%22%231f2937%22%2F%3E%3C%2Fg%3E%3C%2Fsvg%3E') center / contain no-repeat;
     border-radius: 0;
   }
   /* Ракета: красно-белый шлейф */
@@ -766,7 +766,7 @@
   }
   /* Комета: золотой шлейф */
   input.scrub-comet {
-    --thumb: 30px;
+    --thumb: 26px;
     --trail-a: #f59e0b;
     --trail-b: #fde68a;
   }
