@@ -279,3 +279,16 @@ select:focus {
     animation-duration: 0.01ms !important;
   }
 }
+
+
+/* ── Seasonal auto-themes (см. lib/seasonal.ts) — лёгкие акцентные сдвиги. ── */
+:root[data-season='halloween'] {
+  --accent: #f97316; /* тыквенный */
+}
+:root[data-season='musicday'] {
+  --accent: #a855f7; /* фиолетовый — праздник музыки */
+}
+:root[data-season='newyear'] {
+  /* Новый год держит родной акцент — магию делает снегопад (SeasonalDecor). */
+  --wrapbanner-tint: #9ecbff;
+}

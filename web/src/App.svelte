@@ -30,8 +30,14 @@
     return PUBLIC.some((p) => loc === p || loc.startsWith(p + '/') || loc.startsWith(p + '?'));
   }
 
+  // Seasonal auto-theme (Новый год / Хэллоуин / День музыки) — by date, for everyone.
+  import SeasonalDecor from './lib/SeasonalDecor.svelte';
+  import { activeSeason } from './lib/seasonal';
+  const season = activeSeason();
+
   onMount(async () => {
     applyTheme($theme);
+    if (season) document.documentElement.dataset.season = season;
     installHotkeys();
     engine.attach(audioEl);
     await bootstrap();
@@ -83,6 +89,10 @@
 {/if}
 
 <audio bind:this={audioEl} data-testid="audio-element"></audio>
+
+{#if season}
+  <SeasonalDecor {season} />
+{/if}
 
 <ModalHost />
 

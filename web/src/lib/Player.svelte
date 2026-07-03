@@ -4,6 +4,7 @@
   import { player, EQ_BANDS } from '../stores/player';
   import { engine } from '../audio/engine';
   import { remoteOwnerStore } from '../audio/crosstab';
+  import { scrubTheme } from '../stores/scrub';
   import { VOLUME_MIN, VOLUME_MAX } from '../audio/volume';
   import { register, hotkeyContext } from '../stores/hotkeys';
   import ArtistLinks from './ArtistLinks.svelte';
@@ -300,6 +301,8 @@
       <span>{fmtDuration($player.position)}</span>
       <input
         type="range"
+        class={'scrub scrub-' + $scrubTheme}
+        style={`--pos:${$player.duration ? Math.min(100, ($player.position / $player.duration) * 100) : 0}%`}
         min="0"
         max={$player.duration || 0}
         step="0.1"
@@ -667,5 +670,80 @@
     text-decoration: underline;
     text-underline-offset: 2px;
     cursor: pointer;
+  }
+  /* ── Timeline scrubber themes (Profile → Интерфейс) ──
+     The filled part is painted as a themed "trail" sized by --pos; the thumb
+     is a character emoji rendered via an SVG data URI. */
+  input.scrub {
+    -webkit-appearance: none;
+    appearance: none;
+    height: 6px;
+    border-radius: var(--radius-pill);
+    background:
+      linear-gradient(90deg, var(--trail-a, var(--accent)), var(--trail-b, var(--accent))) 0 / var(--pos, 0%) 100% no-repeat,
+      var(--bg-secondary);
+  }
+  input.scrub::-webkit-slider-thumb {
+    -webkit-appearance: none;
+    appearance: none;
+    width: 14px;
+    height: 14px;
+    border-radius: var(--radius-pill);
+    background: var(--accent);
+    border: none;
+    cursor: pointer;
+  }
+  input.scrub::-moz-range-thumb {
+    width: 14px;
+    height: 14px;
+    border-radius: var(--radius-pill);
+    background: var(--accent);
+    border: none;
+    cursor: pointer;
+  }
+  input.scrub::-moz-range-progress {
+    background: transparent; /* the gradient layer already paints the fill */
+  }
+  /* 🦆 пруд: сине-зелёный шлейф */
+  input.scrub-duck {
+    --trail-a: #0d9488;
+    --trail-b: #38bdf8;
+  }
+  input.scrub-duck::-webkit-slider-thumb,
+  input.scrub-duck::-moz-range-thumb {
+    width: 24px;
+    height: 24px;
+    background: transparent
+      url('data:image/svg+xml;utf8,<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24"><text y="19" font-size="18">🦆</text></svg>')
+      center / contain no-repeat;
+    border-radius: 0;
+  }
+  /* 🚀 ракета: красно-белый шлейф */
+  input.scrub-rocket {
+    --trail-a: #ef4444;
+    --trail-b: #fafafa;
+  }
+  input.scrub-rocket::-webkit-slider-thumb,
+  input.scrub-rocket::-moz-range-thumb {
+    width: 24px;
+    height: 24px;
+    background: transparent
+      url('data:image/svg+xml;utf8,<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24"><text y="19" font-size="18">🚀</text></svg>')
+      center / contain no-repeat;
+    border-radius: 0;
+  }
+  /* ☄️ комета: золотой шлейф */
+  input.scrub-comet {
+    --trail-a: #f59e0b;
+    --trail-b: #fde68a;
+  }
+  input.scrub-comet::-webkit-slider-thumb,
+  input.scrub-comet::-moz-range-thumb {
+    width: 24px;
+    height: 24px;
+    background: transparent
+      url('data:image/svg+xml;utf8,<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24"><text y="19" font-size="18">☄️</text></svg>')
+      center / contain no-repeat;
+    border-radius: 0;
   }
 </style>

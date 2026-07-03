@@ -1,6 +1,7 @@
 <script lang="ts">
   import { onMount } from 'svelte';
   import { user, logout, bootstrap, avatarVersion } from '../stores/auth';
+  import { scrubTheme, setScrubTheme, type ScrubTheme } from '../stores/scrub';
   import { theme, setTheme, type Theme } from '../stores/theme';
   import { api } from '../api/client';
   import Avatar from '../lib/Avatar.svelte';
@@ -83,6 +84,10 @@
     await api.del('/users/me/lastfm/session');
     await loadLastfm();
   }
+  function onScrubTheme(e: Event) {
+    setScrubTheme((e.target as HTMLSelectElement).value as ScrubTheme);
+  }
+
   onMount(loadLastfm);
 </script>
 
@@ -124,6 +129,15 @@
           <option value="light">Светлая</option>
           <option value="dark">Тёмная</option>
           <option value="system">Как в системе</option>
+        </select>
+      </label>
+      <label>
+        <span class="lbl">Бегунок таймлайна</span>
+        <select value={$scrubTheme} on:change={onScrubTheme}>
+          <option value="classic">Классический</option>
+          <option value="duck">🦆 Уточка — пруд за ней</option>
+          <option value="rocket">🚀 Ракета — красно-белый шлейф</option>
+          <option value="comet">☄️ Комета — золотой шлейф</option>
         </select>
       </label>
     </div>
@@ -265,6 +279,20 @@
     font-size: var(--fs-base);
     margin: 0 0 var(--space-4);
     color: var(--text-primary);
+  }
+  /* Section icon sits in a soft accent chip — the options read as tidy blocks. */
+  .sheet h2 :global(svg) {
+    box-sizing: content-box;
+    padding: 6px;
+    border-radius: var(--radius-sm);
+    background: color-mix(in srgb, var(--accent) 14%, transparent);
+    color: var(--accent);
+  }
+  .sheet section {
+    transition: background 0.15s ease;
+  }
+  .sheet section:hover {
+    background: color-mix(in srgb, var(--accent) 3%, transparent);
   }
   .grid2 {
     display: grid;
