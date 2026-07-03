@@ -135,7 +135,7 @@
   /* 7+ items: cap at ~6.5 rows — the half-visible row is itself the "there's
      more" affordance — and hide the scrollbar; fades below carry the hint. */
   .items.scrolly {
-    max-height: calc(2.3rem * 6.5);
+    max-height: 15.5rem;
     overflow-y: auto;
     scrollbar-width: none;
   }
