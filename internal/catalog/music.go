@@ -649,29 +649,71 @@ func (s *Store) getGenre(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	// Both lists are CAPPED: a big genre («Рок») holds hundreds of albums and
+	// thousands of tracks, and the old single response shipped it all. Albums
+	// preview links to the filtered Albums page; tracks page in via
+	// /genres/{id}/tracks (endless scroll on the client).
+	var albumsTotal int
+	_ = s.pool.QueryRow(ctx,
+		`SELECT count(*) FROM albums al WHERE al.genre_id = $1`+catalogAlbumFilter, id).Scan(&albumsTotal)
 	albRows, err := s.pool.Query(ctx, `
 		SELECT al.id, al.title, al.artist_id, ar.name, al.year, al.genre_id, al.cover_path, al.description, al.created_at,
 			(SELECT COALESCE(json_agg(json_build_object('id', ar3.id, 'name', ar3.name) ORDER BY aa.position), '[]') FROM album_artists aa JOIN artists ar3 ON ar3.id = aa.artist_id WHERE aa.album_id = al.id)
 		FROM albums al LEFT JOIN artists ar ON ar.id = al.artist_id
-		WHERE al.genre_id = $1`+catalogAlbumFilter+` ORDER BY ar.name NULLS LAST, al.year NULLS LAST, al.title`, id)
+		WHERE al.genre_id = $1`+catalogAlbumFilter+` ORDER BY ar.name NULLS LAST, al.year NULLS LAST, al.title LIMIT 24`, id)
 	var albums []Album
 	if err == nil {
 		albums, _ = scanAlbums(albRows)
 		albRows.Close()
 	}
 
-	trkRows, err := s.pool.Query(ctx, trackSelect+`
+	tracks, tracksTotal, _ := s.tracksByGenre(ctx, id, userID(r), 100, 0)
+
+	writeJSON(w, http.StatusOK, map[string]interface{}{
+		"genre": g, "albums": albums, "albums_total": albumsTotal,
+		"tracks": tracks, "tracks_total": tracksTotal,
+	})
+}
+
+// genreTracks serves further pages of a genre's track list (endless scroll).
+func (s *Store) genreTracks(w http.ResponseWriter, r *http.Request) {
+	id := chi.URLParam(r, "id")
+	limit := atoiOr(r.URL.Query().Get("limit"), 100)
+	if limit < 1 || limit > 500 {
+		limit = 100
+	}
+	offset := atoiOr(r.URL.Query().Get("offset"), 0)
+	if offset < 0 {
+		offset = 0
+	}
+	tracks, total, err := s.tracksByGenre(r.Context(), id, userID(r), limit, offset)
+	if err != nil {
+		writeErr(w, http.StatusInternalServerError, "db_error", err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]interface{}{"data": tracks, "total": total})
+}
+
+func (s *Store) tracksByGenre(ctx context.Context, genreID, uid string, limit, offset int) ([]Track, int, error) {
+	var total int
+	if err := s.pool.QueryRow(ctx, `
+		SELECT count(*) FROM tracks t
+		WHERE t.deleted_at IS NULL AND t.section_id IS NULL AND t.genre_id = $1
+		  AND NOT EXISTS (SELECT 1 FROM dislikes d WHERE d.track_id = t.id AND d.user_id = $2)`,
+		genreID, uid).Scan(&total); err != nil {
+		return nil, 0, err
+	}
+	rows, err := s.pool.Query(ctx, trackSelect+`
 		WHERE t.deleted_at IS NULL AND t.section_id IS NULL AND t.genre_id = $1
 		  AND NOT EXISTS (SELECT 1 FROM dislikes d WHERE d.track_id = t.id AND d.user_id = $2)
-		ORDER BY ar.name NULLS LAST, al.title NULLS LAST, t.disc_no NULLS FIRST, t.track_no NULLS FIRST, t.title`,
-		id, userID(r))
-	var tracks []Track
-	if err == nil {
-		tracks, _ = scanTracks(trkRows)
-		trkRows.Close()
+		ORDER BY ar.name NULLS LAST, al.title NULLS LAST, t.disc_no NULLS FIRST, t.track_no NULLS FIRST, t.title
+		LIMIT $3 OFFSET $4`, genreID, uid, limit, offset)
+	if err != nil {
+		return nil, 0, err
 	}
-
-	writeJSON(w, http.StatusOK, map[string]interface{}{"genre": g, "albums": albums, "tracks": tracks})
+	defer rows.Close()
+	tracks, err := scanTracks(rows)
+	return tracks, total, err
 }
 
 // ── Scan helpers ───────────────────────────────────────────────────

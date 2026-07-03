@@ -1,5 +1,6 @@
 <script lang="ts">
   import { onMount } from 'svelte';
+  import { querystring } from 'svelte-spa-router';
   import { api } from '../api/client';
   import { totalKeeper } from '../lib/pagedList';
   import type { ListResponse, Album, Genre } from '../api/types';
@@ -84,6 +85,9 @@
     window.scrollTo(0, 0);
   }
   onMount(async () => {
+    // Deep link from a genre page: #/music/albums?genre_id=…
+    const g = new URLSearchParams($querystring).get('genre_id');
+    if (g) genre = g;
     try {
       const f = await api.get<{ genres: Genre[]; years: number[] }>('/catalog/facets');
       genres = f.genres ?? [];

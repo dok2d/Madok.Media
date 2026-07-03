@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { onMount } from 'svelte';
   import { push } from 'svelte-spa-router';
   import { api } from '../api/client';
   import type { Album, Track } from '../api/types';
@@ -13,7 +14,11 @@
 
   let genre: { id: string; name: string } | null = null;
   let albums: Album[] = [];
+  let albumsTotal = 0;
   let tracks: Track[] = [];
+  let tracksTotal = 0;
+  let moreLoading = false;
+  let sentinel: HTMLElement;
   let error = '';
   $: isAdmin = $user?.role === 'admin';
 
@@ -40,17 +45,48 @@
   async function load(id: string) {
     error = '';
     try {
-      const res = await api.get<{ genre: typeof genre; albums: Album[]; tracks: Track[] }>(
-        '/genres/' + id,
-      );
+      const res = await api.get<{
+        genre: typeof genre;
+        albums: Album[];
+        albums_total: number;
+        tracks: Track[];
+        tracks_total: number;
+      }>('/genres/' + id);
       if (id !== loadedId) return;
       genre = res.genre;
       albums = res.albums ?? [];
+      albumsTotal = res.albums_total ?? albums.length;
       tracks = res.tracks ?? [];
+      tracksTotal = res.tracks_total ?? tracks.length;
     } catch (e) {
       error = (e as Error).message;
     }
   }
+
+  // Endless scroll: pull the next 100 tracks when the list bottom shows up.
+  async function loadMore(id: string) {
+    if (moreLoading || tracks.length >= tracksTotal) return;
+    moreLoading = true;
+    try {
+      const r = await api.get<{ data: Track[]; total: number }>(`/genres/${id}/tracks`, {
+        offset: tracks.length,
+      });
+      if (id !== loadedId) return;
+      tracks = [...tracks, ...(r.data ?? [])];
+      tracksTotal = r.total ?? tracksTotal;
+    } catch (e) {
+      error = (e as Error).message;
+    } finally {
+      moreLoading = false;
+    }
+  }
+  onMount(() => {
+    const io = new IntersectionObserver((entries) => {
+      if (entries.some((e) => e.isIntersecting) && loadedId) void loadMore(loadedId);
+    });
+    io.observe(sentinel);
+    return () => io.disconnect();
+  });
 </script>
 
 {#if error}<p class="err">{error}</p>{/if}
@@ -68,7 +104,12 @@
   </div>
 
   {#if albums.length}
-    <h2>Альбомы</h2>
+    <h2>
+      Альбомы
+      {#if albumsTotal > albums.length}
+        <a class="alllink" href={'#/music/albums?genre_id=' + genre.id}>Все альбомы ({albumsTotal}) →</a>
+      {/if}
+    </h2>
     <div class="grid">
       {#each albums as a (a.id)}
         <AlbumCard id={a.id} title={a.title} artistId={a.artist_id} artistName={a.artist_name} artists={a.artists} year={a.year} />
@@ -77,10 +118,12 @@
   {/if}
 
   {#if tracks.length}
-    <h2>Треки</h2>
+    <h2>Треки {#if tracksTotal > tracks.length}<span class="tcount muted">{tracks.length} из {tracksTotal}</span>{/if}</h2>
     <TrackList {tracks} />
+    {#if moreLoading}<p class="muted">Загрузка…</p>{/if}
   {/if}
 {/if}
+<div bind:this={sentinel} class="sentinel" aria-hidden="true"></div>
 
 <style>
   .danger {
@@ -98,5 +141,21 @@
     display: grid;
     grid-template-columns: repeat(auto-fill, minmax(180px, 1fr));
     gap: 1rem;
+  }
+  .alllink {
+    font-size: var(--fs-sm);
+    font-weight: 400;
+    margin-left: var(--space-3);
+    color: var(--text-secondary);
+  }
+  .alllink:hover {
+    color: var(--accent);
+  }
+  .tcount {
+    font-size: var(--fs-sm);
+    font-weight: 400;
+  }
+  .sentinel {
+    height: 1px;
   }
 </style>
