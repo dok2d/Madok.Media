@@ -225,6 +225,13 @@ select {
     border-color 0.15s ease,
     box-shadow 0.15s ease;
 }
+/* Native sliders (volume, EQ, crossfade, year filters…) follow the accent —
+   including seasonal overrides. Without accent-color they render in the
+   browser's default blue and ignore theme changes entirely. */
+input[type='range'] {
+  accent-color: var(--accent);
+}
+
 input:focus,
 select:focus {
   border-color: var(--accent);
