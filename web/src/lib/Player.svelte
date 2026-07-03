@@ -84,8 +84,11 @@
     scrubDrag = null;
     engine.seek(Number((e.target as HTMLInputElement).value));
   }
-  $: scrubPos = $player.duration
-    ? Math.min(100, ((scrubDrag ?? $player.position) / $player.duration) * 100)
+  // Unitless fraction, not a %: the CSS maps it onto the THUMB-CENTER track
+  // (halfThumb + (100% − thumb) × f) — a plain percentage width diverged from
+  // the thumb by ±halfThumb, growing along the track.
+  $: scrubFrac = $player.duration
+    ? Math.min(1, (scrubDrag ?? $player.position) / $player.duration)
     : 0;
   function onVolume(e: Event) {
     engine.setVolume(Number((e.target as HTMLInputElement).value));
@@ -312,7 +315,7 @@
       <input
         type="range"
         class={'scrub scrub-' + $scrubTheme}
-        style={`--pos:${scrubPos}%`}
+        style={`--posf:${scrubFrac}`}
         min="0"
         max={$player.duration || 0}
         step="0.1"
@@ -683,32 +686,34 @@
     cursor: pointer;
   }
   /* ── Timeline scrubber themes (Profile → Интерфейс) ──
-     The filled part is a themed "trail" sized by --pos; thumbs are
-     self-contained SVG drawings (identical on every device, facing the
-     direction of travel — emoji glyphs faced left and rendered unpredictably
-     across platforms). */
+     The trail length is computed to end exactly under the THUMB CENTER:
+     halfThumb + (100% − thumb) × fraction. A naive percentage width lagged
+     the thumb by up to half its size, growing along the track. Thumbs are
+     self-contained SVG drawings (consistent everywhere, facing travel). */
   input.scrub {
+    --thumb: 14px;
     -webkit-appearance: none;
     appearance: none;
     height: 6px;
     border-radius: var(--radius-pill);
     background:
-      linear-gradient(90deg, var(--trail-a, var(--accent)), var(--trail-b, var(--accent))) 0 / var(--pos, 0%) 100% no-repeat,
+      linear-gradient(90deg, var(--trail-a, var(--accent)), var(--trail-b, var(--accent)))
+        0 / calc(var(--thumb) / 2 + (100% - var(--thumb)) * var(--posf, 0)) 100% no-repeat,
       var(--bg-secondary);
   }
   input.scrub::-webkit-slider-thumb {
     -webkit-appearance: none;
     appearance: none;
-    width: 14px;
-    height: 14px;
+    width: var(--thumb);
+    height: var(--thumb);
     border-radius: var(--radius-pill);
     background: var(--accent);
     border: none;
     cursor: pointer;
   }
   input.scrub::-moz-range-thumb {
-    width: 14px;
-    height: 14px;
+    width: var(--thumb);
+    height: var(--thumb);
     border-radius: var(--radius-pill);
     background: var(--accent);
     border: none;
@@ -719,38 +724,35 @@
   }
   /* Уточка: сине-зелёный «пруд» позади */
   input.scrub-duck {
+    --thumb: 26px;
     --trail-a: #0d9488;
     --trail-b: #38bdf8;
   }
   input.scrub-duck::-webkit-slider-thumb,
   input.scrub-duck::-moz-range-thumb {
-    width: 24px;
-    height: 24px;
-    background: transparent url('data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20viewBox%3D%220%200%2024%2024%22%3E%3Cellipse%20cx%3D%2210%22%20cy%3D%2215.5%22%20rx%3D%228%22%20ry%3D%225.5%22%20fill%3D%22%23fbbf24%22%2F%3E%3Cpath%20d%3D%22M3.5%2014.5%20Q7%2012.5%209.5%2014.5%20Q7%2017%203.5%2015.8%20Z%22%20fill%3D%22%23f59e0b%22%2F%3E%3Ccircle%20cx%3D%2215.5%22%20cy%3D%229%22%20r%3D%224.6%22%20fill%3D%22%23fcd34d%22%2F%3E%3Cpolygon%20points%3D%2219.6%2C7.8%2024%2C9.4%2019.6%2C10.8%22%20fill%3D%22%23f97316%22%2F%3E%3Ccircle%20cx%3D%2217%22%20cy%3D%228%22%20r%3D%221%22%20fill%3D%22%231f2937%22%2F%3E%3C%2Fsvg%3E') center / contain no-repeat;
+    background: transparent url('data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20viewBox%3D%220%200%2024%2024%22%3E%3Cellipse%20cx%3D%2210%22%20cy%3D%2213%22%20rx%3D%228%22%20ry%3D%225.5%22%20fill%3D%22%23fbbf24%22%2F%3E%3Cpath%20d%3D%22M3.5%2012%20Q7%2010%209.5%2012%20Q7%2014.5%203.5%2013.3%20Z%22%20fill%3D%22%23f59e0b%22%2F%3E%3Ccircle%20cx%3D%2215.5%22%20cy%3D%226.5%22%20r%3D%224.6%22%20fill%3D%22%23fcd34d%22%2F%3E%3Cpolygon%20points%3D%2219.6%2C5.3%2024%2C6.9%2019.6%2C8.3%22%20fill%3D%22%23f97316%22%2F%3E%3Ccircle%20cx%3D%2217%22%20cy%3D%225.5%22%20r%3D%221%22%20fill%3D%22%231f2937%22%2F%3E%3C%2Fsvg%3E') center / contain no-repeat;
     border-radius: 0;
   }
   /* Ракета: красно-белый шлейф */
   input.scrub-rocket {
+    --thumb: 30px;
     --trail-a: #ef4444;
     --trail-b: #fafafa;
   }
   input.scrub-rocket::-webkit-slider-thumb,
   input.scrub-rocket::-moz-range-thumb {
-    width: 24px;
-    height: 24px;
-    background: transparent url('data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20viewBox%3D%220%200%2024%2024%22%3E%3Cpolygon%20points%3D%224.5%2C11%200.5%2C12%204.5%2C13%22%20fill%3D%22%23f59e0b%22%2F%3E%3Cpolygon%20points%3D%226%2C9.5%203%2C6.5%206%2C12%22%20fill%3D%22%23ef4444%22%2F%3E%3Cpolygon%20points%3D%226%2C14.5%203%2C17.5%206%2C12%22%20fill%3D%22%23ef4444%22%2F%3E%3Crect%20x%3D%225%22%20y%3D%229%22%20width%3D%2211%22%20height%3D%226%22%20rx%3D%223%22%20fill%3D%22%23e5e7eb%22%2F%3E%3Cpolygon%20points%3D%2215%2C9%2022%2C12%2015%2C15%22%20fill%3D%22%23ef4444%22%2F%3E%3Ccircle%20cx%3D%2210.5%22%20cy%3D%2212%22%20r%3D%221.9%22%20fill%3D%22%2360a5fa%22%2F%3E%3C%2Fsvg%3E') center / contain no-repeat;
+    background: transparent url('data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20viewBox%3D%220%200%2024%2024%22%3E%3Cpolygon%20points%3D%224%2C10.5%20-0.5%2C12%204%2C13.5%22%20fill%3D%22%23f59e0b%22%2F%3E%3Cpolygon%20points%3D%226.5%2C8%202.5%2C4%206.5%2C12%22%20fill%3D%22%23ef4444%22%2F%3E%3Cpolygon%20points%3D%226.5%2C16%202.5%2C20%206.5%2C12%22%20fill%3D%22%23ef4444%22%2F%3E%3Crect%20x%3D%224.5%22%20y%3D%227.5%22%20width%3D%2213%22%20height%3D%229%22%20rx%3D%224.5%22%20fill%3D%22%23e5e7eb%22%2F%3E%3Cpolygon%20points%3D%2216%2C7.5%2024%2C12%2016%2C16.5%22%20fill%3D%22%23ef4444%22%2F%3E%3Ccircle%20cx%3D%2210.5%22%20cy%3D%2212%22%20r%3D%222.6%22%20fill%3D%22%2360a5fa%22%2F%3E%3C%2Fsvg%3E') center / contain no-repeat;
     border-radius: 0;
   }
   /* Комета: золотой шлейф */
   input.scrub-comet {
+    --thumb: 30px;
     --trail-a: #f59e0b;
     --trail-b: #fde68a;
   }
   input.scrub-comet::-webkit-slider-thumb,
   input.scrub-comet::-moz-range-thumb {
-    width: 24px;
-    height: 24px;
-    background: transparent url('data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20viewBox%3D%220%200%2024%2024%22%3E%3Cpath%20d%3D%22M13%208.5%20Q5%205.5%200.5%204.5%20Q7%2010%2012.5%2011.2%20Q5%2012%201%2019%20Q8%2015.5%2013%2015%20Z%22%20fill%3D%22%23fde68a%22%20opacity%3D%220.85%22%2F%3E%3Ccircle%20cx%3D%2217%22%20cy%3D%2212%22%20r%3D%225.2%22%20fill%3D%22%23fbbf24%22%2F%3E%3Ccircle%20cx%3D%2215.5%22%20cy%3D%2210.5%22%20r%3D%221.6%22%20fill%3D%22%23fef3c7%22%2F%3E%3C%2Fsvg%3E') center / contain no-repeat;
+    background: transparent url('data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20viewBox%3D%220%200%2024%2024%22%3E%3Cpath%20d%3D%22M12.5%206.5%20Q4%203%20-0.5%202%20Q6.5%209%2011.8%2010.6%20Q3.5%2012%200%2022%20Q7.5%2016.5%2012.5%2016.8%20Z%22%20fill%3D%22%23fde68a%22%20opacity%3D%220.9%22%2F%3E%3Ccircle%20cx%3D%2216.5%22%20cy%3D%2212%22%20r%3D%227%22%20fill%3D%22%23fbbf24%22%2F%3E%3Ccircle%20cx%3D%2214.3%22%20cy%3D%229.8%22%20r%3D%222.2%22%20fill%3D%22%23fef3c7%22%2F%3E%3C%2Fsvg%3E') center / contain no-repeat;
     border-radius: 0;
   }
 </style>

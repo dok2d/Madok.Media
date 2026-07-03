@@ -656,11 +656,21 @@ func (s *Store) getGenre(w http.ResponseWriter, r *http.Request) {
 	var albumsTotal int
 	_ = s.pool.QueryRow(ctx,
 		`SELECT count(*) FROM albums al WHERE al.genre_id = $1`+catalogAlbumFilter, id).Scan(&albumsTotal)
+	// Albums preview ranked by server-wide popularity (plays of the album's
+	// tracks across ALL users) — alphabetic order made the genre title page
+	// look like «дискография группы на букву A».
 	albRows, err := s.pool.Query(ctx, `
 		SELECT al.id, al.title, al.artist_id, ar.name, al.year, al.genre_id, al.cover_path, al.description, al.created_at,
 			(SELECT COALESCE(json_agg(json_build_object('id', ar3.id, 'name', ar3.name) ORDER BY aa.position), '[]') FROM album_artists aa JOIN artists ar3 ON ar3.id = aa.artist_id WHERE aa.album_id = al.id)
 		FROM albums al LEFT JOIN artists ar ON ar.id = al.artist_id
-		WHERE al.genre_id = $1`+catalogAlbumFilter+` ORDER BY ar.name NULLS LAST, al.year NULLS LAST, al.title LIMIT 24`, id)
+		LEFT JOIN (
+			SELECT t.album_id, count(*) AS plays
+			FROM listening_events le JOIN tracks t ON t.id = le.track_id
+			WHERE t.genre_id = $1 AND t.album_id IS NOT NULL
+			GROUP BY t.album_id
+		) pc ON pc.album_id = al.id
+		WHERE al.genre_id = $1`+catalogAlbumFilter+`
+		ORDER BY COALESCE(pc.plays, 0) DESC, al.year DESC NULLS LAST, al.title LIMIT 24`, id)
 	var albums []Album
 	if err == nil {
 		albums, _ = scanAlbums(albRows)
@@ -703,10 +713,18 @@ func (s *Store) tracksByGenre(ctx context.Context, genreID, uid string, limit, o
 		genreID, uid).Scan(&total); err != nil {
 		return nil, 0, err
 	}
+	// Most-played first (all users), never-played tail keeps a stable
+	// album-oriented order.
 	rows, err := s.pool.Query(ctx, trackSelect+`
+		LEFT JOIN (
+			SELECT le.track_id, count(*) AS plays FROM listening_events le
+			JOIN tracks tt ON tt.id = le.track_id AND tt.genre_id = $1
+			GROUP BY le.track_id
+		) pc ON pc.track_id = t.id
 		WHERE t.deleted_at IS NULL AND t.section_id IS NULL AND t.genre_id = $1
 		  AND NOT EXISTS (SELECT 1 FROM dislikes d WHERE d.track_id = t.id AND d.user_id = $2)
-		ORDER BY ar.name NULLS LAST, al.title NULLS LAST, t.disc_no NULLS FIRST, t.track_no NULLS FIRST, t.title
+		ORDER BY COALESCE(pc.plays, 0) DESC,
+			ar.name NULLS LAST, al.title NULLS LAST, t.disc_no NULLS FIRST, t.track_no NULLS FIRST, t.title
 		LIMIT $3 OFFSET $4`, genreID, uid, limit, offset)
 	if err != nil {
 		return nil, 0, err
