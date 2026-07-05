@@ -51,7 +51,11 @@
       ? Math.floor(Math.random() * presetKeys.length)
       : (presetIdx + 1) % presetKeys.length;
     const key = presetKeys[presetIdx];
-    void visualizer.loadPreset(presets[key], BLEND_SECONDS); // v3: async (WASM compile)
+    visualizer.loadPreset(presets[key], BLEND_SECONDS).catch((e: Error) => {
+      // v3 compiles presets to WASM; surface failures (e.g. CSP without
+      // 'wasm-unsafe-eval') instead of silently not switching.
+      error = 'Пресет не загрузился: ' + e.message;
+    });
     flashName(key);
   }
 

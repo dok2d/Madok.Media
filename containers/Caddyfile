@@ -16,12 +16,11 @@
 		# load in the <audio> element without needing a CORP header from the station.
 		Cross-Origin-Embedder-Policy credentialless
 		Cross-Origin-Resource-Policy same-origin
-		# Content Security Policy (stage 07 §9): all scripts are bundled/self-hosted
-		# (Swagger UI assets are served same-origin), so no external script sources.
-		# media-src also allows external http(s) origins so user-added internet
-		# radio streams can play in the <audio> element (browsers still block
-		# http media on an https page via mixed-content rules).
-		Content-Security-Policy      "default-src 'self'; img-src 'self' data: blob:; media-src 'self' blob: https: http:; style-src 'self' 'unsafe-inline'; script-src 'self' 'wasm-unsafe-eval'; connect-src 'self'; worker-src 'self' blob:; object-src 'none'; base-uri 'self'; frame-ancestors 'none'"
+		# Content-Security-Policy is sent by the APP ONLY (internal/middleware/
+		# secure.go). It used to be duplicated here too — browsers enforce the
+		# INTERSECTION of multiple CSP headers, so any drift between the two
+		# copies silently broke features (a stale proxy blocked Butterchurn's
+		# WASM even after the app shipped the new policy). Single source of truth.
 	}
 }
 
