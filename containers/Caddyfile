@@ -21,7 +21,7 @@
 		# media-src also allows external http(s) origins so user-added internet
 		# radio streams can play in the <audio> element (browsers still block
 		# http media on an https page via mixed-content rules).
-		Content-Security-Policy      "default-src 'self'; img-src 'self' data: blob:; media-src 'self' blob: https: http:; style-src 'self' 'unsafe-inline'; script-src 'self'; connect-src 'self'; worker-src 'self' blob:; object-src 'none'; base-uri 'self'; frame-ancestors 'none'"
+		Content-Security-Policy      "default-src 'self'; img-src 'self' data: blob:; media-src 'self' blob: https: http:; style-src 'self' 'unsafe-inline'; script-src 'self' 'wasm-unsafe-eval'; connect-src 'self'; worker-src 'self' blob:; object-src 'none'; base-uri 'self'; frame-ancestors 'none'"
 	}
 }
 

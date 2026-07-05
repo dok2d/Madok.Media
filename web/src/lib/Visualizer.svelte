@@ -27,7 +27,7 @@
 
   let visualizer: {
     connectAudio(n: AudioNode): void;
-    loadPreset(p: unknown, blend: number): void;
+    loadPreset(p: unknown, blend: number): Promise<void>;
     setRendererSize(w: number, h: number): void;
     render(): void;
   } | null = null;
@@ -51,7 +51,7 @@
       ? Math.floor(Math.random() * presetKeys.length)
       : (presetIdx + 1) % presetKeys.length;
     const key = presetKeys[presetIdx];
-    visualizer.loadPreset(presets[key], BLEND_SECONDS);
+    void visualizer.loadPreset(presets[key], BLEND_SECONDS); // v3: async (WASM compile)
     flashName(key);
   }
 
@@ -77,7 +77,9 @@
           import('butterchurn-presets'),
         ]);
         if (!alive) return;
-        presets = presetPack.getPresets();
+        // v3 exports the record directly; keep the v2 .getPresets() fallback.
+        const maybe = presetPack as unknown as { getPresets?: () => Record<string, unknown> };
+        presets = typeof maybe.getPresets === 'function' ? maybe.getPresets() : presetPack;
         presetKeys = Object.keys(presets);
         visualizer = butterchurn.createVisualizer(tap.ctx, canvas, {
           width: window.innerWidth,
