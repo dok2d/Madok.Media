@@ -7,7 +7,6 @@
   import Icon from '../lib/Icon.svelte';
   import ArtistLinks from '../lib/ArtistLinks.svelte';
   import { fmtDurationBlank } from '../lib/format';
-  import { confirmModal } from '../lib/modal';
 
   interface Entry {
     started_at: string;
@@ -78,15 +77,9 @@
   }, []);
 
   // Erases ALL plays of the track — an accidental background listen otherwise
-  // keeps feeding the taste profile (wave, top genres, most played).
+  // keeps feeding the taste profile (wave, top genres, most played). No
+  // confirmation by request: the action is quick-repair by nature.
   async function removeFromHistory(e: Entry) {
-    if (
-      !(await confirmModal(
-        `Удалить «${e.title}» из истории? Сотрутся ВСЕ его прослушивания — рекомендации и волна перестанут его учитывать.`,
-        { ok: 'Удалить', danger: true },
-      ))
-    )
-      return;
     await api.del(`/users/me/history/tracks/${e.track_id}`);
     entries = entries.filter((x) => x.track_id !== e.track_id);
   }
