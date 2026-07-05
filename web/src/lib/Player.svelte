@@ -12,6 +12,7 @@
   import Menu from './Menu.svelte';
   import Icon from './Icon.svelte';
   import Modal from './Modal.svelte';
+  import Visualizer from './Visualizer.svelte';
   import { api } from '../api/client';
   import { promptModal, confirmModal } from './modal';
 
@@ -37,6 +38,7 @@
       lyricsLoading = false;
     }
   }
+  let showVis = false; // MilkDrop-style fullscreen visualizer (album-art click)
   let showOrder = false; // play-order popover
   let showSleep = false; // sleep-timer popover
 
@@ -238,11 +240,18 @@
   {:else}
   <div class="meta">
     {#if track}
-      {#if coverSrc && !coverErr}
-        <img class="cover" src={coverSrc} alt="" on:error={() => (coverErr = true)} />
-      {:else}
-        <span class="cover ph"><Icon name={$player.radio ? 'radio' : 'music'} size={22} /></span>
-      {/if}
+      <button
+        class="covbtn"
+        title={$player.radio ? '' : 'Визуализация (MilkDrop)'}
+        disabled={!!$player.radio}
+        on:click={() => ($player.radio ? null : (showVis = true))}
+      >
+        {#if coverSrc && !coverErr}
+          <img class="cover" src={coverSrc} alt="" on:error={() => (coverErr = true)} />
+        {:else}
+          <span class="cover ph"><Icon name={$player.radio ? 'radio' : 'music'} size={22} /></span>
+        {/if}
+      </button>
       <div class="names">
         {#if track.album_id}
           <a class="title" href={`#/music/albums/${track.album_id}?track=${track.id}`}>{track.title}</a>
@@ -417,6 +426,10 @@
   {/if}
   {/if}
 </footer>
+
+{#if showVis}
+  <Visualizer on:close={() => (showVis = false)} />
+{/if}
 
 {#if showLyrics}
   <Modal title={`Текст — ${track?.title ?? ''}`} width="560px" on:close={() => (showLyrics = false)}>
@@ -792,5 +805,19 @@
   input.scrub-comet::-moz-range-thumb {
     background: transparent url('data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20viewBox%3D%220%200%2024%2024%22%3E%3Cpath%20d%3D%22M17%206.2%20L0%202.5%20Q6.5%2012%200%2021.5%20L17%2017.8%20Z%22%20fill%3D%22%23fde68a%22%2F%3E%3Cpath%20d%3D%22M15%209%20L4%207.2%20Q8%2012%204%2016.8%20L15%2015%20Z%22%20fill%3D%22%23fef3c7%22%20opacity%3D%220.9%22%2F%3E%3Ccircle%20cx%3D%2216.5%22%20cy%3D%2212%22%20r%3D%227%22%20fill%3D%22%23fbbf24%22%2F%3E%3Ccircle%20cx%3D%2214.3%22%20cy%3D%229.8%22%20r%3D%222.2%22%20fill%3D%22%23fef3c7%22%2F%3E%3C%2Fsvg%3E') center / contain no-repeat;
     border-radius: 0;
+  }
+  .covbtn {
+    padding: 0;
+    border: none;
+    background: none;
+    flex: 0 0 auto;
+    border-radius: 4px;
+    cursor: pointer;
+  }
+  .covbtn:disabled {
+    cursor: default;
+  }
+  .covbtn:not(:disabled):hover .cover {
+    filter: brightness(1.15);
   }
 </style>

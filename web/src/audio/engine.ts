@@ -389,6 +389,26 @@ class AudioEngine {
     return this.decks[1 - this.active];
   }
 
+  // ── Visualizer tap ────────────────────────────────────────────────
+  // createVisTap returns a dedicated GainNode fed from the master bus (post-EQ,
+  // post-limiter) for the MilkDrop visualizer to analyse. Null when the Web
+  // Audio graph isn't built yet (nothing played) or in a mirror tab (no local
+  // audio). Callers MUST releaseVisTap() on teardown.
+  createVisTap(): { ctx: AudioContext; node: AudioNode } | null {
+    if (!this.ctx || !this.master) return null;
+    const tap = this.ctx.createGain();
+    this.master.connect(tap);
+    return { ctx: this.ctx, node: tap };
+  }
+  releaseVisTap(node: AudioNode): void {
+    try {
+      this.master?.disconnect(node);
+      node.disconnect();
+    } catch {
+      /* already gone */
+    }
+  }
+
   // ── Public actions ────────────────────────────────────────────────
 
   async playQueue(tracks: Track[], start = 0): Promise<void> {

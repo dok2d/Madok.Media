@@ -25,6 +25,8 @@
     "vitest": "2.1.4"
   },
   "dependencies": {
+    "butterchurn": "^2.6.7",
+    "butterchurn-presets": "^2.4.7",
     "hls.js": "1.5.17",
     "svelte-spa-router": "4.0.1"
   }
