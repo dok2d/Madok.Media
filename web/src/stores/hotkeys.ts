@@ -79,6 +79,27 @@ function isEditable(el: EventTarget | null): boolean {
   return el.closest?.('[role="dialog"]') != null;
 }
 
+// TV remotes deliver transport buttons either as KeyboardEvent.key names
+// ('MediaPlayPause', …) or — on Tizen/webOS — as bare legacy keyCodes with
+// key === 'Unidentified'. Normalize both to the Media* names used below.
+const MEDIA_KEYCODES: Record<number, string> = {
+  415: 'MediaPlay',
+  19: 'MediaPause',
+  10252: 'MediaPlayPause', // Tizen
+  179: 'MediaPlayPause',
+  413: 'MediaStop',
+  417: 'MediaFastForward',
+  412: 'MediaRewind',
+  418: 'MediaTrackNext',
+  419: 'MediaTrackPrevious',
+  176: 'MediaTrackNext',
+  177: 'MediaTrackPrevious',
+};
+function mediaKeyOf(e: KeyboardEvent): string | null {
+  if (e.key && e.key.startsWith('Media')) return e.key;
+  return MEDIA_KEYCODES[e.keyCode] ?? null;
+}
+
 let installed = false;
 
 export function installHotkeys(): void {
@@ -96,10 +117,12 @@ export function installHotkeys(): void {
     // to the physical-key token so letter/punctuation shortcuts work on any
     // keyboard layout.
     const code = codeOf(e);
+    const media = mediaKeyOf(e);
     const ctxHandler =
       handlers[currentContext][key] ||
       handlers.global[key] ||
-      (code ? handlers[currentContext][code] || handlers.global[code] : undefined);
+      (code ? handlers[currentContext][code] || handlers.global[code] : undefined) ||
+      (media ? handlers[currentContext][media] || handlers.global[media] : undefined);
     if (ctxHandler) {
       e.preventDefault();
       ctxHandler(e);

@@ -173,6 +173,24 @@
       register('audio', 'd', () => engine.dislike()),
       register('audio', 's', () => engine.toggleShuffle()),
       register('audio', 'r', () => engine.cycleRepeat()),
+      // TV remote transport buttons (MediaSession covers OS integrations, but
+      // TV browsers deliver these as key events). Registered in BOTH the audio
+      // context and global, so they work from any page; the video player
+      // overrides them in its own context.
+      register('audio', 'MediaPlayPause', () => engine.togglePlay()),
+      register('audio', 'MediaPlay', () => engine.play()),
+      register('audio', 'MediaPause', () => engine.pause()),
+      register('audio', 'MediaStop', () => engine.pause()),
+      register('audio', 'MediaTrackNext', () => engine.next()),
+      register('audio', 'MediaTrackPrevious', () => engine.previous()),
+      register('audio', 'MediaFastForward', () => engine.seekBy(10)),
+      register('audio', 'MediaRewind', () => engine.seekBy(-10)),
+      register('global', 'MediaPlayPause', () => engine.togglePlay()),
+      register('global', 'MediaPlay', () => engine.play()),
+      register('global', 'MediaPause', () => engine.pause()),
+      register('global', 'MediaStop', () => engine.pause()),
+      register('global', 'MediaTrackNext', () => engine.next()),
+      register('global', 'MediaTrackPrevious', () => engine.previous()),
     ];
     return () => {
       offs.forEach((off) => off());

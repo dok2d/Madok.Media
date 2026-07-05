@@ -447,6 +447,17 @@
       register('video', 'Shift+>', () => cycleSpeed(1)),
       register('video', 'Shift+N', goNext),
       register('video', 'Shift+P', goPrev),
+      // TV remote transport buttons.
+      register('video', 'MediaPlayPause', togglePlay),
+      register('video', 'MediaPlay', () => {
+        if (video.paused) void video.play();
+      }),
+      register('video', 'MediaPause', () => video.pause()),
+      register('video', 'MediaStop', () => video.pause()),
+      register('video', 'MediaFastForward', () => seekBy(10)),
+      register('video', 'MediaRewind', () => seekBy(-10)),
+      register('video', 'MediaTrackNext', goNext),
+      register('video', 'MediaTrackPrevious', goPrev),
       // Chapters keep Shift+Arrows (not a YouTube key, but useful when present).
       register('video', 'Shift+ArrowRight', nextChapter),
       register('video', 'Shift+ArrowLeft', prevChapter),
