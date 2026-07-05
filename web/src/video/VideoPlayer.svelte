@@ -321,9 +321,18 @@
   async function seekAbsolute(target: number) {
     target = Math.max(0, Math.min(target, absDur || target));
     const local = target - timeOffset;
-    // In HLS the playlist is packaged on the fly: if the target isn't within the
-    // available window, re-package from there (ffmpeg -ss) so any point is seekable.
-    if (mode === 'hls' && (local < 0 || local > video.duration + 0.5)) {
+    // In HLS the playlist is packaged on the fly: if the target isn't within
+    // the available window, re-package from there (ffmpeg -ss) so any point is
+    // seekable. The window END must come from `seekable`, not `duration`:
+    // native HLS players (TVs) treat a growing EVENT playlist as ~live and
+    // report duration = Infinity — the old duration check never fired, the
+    // element silently CLAMPED the seek to the transcode frontier, and clicks
+    // landed «между текущей позицией и курсором».
+    const dur = isFinite(video.duration) ? video.duration : 0;
+    const seekEnd =
+      video.seekable && video.seekable.length ? video.seekable.end(video.seekable.length - 1) : dur;
+    const windowEnd = Math.max(dur, seekEnd);
+    if (mode === 'hls' && (local < 0 || local > windowEnd + 0.5)) {
       timeOffset = Math.floor(target);
       playOnLoad = !video.paused;
       await attachSource();
