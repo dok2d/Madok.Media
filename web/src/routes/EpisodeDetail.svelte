@@ -97,6 +97,7 @@
   <VideoPlayer
     mediaType="episode"
     mediaId={params.id}
+    {title}
     {audioTracks}
     {langPriority}
     {nextHref}

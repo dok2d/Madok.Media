@@ -98,6 +98,7 @@
   <VideoPlayer
     mediaType="item"
     mediaId={params.id}
+    title={item.title}
     {audioTracks}
     {langPriority}
     {nextHref}

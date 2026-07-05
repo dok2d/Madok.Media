@@ -15,6 +15,7 @@
 
   export let mediaType: 'movie' | 'episode' | 'item';
   export let mediaId: string;
+  export let title = ''; // показывается в фуллскрине вместе с контролами
   export let audioTracks: { index: number; language: string; is_default?: boolean }[] = [];
   export let langPriority: string[] = ['en'];
   // Optional sibling navigation (e.g. next/previous episode in a series).
@@ -417,7 +418,7 @@
   function revealControls() {
     showControls = true;
     clearTimeout(hideTimer);
-    hideTimer = setTimeout(() => (showControls = playing ? false : true), 3000);
+    hideTimer = setTimeout(() => (showControls = playing ? false : true), 5000);
   }
 
 
@@ -569,6 +570,9 @@
     </div>
   {/if}
 
+  {#if showControls && isFullscreen && title}
+    <div class="titlebar">{title}</div>
+  {/if}
   {#if showControls}
     <div class="bar">
       <div
@@ -695,6 +699,22 @@
   }
   video.sub-l::cue {
     font-size: 1.6em;
+  }
+  .titlebar {
+    position: absolute;
+    top: 0;
+    left: 0;
+    right: 0;
+    padding: 0.9rem 1.2rem 2rem;
+    background: linear-gradient(rgba(0, 0, 0, 0.65), transparent);
+    color: #fff;
+    font-size: 1.05rem;
+    font-weight: 600;
+    text-shadow: 0 1px 4px rgba(0, 0, 0, 0.8);
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    pointer-events: none;
   }
   .bar {
     position: absolute;
