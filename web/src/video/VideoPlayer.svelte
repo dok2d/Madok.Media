@@ -415,6 +415,41 @@
     void seekAbsolute(((e.clientX - rect.left) / rect.width) * absDur);
   }
 
+  // fitAvailable measures the EXACT space this element has — from its own top
+  // (whatever crumbs/headers happen to sit above on this page) down to the
+  // audio-player footer — and sizes the box to the largest 16:9 that fits.
+  // A static calc() can't know the per-page content above, hence measuring.
+  function fitAvailable(node: HTMLElement) {
+    const update = () => {
+      if (document.fullscreenElement) {
+        node.style.maxHeight = '';
+        node.style.maxWidth = '';
+        return;
+      }
+      const top = Math.max(0, node.getBoundingClientRect().top);
+      const footer = document.querySelector('footer.player');
+      const limit = footer ? footer.getBoundingClientRect().top : window.innerHeight;
+      const avail = Math.max(180, limit - top - 16);
+      node.style.maxHeight = avail + 'px';
+      node.style.maxWidth = (avail * 16) / 9 + 'px';
+    };
+    const raf = () => requestAnimationFrame(update);
+    raf(); // after first layout
+    const ro = new ResizeObserver(raf);
+    ro.observe(document.body);
+    window.addEventListener('resize', raf);
+    window.addEventListener('scroll', raf, { passive: true });
+    document.addEventListener('fullscreenchange', raf);
+    return {
+      destroy() {
+        ro.disconnect();
+        window.removeEventListener('resize', raf);
+        window.removeEventListener('scroll', raf);
+        document.removeEventListener('fullscreenchange', raf);
+      },
+    };
+  }
+
   function revealControls() {
     showControls = true;
     clearTimeout(hideTimer);
@@ -521,6 +556,7 @@
 <div
   class="vp"
   class:fs={isFullscreen}
+  use:fitAvailable
   bind:this={container}
   on:mousemove={revealControls}
   role="application"
@@ -673,6 +709,7 @@
        so the footer overlapped the picture. Clamp the height to what's
        actually available and cap the width to match, keeping the box as large
        as possible — letterboxed, never hidden. */
+    /* Initial guess before the first JS measurement (fitAvailable refines). */
     max-height: calc(100vh - var(--header-height) - var(--player-height) - 32px);
     max-width: calc((100vh - var(--header-height) - var(--player-height) - 32px) * 16 / 9);
     margin-inline: auto;
