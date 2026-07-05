@@ -664,6 +664,19 @@
     width: 100%;
     aspect-ratio: 16 / 9;
     overflow: hidden;
+    /* Fit the visible content area: on wide screens (TV) a full-width 16:9 box
+       ran taller than the row between the header and the audio-player footer,
+       so the footer overlapped the picture. Clamp the height to what's
+       actually available and cap the width to match, keeping the box as large
+       as possible — letterboxed, never hidden. */
+    max-height: calc(100vh - var(--header-height) - var(--player-height) - 32px);
+    max-width: calc((100vh - var(--header-height) - var(--player-height) - 32px) * 16 / 9);
+    margin-inline: auto;
+  }
+  .vp.fs {
+    max-height: none;
+    max-width: none;
+    margin-inline: 0;
   }
   .vp.fs {
     width: 100vw;
