@@ -284,6 +284,10 @@
     }
     for (const e of edges) e.intra = clusterOf[e.a] === clusterOf[e.b];
 
+    // Half of the rendered label width — text, not circles, is what actually
+    // collides on a map of one-word tags, so the packer spaces by it.
+    const labelHalf = (i: number) => Math.min(64, 3.4 * nodes[i].name.length);
+
     // 2) Rings inside a cluster; returns local positions + bounding radius.
     const ringLayout = (c: { hub: number; sats: number[] }) => {
       const pos = new Map<number, { x: number; y: number }>();
@@ -293,17 +297,21 @@
       let ring = 0;
       while (remaining.length) {
         const rmax = Math.max(...remaining.map((j) => nodes[j].r));
-        const ringR = base + rmax + 18;
-        const cap = Math.max(1, Math.floor((Math.PI * ringR) / (rmax + 12)));
+        const lmax = Math.max(...remaining.map((j) => labelHalf(j)));
+        const ringR = base + rmax + 20;
+        const spacing = Math.max(rmax + 14, lmax);
+        const cap = Math.max(1, Math.floor((Math.PI * ringR) / spacing));
         const take = remaining.splice(0, cap);
         take.forEach((j, k) => {
           const ang = (k / take.length) * 2 * Math.PI + ring * 0.7;
           pos.set(j, { x: Math.cos(ang) * ringR, y: Math.sin(ang) * ringR });
         });
-        base = ringR + rmax;
+        base = ringR + rmax + 14; // label line under the circles
         ring++;
       }
-      return { pos, R: base + 16 };
+      // Bounding radius: rings+labels below, or the hub's own label width —
+      // whichever sticks out further (matters for label-heavy singletons).
+      return { pos, R: Math.max(base + 16, labelHalf(c.hub) * 0.85) };
     };
 
     // 3) Pack cluster circles on an elliptical spiral from the centre out.
@@ -782,14 +790,10 @@
     stroke: var(--accent);
     stroke-width: 2.5;
   }
-  /* Tiny one-off tags: a hundred of them would paint the middle solid with
-     text — their labels appear on hover/selection only. */
+  /* Tiny one-off tags keep their labels (hiding them read as a bug), just
+     in a smaller type; spacing in the packer accounts for label width. */
   .node.tiny text {
-    opacity: 0;
-  }
-  .node.tiny:hover text,
-  .node.tiny.sel text {
-    opacity: 1;
+    font-size: 9px;
   }
   .dim {
     opacity: 0.15;
