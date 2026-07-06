@@ -36,7 +36,10 @@
   let rotate: ReturnType<typeof setInterval> | null = null;
   let presetKeys: string[] = [];
   let presets: Record<string, unknown> = {};
-  let presetIdx = -1;
+  let currentKey = '';
+  // Presets whose compiled WASM failed to load or trapped mid-render
+  // (e.g. «integer overflow» in wave equations) — excluded until reopen.
+  const broken = new Set<string>();
 
   function flashName(name: string) {
     presetName = name;
@@ -45,17 +48,27 @@
     nameFlash = setTimeout(() => (showName = false), 2500);
   }
 
-  function nextPreset(random = true) {
-    if (!visualizer || presetKeys.length === 0) return;
-    presetIdx = random
-      ? Math.floor(Math.random() * presetKeys.length)
-      : (presetIdx + 1) % presetKeys.length;
-    const key = presetKeys[presetIdx];
-    visualizer.loadPreset(presets[key], BLEND_SECONDS).catch((e: Error) => {
-      // v3 compiles presets to WASM; surface failures (e.g. CSP without
-      // 'wasm-unsafe-eval') instead of silently not switching.
-      error = 'Пресет не загрузился: ' + e.message;
-    });
+  function nextPreset(random = true, blend = BLEND_SECONDS) {
+    if (!visualizer) return;
+    const usable = presetKeys.filter((k) => !broken.has(k));
+    if (usable.length === 0) {
+      error = 'Ни один пресет не загрузился.';
+      return;
+    }
+    const key = random
+      ? usable[Math.floor(Math.random() * usable.length)]
+      : usable[(usable.indexOf(currentKey) + 1) % usable.length];
+    currentKey = key;
+    visualizer.loadPreset(presets[key], blend).then(
+      () => (error = ''),
+      (e: Error) => {
+        // v3 compiles presets to WASM; surface failures (e.g. CSP without
+        // 'wasm-unsafe-eval') and move on — one preset must not stall us.
+        error = 'Пресет не загрузился: ' + e.message;
+        broken.add(key);
+        nextPreset(random, blend);
+      }
+    );
     flashName(key);
   }
 
@@ -96,7 +109,16 @@
         rotate = setInterval(() => nextPreset(), PRESET_SECONDS * 1000);
         const loop = () => {
           if (!alive) return;
-          visualizer?.render();
+          try {
+            visualizer?.render();
+          } catch {
+            // A preset's WASM can trap at runtime (integer overflow in its
+            // wave/frame equations). Blacklist it and hard-swap (no blend —
+            // blending keeps rendering the trapping preset) instead of
+            // letting the exception kill the render loop for good.
+            if (currentKey) broken.add(currentKey);
+            nextPreset(true, 0);
+          }
           raf = requestAnimationFrame(loop);
         };
         raf = requestAnimationFrame(loop);
