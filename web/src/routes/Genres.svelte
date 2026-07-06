@@ -1,15 +1,16 @@
 <script lang="ts">
-  // Genre map: force-directed graph of the library's genres. Node size ∝
-  // √tracks, node "heat" ∝ the user's own plays, edges = artists shared by two
-  // genres (thicker = larger share of the smaller genre's artist pool).
-  // Clusters are not computed — strongly linked genres pull together and form
-  // them physically. Hand-rolled simulation: genre counts are small, O(n²)
-  // per tick is nothing, and no graph library fits under our strict CSP.
-  //
-  // The view is explorable (wheel = zoom at cursor, drag = pan, double click
-  // or ⤢ = fit); it auto-fits only until the user takes over. Admins get an
-  // edit mode: pick two genres → add/hide/reset the link between them
-  // (genre_link_overrides on the server).
+  // Genre map, deterministic edition. Force simulation turned ~100 genres
+  // into a tangled blob, so the layout is now computed, not simulated:
+  //  1. Greedy clustering: walk genres by size (desc); an unclaimed genre
+  //     becomes a HUB and claims its unclaimed neighbours as satellites.
+  //  2. Inside a cluster the hub sits in the middle, satellites go onto
+  //     concentric rings — the strongest-linked ones on the innermost ring.
+  //  3. Clusters are packed on an elliptical spiral from the centre out:
+  //     unlinked singles first (the middle is theirs), then clusters by hub
+  //     size ascending — the biggest genres end up at the outskirts.
+  // No overlaps by construction, same picture on every load. Cross-cluster
+  // links draw only on hover/selection (and in edit mode) — that is what
+  // used to turn into the hairball.
   import { onMount, tick as domTick } from 'svelte';
   import { api } from '../api/client';
   import { user } from '../stores/auth';
@@ -17,8 +18,8 @@
 
   type RawNode = { id: string; name: string; tracks: number; artists: number; user_plays: number };
   type RawEdge = { a: string; b: string; shared: number; weight: number; manual?: boolean; hidden?: boolean };
-  type GNode = RawNode & { x: number; y: number; vx: number; vy: number; r: number; heat: number };
-  type GEdge = { a: number; b: number; shared: number; weight: number; manual: boolean; hidden: boolean };
+  type GNode = RawNode & { x: number; y: number; r: number; heat: number };
+  type GEdge = { a: number; b: number; shared: number; weight: number; manual: boolean; hidden: boolean; intra: boolean };
 
   $: isAdmin = $user?.role === 'admin';
 
@@ -49,13 +50,6 @@
   let error = '';
   let loading = true;
   let hovered = -1;
-  let raf = 0;
-  let alpha = 1;
-  // Radial placement targets: node size → ring radius (big genres far out).
-  let rMin = 0;
-  let rMax = 1;
-  let maxRad = 300;
-  const Y_SQUEEZE = 1.5; // elliptical rings → widescreen layout
 
   // ── Viewport (world-coordinate rect shown by the SVG) ──────────────────
   let svgEl: SVGSVGElement;
@@ -63,7 +57,10 @@
   let userView = false; // once the user zooms/pans, auto-fit backs off
   $: vb = `${view.x} ${view.y} ${view.w} ${view.h}`;
 
-  function extents() {
+  // fit sizes the viewport to the graph, matching the element's aspect ratio
+  // so world units map 1:1 to both axes (no letterboxing → pan math is exact).
+  function fit() {
+    if (!nodes.length || !svgEl) return;
     let minX = Infinity,
       minY = Infinity,
       maxX = -Infinity,
@@ -74,14 +71,6 @@
       maxX = Math.max(maxX, n.x + n.r);
       maxY = Math.max(maxY, n.y + n.r + 16); // room for the label
     }
-    return { minX, minY, maxX, maxY };
-  }
-
-  // fit sizes the viewport to the graph, matching the element's aspect ratio
-  // so world units map 1:1 to both axes (no letterboxing → pan math is exact).
-  function fit() {
-    if (!nodes.length || !svgEl) return;
-    const { minX, minY, maxX, maxY } = extents();
     const pad = 30;
     let w = maxX - minX + pad * 2;
     let h = maxY - minY + pad * 2;
@@ -174,19 +163,20 @@
     fit();
   }
 
-  // ── Data & simulation ──────────────────────────────────────────────────
+  // ── Data & layout ────────────────────────────────────────────────────────
   onMount(() => {
-    void reload(false);
-    return () => cancelAnimationFrame(raf);
+    void reload();
+    const onResize = () => {
+      if (!userView) fit();
+    };
+    window.addEventListener('resize', onResize);
+    return () => window.removeEventListener('resize', onResize);
   });
 
-  async function reload(keepPositions: boolean) {
+  async function reload() {
     try {
       const res = await api.get<{ nodes: RawNode[]; edges: RawEdge[] }>('/genres/map');
-      const pos = keepPositions ? new Map(nodes.map((n) => [n.id, { x: n.x, y: n.y }])) : null;
-      const selIds = sel.map((i) => nodes[i]?.id);
-      init(res.nodes ?? [], res.edges ?? [], pos);
-      sel = selIds.map((id) => nodes.findIndex((n) => n.id === id)).filter((i) => i >= 0);
+      init(res.nodes ?? [], res.edges ?? []);
     } catch (e) {
       error = (e as Error).message;
     } finally {
@@ -194,8 +184,7 @@
     }
   }
 
-  function init(raw: RawNode[], rawEdges: RawEdge[], pos: Map<string, { x: number; y: number }> | null) {
-    cancelAnimationFrame(raf);
+  function init(raw: RawNode[], rawEdges: RawEdge[]) {
     if (raw.length === 0) {
       nodes = [];
       edges = [];
@@ -206,23 +195,18 @@
     const maxPlays = Math.max(1, ...raw.map((n) => n.user_plays));
     nodes = raw.map((n, i) => {
       idx.set(n.id, i);
-      const ang = (i / raw.length) * 2 * Math.PI;
-      const rad = 100 + Math.random() * 320;
-      const p = pos?.get(n.id);
       return {
         ...n,
-        x: p ? p.x : Math.cos(ang) * rad,
-        y: p ? p.y : Math.sin(ang) * rad,
-        vx: 0,
-        vy: 0,
+        x: 0,
+        y: 0,
         r: 8 + 26 * Math.sqrt(n.tracks / maxTracks),
         heat: n.user_plays / maxPlays,
       };
     });
 
     // Keep each node's top-3 strongest AUTO edges (union) — the full clique
-    // of weight-1 noise turns any real library into a hairball. Manual and
-    // hidden edges bypass the cut: the admin placed/needs them explicitly.
+    // of weight-1 noise drowns any real library. Manual and hidden edges
+    // bypass the cut: the admin placed/needs them explicitly.
     const auto = rawEdges.filter((e) => !e.manual && !e.hidden);
     const per = new Map<string, RawEdge[]>();
     for (const e of auto) {
@@ -246,116 +230,99 @@
         weight: e.weight,
         manual: !!e.manual,
         hidden: !!e.hidden,
+        intra: false,
       }));
 
     neighbors = nodes.map(() => new Set<number>());
+    const strength = new Map<string, number>();
     for (const e of edges) {
       if (e.hidden) continue;
       neighbors[e.a].add(e.b);
       neighbors[e.b].add(e.a);
+      strength.set(e.a < e.b ? `${e.a}_${e.b}` : `${e.b}_${e.a}`, e.weight);
     }
+    const linkW = (i: number, j: number) => strength.get(i < j ? `${i}_${j}` : `${j}_${i}`) ?? 0;
 
-    rMin = Math.min(...nodes.map((n) => n.r));
-    rMax = Math.max(...nodes.map((n) => n.r));
-    maxRad = 150 + nodes.length * 7;
+    // 1) Greedy clustering: biggest unclaimed genre becomes a hub and claims
+    // its unclaimed neighbours (strongest link first → innermost ring).
+    const clusterOf = new Array<number>(nodes.length).fill(-1);
+    const clusters: { hub: number; sats: number[] }[] = [];
+    const bySize = nodes.map((_, i) => i).sort((a, b) => nodes[b].r - nodes[a].r);
+    for (const i of bySize) {
+      if (clusterOf[i] !== -1) continue;
+      const c = clusters.length;
+      clusterOf[i] = c;
+      const sats = [...neighbors[i]]
+        .filter((j) => clusterOf[j] === -1)
+        .sort((a, b) => linkW(i, b) - linkW(i, a));
+      for (const j of sats) clusterOf[j] = c;
+      clusters.push({ hub: i, sats });
+    }
+    for (const e of edges) e.intra = clusterOf[e.a] === clusterOf[e.b];
 
-    alpha = pos ? 0.3 : 1; // after an edit, settle gently instead of reshuffling
-    raf = requestAnimationFrame(tick);
-  }
+    // 2) Rings inside a cluster; returns local positions + bounding radius.
+    const ringLayout = (c: { hub: number; sats: number[] }) => {
+      const pos = new Map<number, { x: number; y: number }>();
+      pos.set(c.hub, { x: 0, y: 0 });
+      let base = nodes[c.hub].r;
+      const remaining = [...c.sats];
+      let ring = 0;
+      while (remaining.length) {
+        const rmax = Math.max(...remaining.map((j) => nodes[j].r));
+        const ringR = base + rmax + 18;
+        const cap = Math.max(1, Math.floor((Math.PI * ringR) / (rmax + 12)));
+        const take = remaining.splice(0, cap);
+        take.forEach((j, k) => {
+          const ang = (k / take.length) * 2 * Math.PI + ring * 0.7;
+          pos.set(j, { x: Math.cos(ang) * ringR, y: Math.sin(ang) * ringR });
+        });
+        base = ringR + rmax;
+        ring++;
+      }
+      return { pos, R: base + 16 };
+    };
 
-  function tick() {
-    for (let it = 0; it < 2; it++) {
-      // Pairwise repulsion.
-      for (let i = 0; i < nodes.length; i++) {
-        for (let j = i + 1; j < nodes.length; j++) {
-          const a = nodes[i];
-          const b = nodes[j];
-          let dx = b.x - a.x;
-          let dy = b.y - a.y;
-          const d2 = dx * dx + dy * dy + 0.01;
-          const d = Math.sqrt(d2);
-          dx /= d;
-          dy /= d;
-          const f = 2600 / d2;
-          a.vx -= dx * f * alpha;
-          a.vy -= dy * f * alpha;
-          b.vx += dx * f * alpha;
-          b.vy += dy * f * alpha;
+    // 3) Pack cluster circles on an elliptical spiral from the centre out.
+    const placed: { x: number; y: number; R: number }[] = [];
+    const place = (R: number, seed: number) => {
+      if (!placed.length) {
+        placed.push({ x: 0, y: 0, R });
+        return { x: 0, y: 0 };
+      }
+      let r = 1;
+      let ang = seed * 2.399963; // golden angle → different clusters take different rays
+      for (let guard = 0; guard < 100000; guard++) {
+        const x = Math.cos(ang) * r;
+        const y = Math.sin(ang) * r * 0.72; // squeeze → widescreen ellipse
+        if (placed.every((p) => Math.hypot(x - p.x, y - p.y) > p.R + R + 14)) {
+          placed.push({ x, y, R });
+          return { x, y };
         }
+        const dAng = 9 / Math.max(9, r); // ~9-unit arc steps
+        ang += dAng;
+        r += 2.2 * dAng;
       }
-      // Springs: stronger edges are shorter and pull harder (hidden don't pull).
-      for (const e of edges) {
-        if (e.hidden) continue;
-        const a = nodes[e.a];
-        const b = nodes[e.b];
-        let dx = b.x - a.x;
-        let dy = b.y - a.y;
-        const d = Math.sqrt(dx * dx + dy * dy) + 0.01;
-        dx /= d;
-        dy /= d;
-        const rest = a.r + b.r + 44 + 170 * (1 - e.weight);
-        const f = (d - rest) * (0.006 + 0.024 * e.weight);
-        a.vx += dx * f * alpha;
-        a.vy += dy * f * alpha;
-        b.vx -= dx * f * alpha;
-        b.vy -= dy * f * alpha;
-      }
-      // Radial placement instead of plain gravity. Three roles:
-      //  · unlinked genres — firmly to the CENTRE (they have no cluster to
-      //    belong to, so the middle is theirs);
-      //  · the biggest genres — firmly to the OUTER ring (force grows with
-      //    size², so the giants really stick to the edges);
-      //  · small linked genres — barely any radial pull: their springs drag
-      //    them next to the big neighbour they share artists with.
-      // Rings are elliptical (y squeezed) for a widescreen layout; finite
-      // targets keep every component on one screen.
-      for (let i = 0; i < nodes.length; i++) {
-        const n = nodes[i];
-        const ex = n.x;
-        const ey = n.y * Y_SQUEEZE;
-        const d = Math.sqrt(ex * ex + ey * ey) + 0.01;
-        const sn = rMax > rMin ? (n.r - rMin) / (rMax - rMin) : 0.5;
-        const linked = neighbors[i]?.size > 0;
-        const target = linked ? (0.45 + 0.55 * sn) * maxRad : 0;
-        const k = linked ? 0.008 + 0.05 * sn * sn : 0.03;
-        const f = ((target - d) / d) * k;
-        n.vx += ex * f * alpha;
-        n.vy += (ey * f * alpha) / Y_SQUEEZE;
-        n.vx *= 0.82;
-        n.vy *= 0.82;
-        n.x += n.vx;
-        n.y += n.vy;
-      }
-      // Hard non-overlap: directly separate intersecting circles. Runs even
-      // as forces fade, so the settled layout never has stacked nodes.
-      for (let pass = 0; pass < 2; pass++) {
-        for (let i = 0; i < nodes.length; i++) {
-          for (let j = i + 1; j < nodes.length; j++) {
-            const a = nodes[i];
-            const b = nodes[j];
-            let dx = b.x - a.x;
-            let dy = b.y - a.y;
-            let d = Math.sqrt(dx * dx + dy * dy);
-            const minD = a.r + b.r + 10;
-            if (d >= minD) continue;
-            if (d < 0.01) {
-              dx = 1;
-              dy = 0;
-              d = 1;
-            }
-            const push = (minD - d) / 2 / d;
-            a.x -= dx * push;
-            a.y -= dy * push;
-            b.x += dx * push;
-            b.y += dy * push;
-          }
-        }
+      return { x: r, y: 0 };
+    };
+
+    const singles = clusters
+      .filter((c) => !c.sats.length && neighbors[c.hub].size === 0)
+      .sort((a, b) => nodes[a.hub].r - nodes[b.hub].r);
+    const linked = clusters
+      .filter((c) => c.sats.length || neighbors[c.hub].size > 0)
+      .sort((a, b) => nodes[a.hub].r - nodes[b.hub].r);
+    for (const c of [...singles, ...linked]) {
+      const { pos, R } = ringLayout(c);
+      const at = place(R, c.hub);
+      for (const [j, p] of pos) {
+        nodes[j].x = at.x + p.x;
+        nodes[j].y = at.y + p.y;
       }
     }
-    alpha *= 0.99;
-    nodes = nodes; // trigger Svelte reactivity
-    if (!userView) fit();
-    if (alpha > 0.02) raf = requestAnimationFrame(tick);
+    nodes = nodes;
+    void domTick().then(() => {
+      if (!userView) fit();
+    });
   }
 
   // ── Admin link editing ─────────────────────────────────────────────────
@@ -394,7 +361,7 @@
     saving = true;
     try {
       await api.put('/admin/genres/links', { a: nodes[sel[0]].id, b: nodes[sel[1]].id, mode, weight });
-      await reload(true);
+      await reloadKeepingSelection();
     } catch (e) {
       error = (e as Error).message;
     } finally {
@@ -407,7 +374,7 @@
     saving = true;
     try {
       await api.del(`/admin/genres/links?a=${nodes[sel[0]].id}&b=${nodes[sel[1]].id}`);
-      await reload(true);
+      await reloadKeepingSelection();
     } catch (e) {
       error = (e as Error).message;
     } finally {
@@ -415,9 +382,10 @@
     }
   }
 
-  function dimmed(i: number): boolean {
-    if (sel.includes(i)) return false;
-    return hovered >= 0 && hovered !== i && !neighbors[hovered]?.has(i);
+  async function reloadKeepingSelection() {
+    const selIds = sel.map((i) => nodes[i]?.id);
+    await reload();
+    sel = selIds.map((id) => nodes.findIndex((n) => n.id === id)).filter((i) => i >= 0);
   }
 </script>
 
@@ -456,8 +424,8 @@
     {#if editMode}
       Выберите два жанра, чтобы добавить, скрыть или сбросить связь между ними. Пунктир — скрытые связи.
     {:else}
-      Размер круга — количество треков, насыщенность — сколько слушаете вы, линии — общие артисты. Колесо или щипок —
-      масштаб, перетаскивание — перемещение, двойной клик — вписать.
+      Размер круга — количество треков, насыщенность — сколько слушаете вы. Жанры сгруппированы по общим артистам;
+      наведите на жанр, чтобы увидеть его связи с другими группами.
     {/if}
   </p>
   <div class="map">
@@ -475,11 +443,19 @@
       on:dblclick={refit}
     >
       {#each edges as e}
-        {#if !e.hidden || editMode}
+        {#if e.hidden
+          ? editMode
+          : e.intra ||
+            editMode ||
+            hovered === e.a ||
+            hovered === e.b ||
+            sel.includes(e.a) ||
+            sel.includes(e.b)}
           <line
             class="edge"
             class:manual={e.manual}
             class:ghost={e.hidden}
+            class:cross={!e.intra && !e.hidden}
             class:dim={hovered >= 0 && hovered !== e.a && hovered !== e.b}
             x1={nodes[e.a].x}
             y1={nodes[e.a].y}
@@ -487,17 +463,15 @@
             y2={nodes[e.b].y}
             stroke-width={0.6 + 3 * e.weight}
           >
-            <title
-              >{e.manual ? 'Ручная связь' : `Общих артистов: ${e.shared}`}{e.hidden ? ' (скрыта)' : ''}</title
-            >
+            <title>{e.manual ? 'Ручная связь' : `Общих артистов: ${e.shared}`}{e.hidden ? ' (скрыта)' : ''}</title>
           </line>
         {/if}
       {/each}
-      {#each nodes as n, i}
+      {#each nodes as n, i (n.id)}
         <a href={'#/music/genres/' + n.id} on:click={(ev) => nodeClick(ev, i)}>
           <g
             class="node"
-            class:dim={dimmed(i)}
+            class:dim={hovered >= 0 && hovered !== i && !neighbors[hovered]?.has(i) && !sel.includes(i)}
             class:sel={sel.includes(i)}
             role="link"
             on:mouseenter={() => (hovered = i)}
@@ -523,7 +497,7 @@
     <div class="zoomctl">
       <button title="Приблизить" on:click={() => zoomCenter(1 / 1.4)}><Icon name="plus" size={16} /></button>
       <button title="Отдалить" on:click={() => zoomCenter(1.4)}><Icon name="minus" size={16} /></button>
-      <button title="Вписать карту" on:click={refit}><Icon name="maximize" size={14} /></button>
+      <button title="Вписать карту" on:click={refit}><Icon name="maximize" size={16} /></button>
     </div>
 
     {#if editMode && sel.length === 2}
@@ -659,7 +633,8 @@
       font-size: 0.8rem;
     }
   }
-  /* One clean capsule instead of three floating squares. */
+  /* One clean capsule; flex centering — display:grid inside <button> is
+     unreliable (Firefox), which left the icons visibly off-centre. */
   .zoomctl {
     position: absolute;
     top: 0.6rem;
@@ -675,12 +650,20 @@
   .zoomctl button {
     width: 34px;
     height: 34px;
-    display: grid;
-    place-items: center;
+    padding: 0;
+    margin: 0;
+    line-height: 0;
+    display: flex;
+    align-items: center;
+    justify-content: center;
     border: none;
     background: transparent;
     color: var(--text-primary);
     cursor: pointer;
+  }
+  .zoomctl button :global(svg) {
+    display: block;
+    vertical-align: middle;
   }
   .zoomctl button + button {
     border-top: 1px solid var(--border);
@@ -732,6 +715,10 @@
   .edge.manual {
     stroke: var(--accent);
     opacity: 0.7;
+  }
+  .edge.cross {
+    stroke: var(--accent);
+    opacity: 0.55;
   }
   .edge.ghost {
     stroke-dasharray: 5 5;
