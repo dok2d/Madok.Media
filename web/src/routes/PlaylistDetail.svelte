@@ -109,7 +109,12 @@
   }
 
   import { onMount as __om } from 'svelte';
-  __om(() => onPasteImage((f) => void uploadCoverFile(f)));
+  __om(() =>
+    onPasteImage((f) => void uploadCoverFile(f), {
+      confirm: 'Установить изображение из буфера обложкой плейлиста?',
+      when: () => editable,
+    }),
+  );
 </script>
 
 {#if error}<p class="err">{error}</p>{/if}
@@ -163,7 +168,7 @@
         {#if editable}
           <input
             type="file"
-            accept="image/*"
+            accept="image/*,.webp"
             bind:this={coverInput}
             on:change={uploadCover}
             style="display:none"

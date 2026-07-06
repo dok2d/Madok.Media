@@ -32,7 +32,9 @@
     if (avatarInput) avatarInput.value = '';
   }
   async function uploadAvatarFile(file: File) {
-    if (!file.type.startsWith('image/')) {
+    // Some OSes report no MIME for .webp — an empty type must not reject the
+    // file here; the server sniffs the real content type anyway.
+    if (file.type && !file.type.startsWith('image/')) {
       await alertModal('Выберите изображение.');
       return;
     }
@@ -45,7 +47,7 @@
       const res = await fetch('/api/v1/users/me/avatar', {
         method: 'PUT',
         credentials: 'include',
-        headers: { 'Content-Type': file.type },
+        headers: { 'Content-Type': file.type || 'application/octet-stream' },
         body: file,
       });
       if (!res.ok) throw new Error('upload failed');
@@ -105,7 +107,9 @@
   onMount(() => {
     void loadLastfm();
     // Ctrl+V со скопированной картинкой = загрузка аватара.
-    return onPasteImage((f) => void uploadAvatarFile(f));
+    return onPasteImage((f) => void uploadAvatarFile(f), {
+      confirm: 'Установить изображение из буфера как аватар?',
+    });
   });
 </script>
 
@@ -127,7 +131,7 @@
       </div>
       <input
         type="file"
-        accept="image/*"
+        accept="image/*,.webp"
         bind:this={avatarInput}
         on:change={uploadAvatar}
         style="display:none"

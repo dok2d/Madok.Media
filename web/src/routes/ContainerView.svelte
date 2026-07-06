@@ -65,7 +65,12 @@
     if (res.ok) coverBust++;
     else await confirmModal('Не удалось загрузить обложку', { ok: 'OK' });
   }
-  onMount(() => onPasteImage((f) => isAdmin && void uploadCoverFile(f)));
+  onMount(() =>
+    onPasteImage((f) => void uploadCoverFile(f), {
+      confirm: 'Установить изображение из буфера обложкой?',
+      when: () => isAdmin,
+    }),
+  );
 
   async function remove() {
     if (!container) return;
@@ -100,7 +105,7 @@
         <button on:click={rename}>Переименовать</button>
         <button on:click={() => coverInput.click()}>Обложка…</button>
         <button class="danger" on:click={remove}>Удалить</button>
-        <input type="file" accept="image/*" bind:this={coverInput} on:change={uploadCover} style="display:none" />
+        <input type="file" accept="image/*,.webp" bind:this={coverInput} on:change={uploadCover} style="display:none" />
       </div>
     {/if}
   </div>

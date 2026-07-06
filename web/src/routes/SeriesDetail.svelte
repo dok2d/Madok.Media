@@ -99,7 +99,12 @@
   }
 
   import { onMount as __om } from 'svelte';
-  __om(() => onPasteImage((f) => void uploadCoverFile(f)));
+  __om(() =>
+    onPasteImage((f) => void uploadCoverFile(f), {
+      confirm: 'Установить изображение из буфера обложкой сериала?',
+      when: () => isAdmin,
+    }),
+  );
 </script>
 
 {#if error}<p class="err">{error}</p>{/if}
@@ -118,7 +123,7 @@
           <button class="danger" on:click={remove}>Удалить</button>
           <input
             type="file"
-            accept="image/*"
+            accept="image/*,.webp"
             bind:this={coverInput}
             on:change={uploadCover}
             style="display:none"

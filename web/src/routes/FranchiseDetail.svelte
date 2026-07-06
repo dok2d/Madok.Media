@@ -89,7 +89,12 @@
   }
 
   import { onMount as __om } from 'svelte';
-  __om(() => onPasteImage((f) => isAdmin && void uploadPosterFile(f)));
+  __om(() =>
+    onPasteImage((f) => void uploadPosterFile(f), {
+      confirm: 'Установить изображение из буфера постером франшизы?',
+      when: () => isAdmin,
+    }),
+  );
 </script>
 
 <Crumbs items={[{ title: 'Видео', href: '#/video' }]} current={title || 'Франшиза'} />
@@ -102,7 +107,7 @@
   </div>
   {#if isAdmin}
     <div class="adminbtns">
-      <input type="file" accept="image/*" bind:this={posterInput} on:change={uploadPoster} style="display:none" />
+      <input type="file" accept="image/*,.webp" bind:this={posterInput} on:change={uploadPoster} style="display:none" />
       <button on:click={() => posterInput.click()} disabled={posterBusy}>
         {posterBusy ? 'Загрузка…' : hasPoster ? 'Сменить постер' : 'Загрузить постер'}
       </button>
