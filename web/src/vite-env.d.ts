@@ -1,6 +1,9 @@
 /// <reference types="svelte" />
 /// <reference types="vite/client" />
 
+// Injected by vite.config.ts `define` — frontend build timestamp.
+declare const __BUILD_TS__: string;
+
 // Butterchurn v3 (MilkDrop → WebAssembly) ships no TypeScript types.
 declare module 'butterchurn' {
   const butterchurn: {

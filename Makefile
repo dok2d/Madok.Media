@@ -1,11 +1,16 @@
-.PHONY: build run test clean migrate-up migrate-down docker-build docker-up docker-down lint
+.PHONY: build build-web run test clean migrate-up migrate-down docker-build docker-up docker-down lint
 
 APP_NAME := madok-media
 BUILD_DIR := /tmp/build
 
-build: ## Build the application binary
+# The frontend is part of the build: the server serves web/dist from disk
+# (WEB_DIR), and a Go-only rebuild silently ships a stale UI.
+build: build-web ## Build the frontend bundle and the application binary
 	@mkdir -p $(BUILD_DIR)
 	CGO_ENABLED=1 go build -o $(BUILD_DIR)/$(APP_NAME) ./cmd/server
+
+build-web: ## Build the frontend bundle (web/dist)
+	cd web && npm run build
 
 run: build ## Run the application locally
 	$(BUILD_DIR)/$(APP_NAME)

@@ -753,17 +753,19 @@
     border-color: var(--accent);
     color: var(--accent);
   }
+  /* var(--border) melts into the dark background — links must be readable. */
   .edge {
-    stroke: var(--border);
+    stroke: var(--text-secondary);
+    opacity: 0.55;
     transition: opacity 0.15s ease;
   }
   .edge.manual {
     stroke: var(--accent);
-    opacity: 0.7;
+    opacity: 0.75;
   }
   .edge.cross {
     stroke: var(--accent);
-    opacity: 0.55;
+    opacity: 0.6;
   }
   .edge.ghost {
     stroke-dasharray: 5 5;
