@@ -41,6 +41,58 @@
   // (e.g. «integer overflow» in wave equations) — excluded until reopen.
   const broken = new Set<string>();
 
+  // Preset taste, persistent per browser: disliked never rotate in again,
+  // liked get picked more often. Presets live client-side, so localStorage
+  // (not the server) is their home.
+  const LIKED_KEY = 'vis:liked-presets';
+  const DISLIKED_KEY = 'vis:disliked-presets';
+  function loadSet(key: string): Set<string> {
+    try {
+      return new Set(JSON.parse(localStorage.getItem(key) || '[]'));
+    } catch {
+      return new Set();
+    }
+  }
+  let likedPresets = loadSet(LIKED_KEY);
+  let dislikedPresets = loadSet(DISLIKED_KEY);
+  function saveSet(key: string, s: Set<string>) {
+    localStorage.setItem(key, JSON.stringify([...s]));
+  }
+  $: presetLiked = likedPresets.has(currentKey);
+
+  function likePreset() {
+    if (!currentKey) return;
+    if (likedPresets.has(currentKey)) likedPresets.delete(currentKey);
+    else {
+      likedPresets.add(currentKey);
+      dislikedPresets.delete(currentKey);
+      saveSet(DISLIKED_KEY, dislikedPresets);
+    }
+    likedPresets = likedPresets; // trigger reactivity
+    saveSet(LIKED_KEY, likedPresets);
+  }
+
+  function dislikePreset() {
+    if (!currentKey) return;
+    dislikedPresets.add(currentKey);
+    likedPresets.delete(currentKey);
+    likedPresets = likedPresets;
+    saveSet(DISLIKED_KEY, dislikedPresets);
+    saveSet(LIKED_KEY, likedPresets);
+    nextPreset();
+  }
+
+  let rotatePaused = false;
+  function toggleRotate() {
+    rotatePaused = !rotatePaused;
+    if (rotatePaused) {
+      if (rotate) clearInterval(rotate);
+      rotate = null;
+    } else {
+      rotate = setInterval(() => nextPreset(), PRESET_SECONDS * 1000);
+    }
+  }
+
   function flashName(name: string) {
     presetName = name;
     showName = true;
@@ -50,13 +102,17 @@
 
   function nextPreset(random = true, blend = BLEND_SECONDS) {
     if (!visualizer) return;
-    const usable = presetKeys.filter((k) => !broken.has(k));
+    let usable = presetKeys.filter((k) => !broken.has(k) && !dislikedPresets.has(k));
+    if (usable.length === 0) usable = presetKeys.filter((k) => !broken.has(k));
     if (usable.length === 0) {
       error = 'Ни один пресет не загрузился.';
       return;
     }
+    // Random rotation leans toward liked presets without looping only them.
+    const likedPool = usable.filter((k) => likedPresets.has(k));
+    const pool = random && likedPool.length > 0 && Math.random() < 0.6 ? likedPool : usable;
     const key = random
-      ? usable[Math.floor(Math.random() * usable.length)]
+      ? pool[Math.floor(Math.random() * pool.length)]
       : usable[(usable.indexOf(currentKey) + 1) % usable.length];
     currentKey = key;
     visualizer.loadPreset(presets[key], blend).then(
@@ -168,11 +224,39 @@
       {#if track}
         <span class="t">{track.title}</span>
         {#if track.artist_name}<span class="a">{track.artist_name}</span>{/if}
+        <div class="grp">
+          <span class="lbl">Трек</span>
+          <button class="ibtn like" class:on={$player.liked} title="Лайк трека (L)" on:click={() => engine.like()}>
+            <Icon name="heart" size={16} />
+          </button>
+          <button class="ibtn" title="Дизлайк трека (D)" on:click={() => engine.dislike()}>
+            <Icon name="thumbs-down" size={16} />
+          </button>
+        </div>
       {/if}
     </div>
-    <button class="close" title="Закрыть (Esc)" on:click={() => dispatch('close')}>
-      <Icon name="x" size={20} />
-    </button>
+    <div class="right">
+      <div class="grp">
+        <span class="lbl">Пресет</span>
+        <button class="ibtn like" class:on={presetLiked} title="Лайк пресета — показывать чаще" on:click={likePreset}>
+          <Icon name="heart" size={16} />
+        </button>
+        <button class="ibtn" title="Дизлайк пресета — больше не показывать" on:click={dislikePreset}>
+          <Icon name="thumbs-down" size={16} />
+        </button>
+        <button
+          class="ibtn"
+          class:on={rotatePaused}
+          title={rotatePaused ? 'Возобновить автосмену пресетов' : 'Приостановить автосмену пресетов'}
+          on:click={toggleRotate}
+        >
+          <Icon name={rotatePaused ? 'play' : 'pause'} size={16} />
+        </button>
+      </div>
+      <button class="close" title="Закрыть (Esc)" on:click={() => dispatch('close')}>
+        <Icon name="x" size={20} />
+      </button>
+    </div>
   </div>
 
   {#if showName}
@@ -223,6 +307,53 @@
     font-size: 0.85rem;
     opacity: 0.8;
   }
+  .right {
+    display: flex;
+    align-items: center;
+    gap: 0.6rem;
+  }
+  /* Labelled control capsules: the caption inside says which entity the
+     like/dislike belongs to (track vs preset). */
+  .grp {
+    pointer-events: auto;
+    display: flex;
+    align-items: center;
+    gap: 0.15rem;
+    padding: 0.2rem 0.55rem 0.2rem 0.7rem;
+    border-radius: var(--radius-pill);
+    background: rgba(0, 0, 0, 0.4);
+  }
+  .who .grp {
+    margin-top: 0.5rem;
+    align-self: flex-start;
+  }
+  .lbl {
+    color: rgba(255, 255, 255, 0.7);
+    font-size: 0.7rem;
+    text-transform: uppercase;
+    letter-spacing: 0.06em;
+    margin-right: 0.35rem;
+  }
+  .ibtn {
+    background: none;
+    border: none;
+    color: #fff;
+    width: 30px;
+    height: 30px;
+    border-radius: var(--radius-pill);
+    display: grid;
+    place-items: center;
+    cursor: pointer;
+  }
+  .ibtn:hover {
+    background: rgba(255, 255, 255, 0.15);
+  }
+  .ibtn.on {
+    color: var(--accent);
+  }
+  .ibtn.like.on :global(svg) {
+    fill: currentColor;
+  }
   .close {
     pointer-events: auto;
     background: rgba(0, 0, 0, 0.4);
@@ -233,6 +364,7 @@
     border-radius: var(--radius-pill);
     display: grid;
     place-items: center;
+    cursor: pointer;
   }
   .close:hover {
     background: rgba(0, 0, 0, 0.65);
