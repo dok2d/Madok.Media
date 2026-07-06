@@ -2,6 +2,14 @@
   import type { MediaNode } from '../api/types';
   import Icon from './Icon.svelte';
   import { nodeCover, nodeHref, isDrillGroup, playAudioLeaf } from './medianode';
+  import WatchLaterBtn from './WatchLaterBtn.svelte';
+
+  // «Смотреть позже» works for movie leaves and series containers.
+  function wlKindOf(n: MediaNode): 'item' | 'container' | null {
+    if (n.kind === 'leaf' && n.media === 'video' && n.id) return 'item';
+    if (n.kind === 'group' && n.target === 'container' && n.id) return 'container';
+    return null;
+  }
 
   // Unified renderer for any section/container level, regardless of domain.
   // groups (drill-in) render before leaves (play/open). The chosen display mode
@@ -35,9 +43,7 @@
     return selectable && n.kind === 'leaf' && n.media === 'video' && !!n.id;
   }
   function caption(n: MediaNode): string {
-    let c = n.title;
-    if (n.year) c += ` (${n.year})`;
-    return c;
+    return n.title; // year rides as a badge on the art, like album cards
   }
   function hideBroken(e: Event) {
     (e.currentTarget as HTMLImageElement).style.visibility = 'hidden';
@@ -96,6 +102,10 @@
         <div class="art" class:wide={display === 'tiles'} class:picked={selectableCell(n) && selected.has(n.id ?? '')}>
           {#if nodeCover(n)}<img src={nodeCover(n)} alt="" loading="lazy" on:error={hideBroken} />{/if}
           {#if n.kind === 'group'}<span class="badge"><Icon name="folder" size={14} /></span>{/if}
+          {#if n.year}<span class="ybadge">{n.year}</span>{/if}
+          {#if !selectable && wlKindOf(n)}
+            <WatchLaterBtn kind={wlKindOf(n) ?? 'item'} id={n.id ?? ''} />
+          {/if}
           {#if selectableCell(n)}
             <span class="pick" class:on={selected.has(n.id ?? '')}>
               {#if selected.has(n.id ?? '')}<Icon name="check" size={14} />{/if}
@@ -151,6 +161,20 @@
   }
   .poster .art.wide {
     aspect-ratio: 16 / 9;
+  }
+  /* Year pill, same style as album cards; bottom-left so the bookmark (top
+     right) and folder badge (top left) keep their corners. */
+  .poster .ybadge {
+    position: absolute;
+    left: 0.4rem;
+    bottom: 0.4rem;
+    padding: 0.1rem 0.45rem;
+    border-radius: var(--radius-pill);
+    background: rgba(0, 0, 0, 0.55);
+    color: #fff;
+    font-size: var(--fs-xs);
+    font-variant-numeric: tabular-nums;
+    backdrop-filter: blur(2px);
   }
   .poster .badge {
     position: absolute;

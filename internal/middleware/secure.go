@@ -20,7 +20,7 @@ func SecurityHeaders(next http.Handler) http.Handler {
 		"media-src 'self' blob: https: http:; " +
 		"style-src 'self' 'unsafe-inline'; " + // Svelte scoped styles inject <style>
 		"script-src 'self' 'wasm-unsafe-eval'; " + // wasm: Butterchurn v3 компилирует пресеты MilkDrop в WebAssembly
-		
+
 		"connect-src 'self'; " +
 		"frame-ancestors 'none'; " +
 		"base-uri 'self'; " +

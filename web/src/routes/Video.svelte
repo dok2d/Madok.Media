@@ -6,6 +6,7 @@
 
   let recent: MediaNode[] = [];
   let cont: MediaNode[] = [];
+  let watchLater: MediaNode[] = [];
   let discover: MediaNode[] = [];
   let blocks: HomeBlock[] = [];
   let error = '';
@@ -15,11 +16,13 @@
       const res = await api.get<{
         recent: MediaNode[];
         continue?: MediaNode[];
+        watch_later?: MediaNode[];
         discover?: MediaNode[];
         sections: HomeBlock[];
       }>('/video/home');
       recent = res.recent ?? [];
       cont = res.continue ?? [];
+      watchLater = res.watch_later ?? [];
       discover = res.discover ?? [];
       blocks = res.sections ?? [];
     } catch (e) {
@@ -32,7 +35,10 @@
 {#if error}<p class="err">{error}</p>{/if}
 
 {#if cont.length}
-  <MediaRow title="Продолжить просмотр" nodes={cont} />
+  <MediaRow title="Продолжить просмотр" nodes={cont} href="#/video/continue" />
+{/if}
+{#if watchLater.length}
+  <MediaRow title="Смотреть позже" nodes={watchLater} href="#/video/watch-later" />
 {/if}
 {#if recent.length}
   <MediaRow title="Недавно добавленное" nodes={recent} />

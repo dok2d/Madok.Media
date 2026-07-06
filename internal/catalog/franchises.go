@@ -80,7 +80,14 @@ func (s *Store) getFranchise(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusInternalServerError, "db_error", err.Error())
 		return
 	}
-	writeJSON(w, http.StatusOK, map[string]interface{}{"id": id, "title": title, "has_poster": hasPoster, "data": items})
+	// The members' section: the franchise page links «Добавить фильмы…» into
+	// that section's grouping mode with the franchise name prefilled.
+	var sectionID *string
+	_ = s.pool.QueryRow(ctx, `SELECT section_id FROM video_item
+		WHERE franchise_id = $1 AND deleted_at IS NULL LIMIT 1`, id).Scan(&sectionID)
+	writeJSON(w, http.StatusOK, map[string]interface{}{
+		"id": id, "title": title, "has_poster": hasPoster, "data": items, "section_id": sectionID,
+	})
 }
 
 // adminCreateFranchise creates (or reuses, case-insensitively, by title) a

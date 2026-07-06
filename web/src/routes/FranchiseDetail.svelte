@@ -16,12 +16,14 @@
     year?: number;
   }
   let title = '';
+  let sectionId = '';
   let hasPoster = false;
   let posterVer = 0; // cache-bust after upload
   let items: Item[] = [];
   let error = '';
   let loading = true;
   $: isAdmin = $user?.role === 'admin';
+  $: addHref = '#/video/sections/' + sectionId + '?group=' + encodeURIComponent(title);
 
   let loadedId = '';
   $: if (params.id && params.id !== loadedId) {
@@ -31,10 +33,13 @@
   async function load(id: string) {
     loading = true;
     try {
-      const r = await api.get<{ title: string; has_poster: boolean; data: Item[] }>('/video/franchises/' + id);
+      const r = await api.get<{ title: string; has_poster: boolean; data: Item[]; section_id?: string }>(
+        '/video/franchises/' + id,
+      );
       if (id !== loadedId) return;
       title = r.title;
       hasPoster = r.has_poster;
+      sectionId = r.section_id ?? '';
       items = r.data ?? [];
     } catch (e) {
       error = (e as Error).message;
@@ -93,6 +98,9 @@
       <button on:click={() => posterInput.click()} disabled={posterBusy}>
         {posterBusy ? 'Загрузка…' : hasPoster ? 'Сменить постер' : 'Загрузить постер'}
       </button>
+      {#if sectionId}
+        <a class="btnlike" href={addHref}>Добавить фильмы…</a>
+      {/if}
       <button class="danger" on:click={dissolve}>Расформировать</button>
     </div>
   {/if}
@@ -200,5 +208,21 @@
   .adminbtns {
     display: flex;
     gap: var(--space-2);
+    align-items: center;
+    flex-wrap: wrap;
+  }
+  .btnlike {
+    display: inline-block;
+    padding: 0.4rem 0.8rem;
+    border: 1px solid var(--border);
+    border-radius: var(--radius-sm);
+    background: var(--bg-elevated);
+    color: var(--text-primary);
+    text-decoration: none;
+    font-size: var(--fs-sm);
+  }
+  .btnlike:hover {
+    border-color: var(--accent);
+    color: var(--accent);
   }
 </style>

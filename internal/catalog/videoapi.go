@@ -106,14 +106,12 @@ func (s *Store) videoHome(w http.ResponseWriter, r *http.Request) {
 		rows.Close()
 	}
 
-	// "Continue watching": items with a saved position that isn't near the end.
+	// "Continue watching": grouped by series (card = the title, link = the
+	// in-progress episode); fully-watched items never show. Shared with the
+	// full /video/continue page.
 	uid := userID(r)
-	cont := s.videoItemRows(ctx, `
-		SELECT vi.id, vi.container_id, vi.title, vi.ordinal, vi.year, vi.duration_seconds, vi.poster_path, vi.description
-		FROM video_item vi JOIN watched_items wi ON wi.item_id = vi.id AND wi.user_id = $1
-		WHERE vi.deleted_at IS NULL AND wi.position_seconds > 5
-		  AND (vi.duration_seconds IS NULL OR wi.position_seconds < vi.duration_seconds * 0.95)
-		ORDER BY wi.watched_at DESC LIMIT 18`, uid)
+	contNodes, _ := s.continueNodes(ctx, uid, 18)
+	wlNodes, _, _, _ := s.watchLaterNodes(ctx, uid, 18)
 
 	// "Discover" — a random handful.
 	discover := s.videoItemRows(ctx, `
@@ -121,10 +119,11 @@ func (s *Store) videoHome(w http.ResponseWriter, r *http.Request) {
 		FROM video_item WHERE deleted_at IS NULL ORDER BY random() LIMIT 18`)
 
 	writeJSON(w, http.StatusOK, map[string]interface{}{
-		"recent":   itemNodes(recent),
-		"continue": itemNodes(cont),
-		"discover": itemNodes(discover),
-		"sections": s.homeSections(ctx, "video"),
+		"recent":      itemNodes(recent),
+		"continue":    contNodes,
+		"watch_later": wlNodes,
+		"discover":    itemNodes(discover),
+		"sections":    s.homeSections(ctx, "video"),
 	})
 }
 
@@ -168,7 +167,7 @@ func (s *Store) videoItemRows(ctx context.Context, sql string, args ...interface
 func (s *Store) videoContainersLimit(ctx context.Context, sectionID string, limit int) ([]VideoContainer, error) {
 	rows, err := s.pool.Query(ctx,
 		`SELECT id, parent_id, level, label, title, ordinal, cover_id FROM video_container
-		 WHERE section_id=$1 AND parent_id IS NULL ORDER BY ordinal, title LIMIT $2`, sectionID, limit)
+		 WHERE section_id=$1 AND parent_id IS NULL ORDER BY random() LIMIT $2`, sectionID, limit)
 	if err != nil {
 		return nil, err
 	}
@@ -187,7 +186,7 @@ func (s *Store) videoContainersLimit(ctx context.Context, sectionID string, limi
 func (s *Store) videoItemsLimit(ctx context.Context, sectionID string, limit int) ([]VideoItem, error) {
 	rows, err := s.pool.Query(ctx,
 		`SELECT id, container_id, title, ordinal, year, duration_seconds, poster_path, description FROM video_item
-		 WHERE section_id=$1 AND container_id IS NULL AND deleted_at IS NULL ORDER BY ordinal, title LIMIT $2`, sectionID, limit)
+		 WHERE section_id=$1 AND container_id IS NULL AND deleted_at IS NULL ORDER BY random() LIMIT $2`, sectionID, limit)
 	if err != nil {
 		return nil, err
 	}

@@ -38,10 +38,18 @@
       content = res;
       drillStack = [];
       // ?g=<folder> (home-page podcast/audiobook cards) → open drilled into it.
-      const g = new URLSearchParams($querystring).get('g');
+      const qs = new URLSearchParams($querystring);
+      const g = qs.get('g');
       if (g) {
         const target = (res.groups ?? []).find((n) => n.title === g);
         if (target) drillStack = [target];
+      }
+      // ?group=<franchise> (franchise page «Добавить фильмы…») → grouping mode
+      // with the name prefilled: tick movies and save into the SAME franchise.
+      const gr = qs.get('group');
+      if (gr && isAdmin) {
+        grouping = true;
+        groupName = gr;
       }
       localStorage.setItem('secSeen:' + id, String(Date.now())); // clears the "new" badge
     } catch (e) {
@@ -136,7 +144,12 @@
   {#if grouping}
     <div class="groupbar card">
       <span class="muted">Отметьте фильмы одной франшизы ({picked.size})</span>
-      <input placeholder="Название франшизы" bind:value={groupName} />
+      <input placeholder="Название франшизы" bind:value={groupName} list="franchise-names" />
+      <datalist id="franchise-names">
+        {#each (content?.groups ?? []).filter((n) => n.target === 'franchise') as f (f.id)}
+          <option value={f.title}></option>
+        {/each}
+      </datalist>
       <button class="primary" on:click={createFranchise} disabled={!groupName.trim() || !picked.size || groupBusy}>
         {groupBusy ? 'Сохранение…' : 'Собрать во франшизу'}
       </button>

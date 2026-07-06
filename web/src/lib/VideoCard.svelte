@@ -15,8 +15,9 @@
     {:else}
       <div class="placeholder"><Icon name="film" size={28} /></div>
     {/if}
+    {#if year}<span class="ybadge">{year}</span>{/if}
   </div>
-  <div class="title">{title}{#if year} ({year}){/if}</div>
+  <div class="title">{title}</div>
 </a>
 
 <style>
@@ -33,6 +34,19 @@
     display: flex;
     align-items: center;
     justify-content: center;
+    position: relative;
+  }
+  .ybadge {
+    position: absolute;
+    left: 0.4rem;
+    bottom: 0.4rem;
+    padding: 0.1rem 0.45rem;
+    border-radius: var(--radius-pill);
+    background: rgba(0, 0, 0, 0.55);
+    color: #fff;
+    font-size: var(--fs-xs);
+    font-variant-numeric: tabular-nums;
+    backdrop-filter: blur(2px);
   }
   .thumb img {
     width: 100%;

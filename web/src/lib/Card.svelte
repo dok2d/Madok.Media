@@ -7,6 +7,7 @@
   export let cover: string | undefined = undefined;
   export let onClick: (() => void) | undefined = undefined;
   export let placeholder = 'music'; // Icon name shown when there's no cover (e.g. 'film' for video)
+  export let year: number | undefined = undefined; // pill badge on the cover
 
   // Fall back to the placeholder if the cover 404s (e.g. a video item whose
   // poster wasn't generated) instead of showing a broken-image icon.
@@ -27,6 +28,7 @@
     {:else}
       <div class="placeholder"><Icon name={placeholder} size={32} /></div>
     {/if}
+    {#if year}<span class="ybadge">{year}</span>{/if}
   </div>
   <div class="title" {title}>{title}</div>
   {#if subtitle}<div class="subtitle" title={subtitle}>{subtitle}</div>{/if}
@@ -76,5 +78,20 @@
     white-space: nowrap;
     overflow: hidden;
     text-overflow: ellipsis;
+  }
+  .cover {
+    position: relative;
+  }
+  .ybadge {
+    position: absolute;
+    left: 0.4rem;
+    bottom: 0.4rem;
+    padding: 0.1rem 0.45rem;
+    border-radius: var(--radius-pill);
+    background: rgba(0, 0, 0, 0.55);
+    color: #fff;
+    font-size: var(--fs-xs);
+    font-variant-numeric: tabular-nums;
+    backdrop-filter: blur(2px);
   }
 </style>
