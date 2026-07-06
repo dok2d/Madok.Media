@@ -117,8 +117,11 @@
   function onPointerDown(ev: PointerEvent) {
     if (ev.pointerType === 'mouse' && ev.button !== 0) return;
     pointers.set(ev.pointerId, { x: ev.clientX, y: ev.clientY });
-    svgEl.setPointerCapture(ev.pointerId);
+    // NO setPointerCapture here: capturing retargets the subsequent click to
+    // the svg, so genre links never receive it (clicks went dead). Capture
+    // starts only once an actual drag is detected below.
     if (pointers.size === 2) {
+      svgEl.setPointerCapture(ev.pointerId);
       panning = false;
       moved = true; // a pinch is never a click
       pinchDist = pinch().d;
@@ -144,6 +147,7 @@
     const dx = ev.clientX - startX;
     const dy = ev.clientY - startY;
     if (!moved && Math.abs(dx) + Math.abs(dy) < 5) return; // click, not a drag
+    if (!moved) svgEl.setPointerCapture(ev.pointerId); // real drag → capture now
     moved = true;
     userView = true;
     const rect = svgEl.getBoundingClientRect();
@@ -239,22 +243,42 @@
       if (e.hidden) continue;
       neighbors[e.a].add(e.b);
       neighbors[e.b].add(e.a);
-      strength.set(e.a < e.b ? `${e.a}_${e.b}` : `${e.b}_${e.a}`, e.weight);
+      const key = e.a < e.b ? `${e.a}_${e.b}` : `${e.b}_${e.a}`;
+      strength.set(key, Math.max(strength.get(key) ?? 0, e.manual ? 999 : e.shared));
     }
-    const linkW = (i: number, j: number) => strength.get(i < j ? `${i}_${j}` : `${j}_${i}`) ?? 0;
+    const linkShared = (i: number, j: number) => strength.get(i < j ? `${i}_${j}` : `${j}_${i}`) ?? 0;
 
-    // 1) Greedy clustering: biggest unclaimed genre becomes a hub and claims
-    // its unclaimed neighbours (strongest link first → innermost ring).
+    // Only STRONG links (≥2 shared artists, or admin-made) drive the layout:
+    // a single boundary artist — usually one compilation — otherwise welds
+    // half the library together. Weak links stay hover-only.
+    const strong = nodes.map(() => new Set<number>());
+    for (const e of edges) {
+      if (e.hidden || (e.shared < 2 && !e.manual)) continue;
+      strong[e.a].add(e.b);
+      strong[e.b].add(e.a);
+    }
+
+    // 1) Greedy clustering. Hubness = ARTIST count, not track count: a
+    // ten-artist tag with a huge discography (rnr, tradjazz…) is a blob, not
+    // a hub, and must not swallow rock/Pop. A satellite must be clearly
+    // smaller than its hub (≤ half the artists) AND have no dependents of its
+    // own — jazz must stay a hub for tradjazz/vocaljazz instead of vanishing
+    // into Pop's ring. Near-peers stay hubs; their link shows on hover.
+    const hasDependents = nodes.map((_, j) =>
+      [...strong[j]].some((k) => nodes[k].artists * 2 <= nodes[j].artists),
+    );
     const clusterOf = new Array<number>(nodes.length).fill(-1);
     const clusters: { hub: number; sats: number[] }[] = [];
-    const bySize = nodes.map((_, i) => i).sort((a, b) => nodes[b].r - nodes[a].r);
-    for (const i of bySize) {
+    const byHubness = nodes
+      .map((_, i) => i)
+      .sort((a, b) => nodes[b].artists - nodes[a].artists || nodes[b].r - nodes[a].r);
+    for (const i of byHubness) {
       if (clusterOf[i] !== -1) continue;
       const c = clusters.length;
       clusterOf[i] = c;
-      const sats = [...neighbors[i]]
-        .filter((j) => clusterOf[j] === -1)
-        .sort((a, b) => linkW(i, b) - linkW(i, a));
+      const sats = [...strong[i]]
+        .filter((j) => clusterOf[j] === -1 && nodes[j].artists * 2 <= nodes[i].artists && !hasDependents[j])
+        .sort((a, b) => linkShared(i, b) - linkShared(i, a));
       for (const j of sats) clusterOf[j] = c;
       clusters.push({ hub: i, sats });
     }
@@ -283,14 +307,17 @@
     };
 
     // 3) Pack cluster circles on an elliptical spiral from the centre out.
+    // A cluster starts its spiral walk toward its strongest already-placed
+    // relative, so related clusters land on the same side of the map.
     const placed: { x: number; y: number; R: number }[] = [];
-    const place = (R: number, seed: number) => {
+    const positioned = new Array<boolean>(nodes.length).fill(false);
+    const place = (R: number, seedAng: number) => {
       if (!placed.length) {
         placed.push({ x: 0, y: 0, R });
         return { x: 0, y: 0 };
       }
       let r = 1;
-      let ang = seed * 2.399963; // golden angle → different clusters take different rays
+      let ang = seedAng;
       for (let guard = 0; guard < 100000; guard++) {
         const x = Math.cos(ang) * r;
         const y = Math.sin(ang) * r * 0.72; // squeeze → widescreen ellipse
@@ -306,17 +333,26 @@
     };
 
     const singles = clusters
-      .filter((c) => !c.sats.length && neighbors[c.hub].size === 0)
+      .filter((c) => !c.sats.length && strong[c.hub].size === 0)
       .sort((a, b) => nodes[a.hub].r - nodes[b.hub].r);
     const linked = clusters
-      .filter((c) => c.sats.length || neighbors[c.hub].size > 0)
+      .filter((c) => c.sats.length || strong[c.hub].size > 0)
       .sort((a, b) => nodes[a.hub].r - nodes[b.hub].r);
     for (const c of [...singles, ...linked]) {
       const { pos, R } = ringLayout(c);
-      const at = place(R, c.hub);
+      let seedAng = c.hub * 2.399963; // golden angle — spread by default
+      let best = 0;
+      for (const j of strong[c.hub]) {
+        if (positioned[j] && linkShared(c.hub, j) > best) {
+          best = linkShared(c.hub, j);
+          seedAng = Math.atan2(nodes[j].y / 0.72, nodes[j].x);
+        }
+      }
+      const at = place(R, seedAng);
       for (const [j, p] of pos) {
         nodes[j].x = at.x + p.x;
         nodes[j].y = at.y + p.y;
+        positioned[j] = true;
       }
     }
     nodes = nodes;
@@ -473,6 +509,7 @@
             class="node"
             class:dim={hovered >= 0 && hovered !== i && !neighbors[hovered]?.has(i) && !sel.includes(i)}
             class:sel={sel.includes(i)}
+            class:tiny={n.r < 12}
             role="link"
             on:mouseenter={() => (hovered = i)}
             on:mouseleave={() => (hovered = -1)}
@@ -744,6 +781,15 @@
   .node.sel circle {
     stroke: var(--accent);
     stroke-width: 2.5;
+  }
+  /* Tiny one-off tags: a hundred of them would paint the middle solid with
+     text — their labels appear on hover/selection only. */
+  .node.tiny text {
+    opacity: 0;
+  }
+  .node.tiny:hover text,
+  .node.tiny.sel text {
+    opacity: 1;
   }
   .dim {
     opacity: 0.15;
