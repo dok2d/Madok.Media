@@ -319,17 +319,23 @@
     // relative, so related clusters land on the same side of the map.
     const placed: { x: number; y: number; R: number }[] = [];
     const positioned = new Array<boolean>(nodes.length).fill(false);
-    const place = (R: number, seedAng: number) => {
-      if (!placed.length) {
+    // keepOut: the whole cluster disc must stay outside this radius from the
+    // origin (checked in REAL coordinates — the elliptical squeeze makes the
+    // polar radius of the walk an overestimate of the true distance).
+    const place = (R: number, seedAng: number, keepOut = 0) => {
+      if (!placed.length && keepOut <= 0) {
         placed.push({ x: 0, y: 0, R });
         return { x: 0, y: 0 };
       }
-      let r = 1;
+      let r = Math.max(1, keepOut > 0 ? keepOut + R : 1);
       let ang = seedAng;
       for (let guard = 0; guard < 100000; guard++) {
         const x = Math.cos(ang) * r;
         const y = Math.sin(ang) * r * 0.72; // squeeze → widescreen ellipse
-        if (placed.every((p) => Math.hypot(x - p.x, y - p.y) > p.R + R + 14)) {
+        if (
+          (keepOut <= 0 || Math.hypot(x, y) >= keepOut + R) &&
+          placed.every((p) => Math.hypot(x - p.x, y - p.y) > p.R + R + 14)
+        ) {
           placed.push({ x, y, R });
           return { x, y };
         }
@@ -340,29 +346,38 @@
       return { x: r, y: 0 };
     };
 
+    // The centre belongs ONLY to genres with no links at all (not even a
+    // single shared artist). Weakly-linked ones pack OUTSIDE the central
+    // core, starting their spiral toward their strongest partner.
     const singles = clusters
-      .filter((c) => !c.sats.length && strong[c.hub].size === 0)
+      .filter((c) => !c.sats.length && neighbors[c.hub].size === 0)
       .sort((a, b) => nodes[a.hub].r - nodes[b.hub].r);
     const linked = clusters
-      .filter((c) => c.sats.length || strong[c.hub].size > 0)
+      .filter((c) => c.sats.length || neighbors[c.hub].size > 0)
       .sort((a, b) => nodes[a.hub].r - nodes[b.hub].r);
-    for (const c of [...singles, ...linked]) {
+
+    const put = (c: { hub: number; sats: number[] }, coreKeepOut: number) => {
       const { pos, R } = ringLayout(c);
       let seedAng = c.hub * 2.399963; // golden angle — spread by default
       let best = 0;
-      for (const j of strong[c.hub]) {
+      for (const j of neighbors[c.hub]) {
         if (positioned[j] && linkShared(c.hub, j) > best) {
           best = linkShared(c.hub, j);
           seedAng = Math.atan2(nodes[j].y / 0.72, nodes[j].x);
         }
       }
-      const at = place(R, seedAng);
+      const at = place(R, seedAng, coreKeepOut);
       for (const [j, p] of pos) {
         nodes[j].x = at.x + p.x;
         nodes[j].y = at.y + p.y;
         positioned[j] = true;
       }
-    }
+    };
+
+    for (const c of singles) put(c, 0);
+    let coreR = 0; // the unlinked core stays untouched by linked clusters
+    for (const p of placed) coreR = Math.max(coreR, Math.hypot(p.x, p.y) + p.R);
+    for (const c of linked) put(c, coreR + 24);
     nodes = nodes;
     void domTick().then(() => {
       if (!userView) fit();
