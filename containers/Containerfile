@@ -1,5 +1,8 @@
 # ── Stage 1: Go builder ────────────────────────────────────────────
-FROM golang:1.22.5-alpine3.20 AS gobuilder
+# ≥1.23: требование go.mod (gen2brain/webp). Официальные golang-образы ставят
+# GOTOOLCHAIN=local, так что образ старее go.mod валит сборку, а не докачивает
+# тулчейн.
+FROM golang:1.23.4-alpine3.20 AS gobuilder
 
 RUN apk add --no-cache git
 

@@ -28,7 +28,22 @@ if [ -f "$ENV_SRC" ]; then
 fi
 
 echo "==> Сборка образа app (сервис продолжает работать)…"
+# ID образа до/после: старые podman-compose умеют проглотить ошибку сборки и
+# молча перезапустить СТАРЫЙ образ — «обновил, а всё по-старому».
+img_before=$(podman images --format '{{.ID}}' --filter 'reference=*_app' | head -1 || true)
 podman-compose -f compose.yml build app
+img_after=$(podman images --format '{{.ID}}' --filter 'reference=*_app' | head -1 || true)
+
+if [ -z "$img_after" ]; then
+  echo "!! Образ app не найден после сборки — сборка упала. Старый контейнер не тронут." >&2
+  exit 1
+fi
+if [ "$img_before" = "$img_after" ]; then
+  echo "!! ВНИМАНИЕ: ID образа не изменился ($img_after)." >&2
+  echo "!! Либо в коде нет изменений, либо сборка упала, а podman-compose это скрыл." >&2
+  echo "!! Проверьте вывод сборки выше. Продолжаю с текущим образом." >&2
+fi
+echo "==> Образ app: $(podman images --format '{{.Repository}}:{{.Tag}} (создан {{.Created}})' --filter 'reference=*_app' | head -1)"
 
 echo "==> Пересоздание контейнера app…"
 podman stop -t 15 madok-media_app_1 >/dev/null 2>&1 || true
@@ -37,3 +52,4 @@ podman-compose -f compose.yml up -d app
 
 echo "==> Готово. db / proxy / backup не перезапускались."
 echo "    Статус:  podman ps --format '{{.Names}}\t{{.Status}}'"
+echo "    Версия фронтенда: консоль браузера → «Madok.Media web build: …»"
