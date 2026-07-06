@@ -3,6 +3,7 @@
 package catalog
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"log/slog"
@@ -26,10 +27,11 @@ import (
 const dsn = "postgres://appuser:apppass@localhost:5432/streaming_media?sslmode=disable"
 
 type env struct {
-	srv   *httptest.Server
-	pool  *pgxpool.Pool
-	token string
-	uid   string
+	srv        *httptest.Server
+	pool       *pgxpool.Pool
+	token      string
+	uid        string
+	adminToken string
 }
 
 func setup(t *testing.T) *env {
@@ -62,6 +64,14 @@ func setup(t *testing.T) *env {
 	if err != nil {
 		t.Fatalf("session: %v", err)
 	}
+	var adminUID string
+	if err := pool.QueryRow(ctx, `INSERT INTO users (username, password_hash, role, is_active) VALUES ('adm','`+hash+`','admin',true) RETURNING id`).Scan(&adminUID); err != nil {
+		t.Fatalf("seed admin: %v", err)
+	}
+	adminToken, err := ss.Create(ctx, adminUID, "test", "127.0.0.1")
+	if err != nil {
+		t.Fatalf("admin session: %v", err)
+	}
 
 	h := auth.NewHandler(auth.NewUserStore(pool, log), ss, auth.NewInviteStore(pool, log, time.Hour),
 		auth.NewSettingsStore(pool, log), middleware.NewRateLimiter(log, 100, 100, 1000, 5, time.Minute), log, &config.Config{})
@@ -72,9 +82,14 @@ func setup(t *testing.T) *env {
 		cr.Use(h.RequireAuth)
 		store.Routes(cr)
 	})
+	// Admin surface behind the real admin gate, mirroring cmd/server wiring.
+	r.Group(func(cr chi.Router) {
+		cr.Use(h.RequireAuth, h.RequireAdmin)
+		store.AdminRoutes(cr)
+	})
 	srv := httptest.NewServer(r)
 	t.Cleanup(func() { srv.Close(); pool.Close() })
-	return &env{srv: srv, pool: pool, token: token, uid: uid}
+	return &env{srv: srv, pool: pool, token: token, uid: uid, adminToken: adminToken}
 }
 
 func (e *env) get(t *testing.T, path, token string) (*http.Response, map[string]interface{}) {
@@ -91,6 +106,20 @@ func (e *env) get(t *testing.T, path, token string) (*http.Response, map[string]
 	json.NewDecoder(resp.Body).Decode(&m)
 	resp.Body.Close()
 	return resp, m
+}
+
+func (e *env) doJSON(t *testing.T, method, path, token string, body interface{}) int {
+	t.Helper()
+	b, _ := json.Marshal(body)
+	req, _ := http.NewRequest(method, e.srv.URL+path, bytes.NewReader(b))
+	req.Header.Set("Authorization", "Bearer "+token)
+	req.Header.Set("Content-Type", "application/json")
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatalf("%s %s: %v", method, path, err)
+	}
+	resp.Body.Close()
+	return resp.StatusCode
 }
 
 func (e *env) do(t *testing.T, method, path, token string) int {
@@ -309,6 +338,59 @@ func TestGenreMap(t *testing.T) {
 	// Jazz has 1 artist, rock 2 → weight = shared / min = 1/1.
 	if w := ed["weight"].(float64); w != 1.0 {
 		t.Errorf("edge weight = %v, want 1.0", w)
+	}
+
+	// ── Admin link overrides ────────────────────────────────────────────
+	var electroID string
+	e.pool.QueryRow(ctx, `INSERT INTO genres (name) VALUES ('Электроника') RETURNING id`).Scan(&electroID)
+	var loner string
+	e.pool.QueryRow(ctx, `INSERT INTO artists (name) VALUES ('Одиночка') RETURNING id`).Scan(&loner)
+	seedTrack(loner, electroID, "э1")
+
+	// Non-admin must be rejected by the gate.
+	if code := e.doJSON(t, "PUT", "/api/v1/admin/genres/links", e.token,
+		map[string]interface{}{"a": rockID, "b": jazzID, "mode": "hide"}); code != http.StatusForbidden {
+		t.Errorf("non-admin override: got %d, want 403", code)
+	}
+	// Hide the auto edge, add a manual one to the isolated genre.
+	if code := e.doJSON(t, "PUT", "/api/v1/admin/genres/links", e.adminToken,
+		map[string]interface{}{"a": rockID, "b": jazzID, "mode": "hide"}); code != http.StatusNoContent {
+		t.Fatalf("hide link: %d", code)
+	}
+	if code := e.doJSON(t, "PUT", "/api/v1/admin/genres/links", e.adminToken,
+		map[string]interface{}{"a": rockID, "b": electroID, "mode": "add", "weight": 0.9}); code != http.StatusNoContent {
+		t.Fatalf("add link: %d", code)
+	}
+
+	_, m2 := e.get(t, "/api/v1/genres/map", e.token)
+	kind := map[string]map[string]interface{}{} // "hidden"/"manual" → edge
+	for _, raw := range m2["edges"].([]interface{}) {
+		ed := raw.(map[string]interface{})
+		if ed["hidden"] == true {
+			kind["hidden"] = ed
+		}
+		if ed["manual"] == true && ed["hidden"] != true {
+			kind["manual"] = ed
+		}
+	}
+	if kind["hidden"] == nil {
+		t.Error("hidden override not reflected in map edges")
+	}
+	if mn := kind["manual"]; mn == nil {
+		t.Error("manual link missing from map edges")
+	} else if w := mn["weight"].(float64); w < 0.89 || w > 0.91 {
+		t.Errorf("manual link weight = %v, want 0.9", w)
+	}
+
+	// Reset the hide → the auto edge is live again.
+	if code := e.do(t, "DELETE", "/api/v1/admin/genres/links?a="+rockID+"&b="+jazzID, e.adminToken); code != http.StatusNoContent {
+		t.Fatalf("reset link: %d", code)
+	}
+	_, m3 := e.get(t, "/api/v1/genres/map", e.token)
+	for _, raw := range m3["edges"].([]interface{}) {
+		if ed := raw.(map[string]interface{}); ed["hidden"] == true {
+			t.Errorf("edge still hidden after reset: %v", ed)
+		}
 	}
 }
 

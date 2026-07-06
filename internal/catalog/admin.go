@@ -38,6 +38,8 @@ func (s *Store) AdminRoutes(r chi.Router) {
 	r.Post("/api/v1/admin/containers/{id}/cover", s.adminSetContainerCover)
 	r.Put("/api/v1/admin/artists/{id}", s.adminEditArtist)
 	r.Delete("/api/v1/admin/artists/{id}", s.adminDeleteArtist)
+	r.Put("/api/v1/admin/genres/links", s.adminSetGenreLink)
+	r.Delete("/api/v1/admin/genres/links", s.adminDeleteGenreLink)
 	r.Put("/api/v1/admin/genres/{id}", s.adminEditGenre)
 	r.Delete("/api/v1/admin/genres/{id}", s.adminDeleteGenre)
 	r.Post("/api/v1/admin/cleanup", s.adminCleanup)
