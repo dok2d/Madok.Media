@@ -121,7 +121,7 @@
   }
   .grid {
     display: grid;
-    grid-template-columns: repeat(auto-fill, minmax(220px, 1fr));
+    grid-template-columns: repeat(auto-fill, minmax(var(--tile-wide), 1fr));
     gap: var(--space-4);
     transition: opacity 0.15s ease;
   }

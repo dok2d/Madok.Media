@@ -132,7 +132,7 @@
     grid-template-columns: repeat(auto-fill, minmax(var(--tile), 1fr));
   }
   .tiles {
-    grid-template-columns: repeat(auto-fill, minmax(220px, 1fr));
+    grid-template-columns: repeat(auto-fill, minmax(var(--tile-wide), 1fr));
   }
   .poster {
     display: block;
