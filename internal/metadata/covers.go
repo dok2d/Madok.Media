@@ -14,8 +14,11 @@ import (
 
 	// Register the WebP decoder: custom covers/posters may arrive as .webp
 	// (uploads and clipboard pastes); imaging.Decode then handles them like
-	// any other raster format. Output stays JPEG.
-	_ "golang.org/x/image/webp"
+	// any other raster format. Output stays JPEG. gen2brain/webp (libwebp via
+	// wazero, no cgo) instead of x/image/webp: the latter can't decode the
+	// extended VP8X container ("non-Alpha VP8X is not implemented") that most
+	// real-world .webp files use.
+	_ "github.com/gen2brain/webp"
 )
 
 // CoverSizes are the square edge lengths generated for every cover.

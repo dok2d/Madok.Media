@@ -1,5 +1,6 @@
 <script lang="ts">
   import { onPasteImage } from '../lib/pasteImage';
+  import ImagePickModal from '../lib/ImagePickModal.svelte';
   import { coverFallback } from '../lib/coverFallback';
   import { push } from 'svelte-spa-router';
   import { api } from '../api/client';
@@ -17,15 +18,10 @@
   let error = '';
   $: isAdmin = $user?.role === 'admin';
   let editing = false;
-  let coverInput: HTMLInputElement;
+  let showPick = false;
   let coverBust = 0; // cache-bust the cover <img> after upload
   let hasCover = false;
 
-  async function uploadCover(e: Event) {
-    const file = (e.target as HTMLInputElement).files?.[0];
-    if (file) await uploadCoverFile(file);
-    if (coverInput) coverInput.value = '';
-  }
   async function uploadCoverFile(file: File) {
     if (!series) return;
     const fd = new FormData();
@@ -119,15 +115,8 @@
       {#if isAdmin}
         <div class="adminbtns">
           <button on:click={() => (editing = true)}>Редактировать</button>
-          <button on:click={() => coverInput.click()}>Обложка…</button>
+          <button on:click={() => (showPick = true)}>Обложка…</button>
           <button class="danger" on:click={remove}>Удалить</button>
-          <input
-            type="file"
-            accept="image/*,.webp"
-            bind:this={coverInput}
-            on:change={uploadCover}
-            style="display:none"
-          />
         </div>
       {/if}
     </div>
@@ -161,6 +150,17 @@
     ]}
     on:save={save}
     on:close={() => (editing = false)}
+  />
+{/if}
+
+{#if showPick}
+  <ImagePickModal
+    title="Обложка сериала"
+    on:close={() => (showPick = false)}
+    on:pick={(e) => {
+      showPick = false;
+      void uploadCoverFile(e.detail);
+    }}
   />
 {/if}
 

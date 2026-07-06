@@ -1,11 +1,12 @@
 module github.com/dok/madok-media
 
-go 1.22.5
+go 1.23
 
 require (
 	github.com/bogem/id3v2/v2 v2.1.4
 	github.com/disintegration/imaging v1.6.2
 	github.com/fsnotify/fsnotify v1.7.0
+	github.com/gen2brain/webp v0.6.4
 	github.com/go-chi/chi/v5 v5.0.11
 	github.com/go-flac/flacpicture v0.3.0
 	github.com/go-flac/flacvorbis v0.2.0
@@ -20,6 +21,7 @@ require (
 require (
 	github.com/beorn7/perks v1.0.1 // indirect
 	github.com/cespare/xxhash/v2 v2.3.0 // indirect
+	github.com/ebitengine/purego v0.10.1 // indirect
 	github.com/hashicorp/errwrap v1.1.0 // indirect
 	github.com/hashicorp/go-multierror v1.1.1 // indirect
 	github.com/jackc/pgpassfile v1.0.0 // indirect

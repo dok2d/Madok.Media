@@ -1,5 +1,6 @@
 <script lang="ts">
   import { onPasteImage } from '../lib/pasteImage';
+  import ImagePickModal from '../lib/ImagePickModal.svelte';
   // One franchise: its video items oldest-release-first. Members are unified
   // video_item rows, so cards link to the item page and posters come by id.
   import { api } from '../api/client';
@@ -55,13 +56,8 @@
     items = items.filter((x) => x.id !== m.id);
     if (!items.length) history.back();
   }
-  let posterInput: HTMLInputElement;
+  let showPick = false;
   let posterBusy = false;
-  async function uploadPoster(e: Event) {
-    const file = (e.target as HTMLInputElement).files?.[0];
-    if (file) await uploadPosterFile(file);
-    if (posterInput) posterInput.value = '';
-  }
   async function uploadPosterFile(file: File) {
     if (!loadedId) return;
     posterBusy = true;
@@ -78,7 +74,6 @@
       posterVer = Date.now();
     } finally {
       posterBusy = false;
-      if (posterInput) posterInput.value = '';
     }
   }
 
@@ -107,8 +102,7 @@
   </div>
   {#if isAdmin}
     <div class="adminbtns">
-      <input type="file" accept="image/*,.webp" bind:this={posterInput} on:change={uploadPoster} style="display:none" />
-      <button on:click={() => posterInput.click()} disabled={posterBusy}>
+      <button on:click={() => (showPick = true)} disabled={posterBusy}>
         {posterBusy ? 'Загрузка…' : hasPoster ? 'Сменить постер' : 'Загрузить постер'}
       </button>
       {#if sectionId}
@@ -138,6 +132,17 @@
       </div>
     {/each}
   </div>
+{/if}
+
+{#if showPick}
+  <ImagePickModal
+    title="Постер франшизы"
+    on:close={() => (showPick = false)}
+    on:pick={(e) => {
+      showPick = false;
+      void uploadPosterFile(e.detail);
+    }}
+  />
 {/if}
 
 <style>

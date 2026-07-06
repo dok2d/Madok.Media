@@ -1,5 +1,6 @@
 <script lang="ts">
   import { onPasteImage } from '../lib/pasteImage';
+  import ImagePickModal from '../lib/ImagePickModal.svelte';
   import { coverFallback } from '../lib/coverFallback';
   import { push } from 'svelte-spa-router';
   import { api } from '../api/client';
@@ -74,12 +75,7 @@
   }
 
   // Cover upload (multipart) — re-loads to refresh the image.
-  let coverInput: HTMLInputElement;
-  async function uploadCover(e: Event) {
-    const file = (e.target as HTMLInputElement).files?.[0];
-    if (file) await uploadCoverFile(file);
-    if (coverInput) coverInput.value = '';
-  }
+  let showPick = false;
   async function uploadCoverFile(file: File) {
     if (!pl) return;
     const fd = new FormData();
@@ -158,27 +154,29 @@
               {#if editable}
                 {#if pl.is_smart}<button on:click={() => { showMenu = false; freeze(); }}>Заморозить</button>{/if}
                 <button on:click={() => { showMenu = false; editingName = true; }}>Переименовать</button>
-                <button on:click={() => { showMenu = false; coverInput.click(); }}>Обложка…</button>
+                <button on:click={() => { showMenu = false; showPick = true; }}>Обложка…</button>
                 <button on:click={() => { showMenu = false; share(); }}>Поделиться</button>
                 <button class="danger" on:click={() => { showMenu = false; remove(); }}>Удалить</button>
               {/if}
             </Menu>
           {/if}
         </div>
-        {#if editable}
-          <input
-            type="file"
-            accept="image/*,.webp"
-            bind:this={coverInput}
-            on:change={uploadCover}
-            style="display:none"
-          />
-        {/if}
       </div>
     </div>
   </div>
 
   <TrackList {tracks} compact context={{ type: 'playlist', id: pl.id }} on:changed={load} />
+{/if}
+
+{#if showPick}
+  <ImagePickModal
+    title="Обложка плейлиста"
+    on:close={() => (showPick = false)}
+    on:pick={(e) => {
+      showPick = false;
+      void uploadCoverFile(e.detail);
+    }}
+  />
 {/if}
 
 <style>

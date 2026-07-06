@@ -1,6 +1,7 @@
 <script lang="ts">
   import { onMount } from 'svelte';
   import { onPasteImage } from '../lib/pasteImage';
+  import ImagePickModal from '../lib/ImagePickModal.svelte';
   import { api } from '../api/client';
   import type { SectionContent } from '../api/types';
   import MediaGrid from '../lib/MediaGrid.svelte';
@@ -15,7 +16,7 @@
   let content: SectionContent | null = null;
   let error = '';
   $: isAdmin = $user?.role === 'admin';
-  let coverInput: HTMLInputElement;
+  let showPick = false;
   let coverBust = 0;
 
   let loadedId = '';
@@ -47,11 +48,6 @@
     if (name == null || !name.trim()) return;
     await api.put(`/admin/containers/${container.id}`, { title: name.trim() });
     if (content?.container) content = { ...content, container: { ...content.container, title: name.trim() }, title: name.trim() };
-  }
-  async function uploadCover(e: Event) {
-    const file = (e.target as HTMLInputElement).files?.[0];
-    if (file) await uploadCoverFile(file);
-    if (coverInput) coverInput.value = '';
   }
   async function uploadCoverFile(file: File) {
     if (!container) return;
@@ -103,15 +99,25 @@
     {#if isAdmin}
       <div class="adminbtns">
         <button on:click={rename}>Переименовать</button>
-        <button on:click={() => coverInput.click()}>Обложка…</button>
+        <button on:click={() => (showPick = true)}>Обложка…</button>
         <button class="danger" on:click={remove}>Удалить</button>
-        <input type="file" accept="image/*,.webp" bind:this={coverInput} on:change={uploadCover} style="display:none" />
       </div>
     {/if}
   </div>
   {#key coverBust}
     <MediaGrid groups={content.groups} leaves={content.leaves} display={content.display} />
   {/key}
+{/if}
+
+{#if showPick}
+  <ImagePickModal
+    title="Обложка"
+    on:close={() => (showPick = false)}
+    on:pick={(e) => {
+      showPick = false;
+      void uploadCoverFile(e.detail);
+    }}
+  />
 {/if}
 
 <style>

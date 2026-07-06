@@ -1,5 +1,6 @@
 <script lang="ts">
   import { onPasteImage } from '../lib/pasteImage';
+  import ImagePickModal from '../lib/ImagePickModal.svelte';
   import { onMount } from 'svelte';
   import { user, logout, bootstrap, avatarVersion } from '../stores/auth';
   import { scrubTheme, setScrubTheme, type ScrubTheme } from '../stores/scrub';
@@ -24,13 +25,8 @@
     engine.setReplayGainMode((e.target as HTMLSelectElement).value as 'off' | 'track' | 'album');
   }
 
-  let avatarInput: HTMLInputElement;
+  let showPick = false;
   let avatarBusy = false;
-  async function uploadAvatar(e: Event) {
-    const file = (e.target as HTMLInputElement).files?.[0];
-    if (file) await uploadAvatarFile(file);
-    if (avatarInput) avatarInput.value = '';
-  }
   async function uploadAvatarFile(file: File) {
     // Some OSes report no MIME for .webp — an empty type must not reject the
     // file here; the server sniffs the real content type anyway.
@@ -122,20 +118,13 @@
         {$user.role === 'admin' ? 'администратор' : 'пользователь'}
       </span>
       <div class="avbtns">
-        <button on:click={() => avatarInput.click()} disabled={avatarBusy}>Загрузить фото</button>
+        <button on:click={() => (showPick = true)} disabled={avatarBusy}>Загрузить фото</button>
         {#if $user.has_avatar}
           <button on:click={resetAvatar} disabled={avatarBusy}>Сбросить</button>
         {/if}
         <a class="histlink" href="#/history"><Icon name="timer" size={14} /> История прослушиваний</a>
         <a class="histlink" href="#/dislikes/tracks"><Icon name="thumbs-down" size={14} /> Дизлайкнутое</a>
       </div>
-      <input
-        type="file"
-        accept="image/*,.webp"
-        bind:this={avatarInput}
-        on:change={uploadAvatar}
-        style="display:none"
-      />
     </div>
     <button class="out" on:click={logout}>Выйти</button>
   </div>
@@ -224,6 +213,17 @@
     {/if}
   </section>
 </div>
+
+{#if showPick}
+  <ImagePickModal
+    title="Аватар"
+    on:close={() => (showPick = false)}
+    on:pick={(e) => {
+      showPick = false;
+      void uploadAvatarFile(e.detail);
+    }}
+  />
+{/if}
 
 <style>
   /* Full-bleed hero strip instead of a floating island. */
