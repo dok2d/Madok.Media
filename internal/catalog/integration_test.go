@@ -254,6 +254,64 @@ func TestMusicHomeGenreTasteRank(t *testing.T) {
 	}
 }
 
+// TestGenreMap: nodes carry track/artist counts and the user's plays; an
+// artist with tracks in two genres produces exactly one edge between them,
+// weighted by the smaller genre's artist pool.
+func TestGenreMap(t *testing.T) {
+	e := setup(t)
+	ctx := context.Background()
+
+	var rockID, jazzID string
+	e.pool.QueryRow(ctx, `INSERT INTO genres (name) VALUES ('Рок') RETURNING id`).Scan(&rockID)
+	e.pool.QueryRow(ctx, `INSERT INTO genres (name) VALUES ('Джаз') RETURNING id`).Scan(&jazzID)
+
+	seedTrack := func(artistID, genreID, title string) string {
+		var id string
+		e.pool.QueryRow(ctx, `INSERT INTO tracks (path, title, artist_id, genre_id) VALUES ($1,$2,$3,$4) RETURNING id`,
+			"/m/"+title+".flac", title, artistID, genreID).Scan(&id)
+		return id
+	}
+	var spanning, rockOnly string
+	e.pool.QueryRow(ctx, `INSERT INTO artists (name) VALUES ('На стыке') RETURNING id`).Scan(&spanning)
+	e.pool.QueryRow(ctx, `INSERT INTO artists (name) VALUES ('Чистый рок') RETURNING id`).Scan(&rockOnly)
+	trackID := seedTrack(spanning, rockID, "р1")
+	seedTrack(spanning, jazzID, "д1")
+	seedTrack(rockOnly, rockID, "р2")
+	e.pool.Exec(ctx, `INSERT INTO listening_events (user_id, track_id, played_seconds, completed) VALUES ($1,$2,120,true)`,
+		e.uid, trackID)
+
+	_, m := e.get(t, "/api/v1/genres/map", e.token)
+	nodes, _ := m["nodes"].([]interface{})
+	if len(nodes) != 2 {
+		t.Fatalf("nodes = %d, want 2", len(nodes))
+	}
+	byName := map[string]map[string]interface{}{}
+	for _, raw := range nodes {
+		n := raw.(map[string]interface{})
+		byName[n["name"].(string)] = n
+	}
+	rock := byName["Рок"]
+	if rock == nil || int(rock["tracks"].(float64)) != 2 || int(rock["artists"].(float64)) != 2 {
+		t.Errorf("rock node = %v, want 2 tracks / 2 artists", rock)
+	}
+	if int(rock["user_plays"].(float64)) != 1 {
+		t.Errorf("rock user_plays = %v, want 1", rock["user_plays"])
+	}
+
+	edges, _ := m["edges"].([]interface{})
+	if len(edges) != 1 {
+		t.Fatalf("edges = %d, want 1 (the spanning artist)", len(edges))
+	}
+	ed := edges[0].(map[string]interface{})
+	if int(ed["shared"].(float64)) != 1 {
+		t.Errorf("edge shared = %v, want 1", ed["shared"])
+	}
+	// Jazz has 1 artist, rock 2 → weight = shared / min = 1/1.
+	if w := ed["weight"].(float64); w != 1.0 {
+		t.Errorf("edge weight = %v, want 1.0", w)
+	}
+}
+
 func containsTrack(data interface{}, id string) bool {
 	arr, ok := data.([]interface{})
 	if !ok {
