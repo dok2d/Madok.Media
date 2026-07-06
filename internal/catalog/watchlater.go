@@ -54,14 +54,20 @@ func rootOf(id string, m map[string]containerLite) (string, containerLite) {
 
 // continueNodes builds the continue-watching cards: newest first, one card per
 // series (or per standalone movie), linking to the exact in-progress episode.
+// Progress lives in video_resume_positions — the player reports there every
+// few seconds. (watched_items is only written when playback crosses ~90%, so
+// reading it here meant the row was permanently empty.) Items already marked
+// watched are excluded; duration 0/NULL (probe failed) still qualifies.
 func (s *Store) continueNodes(ctx context.Context, uid string, limit int) ([]MediaNode, error) {
 	rows, err := s.pool.Query(ctx, `
-		SELECT vi.id, vi.title, vi.container_id, vi.duration_seconds, wi.position_seconds
-		FROM watched_items wi
-		JOIN video_item vi ON vi.id = wi.item_id
-		WHERE wi.user_id = $1 AND vi.deleted_at IS NULL AND wi.position_seconds > 5
-		  AND (vi.duration_seconds IS NULL OR wi.position_seconds < vi.duration_seconds * 0.95)
-		ORDER BY wi.watched_at DESC
+		SELECT vi.id, vi.title, vi.container_id, vi.duration_seconds, vr.position_seconds
+		FROM video_resume_positions vr
+		JOIN video_item vi ON vi.id = vr.media_id
+		WHERE vr.user_id = $1 AND vr.media_type = 'item' AND vi.deleted_at IS NULL
+		  AND vr.position_seconds > 5
+		  AND (COALESCE(vi.duration_seconds, 0) <= 0 OR vr.position_seconds < vi.duration_seconds * 0.95)
+		  AND NOT EXISTS (SELECT 1 FROM watched_items wi WHERE wi.user_id = vr.user_id AND wi.item_id = vi.id)
+		ORDER BY vr.updated_at DESC
 		LIMIT 200`, uid)
 	if err != nil {
 		return nil, err

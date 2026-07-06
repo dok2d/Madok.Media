@@ -187,7 +187,7 @@
         markWatched(mediaId);
       } else if (mediaType === 'item') {
         watchedSent = true;
-        markWatchedItem(mediaId);
+        markWatchedItem(mediaId, absPos);
       }
     }
   }

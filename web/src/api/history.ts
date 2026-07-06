@@ -86,7 +86,8 @@ export function markWatched(episodeId: string): void {
   void api.post(`/episodes/${episodeId}/watched`, {});
 }
 
-// markWatchedItem marks a unified video item watched (new model).
-export function markWatchedItem(itemId: string): void {
-  void api.post(`/items/${itemId}/watched`, {});
+// markWatchedItem marks a unified video item watched (new model). The position
+// is stored alongside — an empty body used to leave position_seconds = 0.
+export function markWatchedItem(itemId: string, positionSeconds = 0): void {
+  void api.post(`/items/${itemId}/watched`, { position_seconds: positionSeconds });
 }

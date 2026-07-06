@@ -394,6 +394,67 @@ func TestGenreMap(t *testing.T) {
 	}
 }
 
+// TestVideoContinueRow: «Продолжить просмотр» reads the player's resume
+// positions (video_resume_positions), not watched_items — the latter is only
+// written at the ~90% mark, which kept the row permanently empty.
+func TestVideoContinueRow(t *testing.T) {
+	e := setup(t)
+	ctx := context.Background()
+	e.pool.Exec(ctx, `TRUNCATE video_item, video_resume_positions, watched_items CASCADE`)
+
+	var secID string
+	if err := e.pool.QueryRow(ctx, `INSERT INTO sections (name, domain) VALUES ('Фильмы', 'video') RETURNING id`).Scan(&secID); err != nil {
+		t.Fatalf("seed section: %v", err)
+	}
+	seedItem := func(title string, dur interface{}) string {
+		var id string
+		if err := e.pool.QueryRow(ctx, `INSERT INTO video_item (section_id, path, title, duration_seconds) VALUES ($1,$2,$3,$4) RETURNING id`,
+			secID, "/v/"+title+".mkv", title, dur).Scan(&id); err != nil {
+			t.Fatalf("seed item: %v", err)
+		}
+		return id
+	}
+	inProgress := seedItem("На середине", 600.0)
+	noDur := seedItem("Без длительности", nil)
+	almostDone := seedItem("Досмотрен почти", 600.0)
+	untouched := seedItem("Не начат", 600.0)
+
+	put := func(id string, pos float64) {
+		if _, err := e.pool.Exec(ctx, `INSERT INTO video_resume_positions (user_id, media_type, media_id, position_seconds) VALUES ($1,'item',$2,$3)`,
+			e.uid, id, pos); err != nil {
+			t.Fatalf("seed resume: %v", err)
+		}
+	}
+	put(inProgress, 120)
+	put(noDur, 42)
+	put(almostDone, 590) // >95% → не «недосмотрен»
+
+	_, m := e.get(t, "/api/v1/video/home", e.token)
+	ids := map[string]bool{}
+	cont, _ := m["continue"].([]interface{})
+	for _, raw := range cont {
+		ids[raw.(map[string]interface{})["id"].(string)] = true
+	}
+	if !ids[inProgress] || !ids[noDur] {
+		t.Errorf("continue row must include in-progress items; got %v", ids)
+	}
+	if ids[almostDone] || ids[untouched] {
+		t.Errorf("continue row must skip finished/untouched items; got %v", ids)
+	}
+
+	// Отметка «просмотрено» (пишется пакетом history) убирает тайтл из ряда.
+	if _, err := e.pool.Exec(ctx, `INSERT INTO watched_items (user_id, item_id, position_seconds) VALUES ($1,$2,480)`,
+		e.uid, inProgress); err != nil {
+		t.Fatalf("mark watched: %v", err)
+	}
+	_, m2 := e.get(t, "/api/v1/video/home", e.token)
+	for _, raw := range m2["continue"].([]interface{}) {
+		if raw.(map[string]interface{})["id"] == inProgress {
+			t.Error("watched item still in continue row")
+		}
+	}
+}
+
 func containsTrack(data interface{}, id string) bool {
 	arr, ok := data.([]interface{})
 	if !ok {
