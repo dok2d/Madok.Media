@@ -30,6 +30,11 @@
   let hovered = -1;
   let raf = 0;
   let alpha = 1;
+  // Radial placement targets: node size → ring radius (big genres far out).
+  let rMin = 0;
+  let rMax = 1;
+  let maxRad = 300;
+  const Y_SQUEEZE = 1.5; // elliptical rings → widescreen layout
 
   // ── Viewport (world-coordinate rect shown by the SVG) ──────────────────
   let svgEl: SVGSVGElement;
@@ -205,6 +210,10 @@
       neighbors[e.b].add(e.a);
     }
 
+    rMin = Math.min(...nodes.map((n) => n.r));
+    rMax = Math.max(...nodes.map((n) => n.r));
+    maxRad = 150 + nodes.length * 7;
+
     alpha = pos ? 0.3 : 1; // after an edit, settle gently instead of reshuffling
     raf = requestAnimationFrame(tick);
   }
@@ -246,10 +255,20 @@
         b.vx -= dx * f * alpha;
         b.vy -= dy * f * alpha;
       }
-      // Weak gravity keeps disconnected components on one screen.
+      // Radial placement instead of plain gravity: each node seeks a ring
+      // whose radius grows with its size, so the biggest genres sit at the
+      // outskirts and small ones fill the middle; mutual repulsion spreads
+      // same-ring nodes around the circle. Rings are elliptical (y squeezed)
+      // for a widescreen layout. This also keeps disconnected components on
+      // one screen — the ring target is finite.
       for (const n of nodes) {
-        n.vx -= n.x * 0.0022 * alpha;
-        n.vy -= n.y * 0.004 * alpha;
+        const ex = n.x;
+        const ey = n.y * Y_SQUEEZE;
+        const d = Math.sqrt(ex * ex + ey * ey) + 0.01;
+        const target = (rMax > rMin ? (n.r - rMin) / (rMax - rMin) : 0.5) * maxRad;
+        const f = ((target - d) / d) * 0.03;
+        n.vx += ex * f * alpha;
+        n.vy += (ey * f * alpha) / Y_SQUEEZE;
         n.vx *= 0.82;
         n.vy *= 0.82;
         n.x += n.vx;
