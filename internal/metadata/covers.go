@@ -86,6 +86,25 @@ func snapSize(s int) int {
 	return CoverSizes[len(CoverSizes)-1]
 }
 
+// fallbackSizes orders the variants to try when the requested one is missing:
+// the requested size and larger first (ascending), smaller ones last
+// (descending) — browsers upscale a small fallback to the slot's size, so
+// serving 128px against a 512px request renders visibly blurry.
+func fallbackSizes(size int) []int {
+	out := make([]int, 0, len(CoverSizes))
+	for _, v := range CoverSizes {
+		if v >= size {
+			out = append(out, v)
+		}
+	}
+	for i := len(CoverSizes) - 1; i >= 0; i-- {
+		if CoverSizes[i] < size {
+			out = append(out, CoverSizes[i])
+		}
+	}
+	return out
+}
+
 // Routes registers GET /api/v1/covers/{id}.
 func (c *CoverStore) Routes(r chi.Router) {
 	r.Get("/api/v1/covers/{id}", c.serve)
@@ -106,9 +125,10 @@ func (c *CoverStore) serve(w http.ResponseWriter, r *http.Request) {
 	path := c.Path(id, size)
 	info, err := os.Stat(path)
 	if err != nil {
-		// Fall back across sizes and to the legacy square format so nothing
-		// that used to render goes missing during the lazy regeneration.
-		for _, alt := range CoverSizes {
+		// Fall back across sizes (requested-or-larger first) and to the
+		// legacy square format so nothing that used to render goes missing
+		// during the lazy regeneration.
+		for _, alt := range fallbackSizes(size) {
 			for _, cand := range []string{c.Path(id, alt), c.legacyPath(id, alt)} {
 				if info2, err2 := os.Stat(cand); err2 == nil {
 					path, info = cand, info2

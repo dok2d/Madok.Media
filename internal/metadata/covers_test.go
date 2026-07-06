@@ -8,6 +8,29 @@ import (
 	"github.com/disintegration/imaging"
 )
 
+// A missing variant must fall back to the requested size or LARGER before
+// ever considering smaller files — an upscaled 128px fallback for a 512px
+// request is what made covers look pixelated during lazy regeneration.
+func TestFallbackSizesPreferLarger(t *testing.T) {
+	cases := map[int][]int{
+		128:  {128, 512, 1024},
+		512:  {512, 1024, 128},
+		1024: {1024, 512, 128},
+	}
+	for size, want := range cases {
+		got := fallbackSizes(size)
+		if len(got) != len(want) {
+			t.Fatalf("fallbackSizes(%d) = %v, want %v", size, got, want)
+		}
+		for i := range want {
+			if got[i] != want[i] {
+				t.Errorf("fallbackSizes(%d) = %v, want %v", size, got, want)
+				break
+			}
+		}
+	}
+}
+
 func TestCoverGenerate(t *testing.T) {
 	dir := t.TempDir()
 	store, err := NewCoverStore(dir)
