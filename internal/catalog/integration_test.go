@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"strings"
 	"testing"
 	"time"
 
@@ -185,6 +186,71 @@ func TestRussianSearch(t *testing.T) {
 	_, m2 := e.get(t, "/api/v1/search?q=ночь&type=track", e.token)
 	if containsTrack(m2["tracks"], ids["Спокойная ночь"]) {
 		t.Error("disliked track appears in search results")
+	}
+}
+
+// TestMusicHomeGenreTasteRank: albums inside a genre block on the music home
+// are ranked toward the user's taste with jitter — the album whose artist the
+// user plays and likes must always come first (taste terms cap at 2.5 vs
+// jitter's [0,1)), while the no-signal tail reshuffles between requests.
+func TestMusicHomeGenreTasteRank(t *testing.T) {
+	e := setup(t)
+	ctx := context.Background()
+
+	var genreID string
+	e.pool.QueryRow(ctx, `INSERT INTO genres (name) VALUES ('Рок') RETURNING id`).Scan(&genreID)
+
+	seedAlbum := func(artist, album string) (albumID, trackID string) {
+		var artistID string
+		e.pool.QueryRow(ctx, `INSERT INTO artists (name) VALUES ($1) RETURNING id`, artist).Scan(&artistID)
+		e.pool.QueryRow(ctx, `INSERT INTO albums (title, artist_id, genre_id) VALUES ($1,$2,$3) RETURNING id`,
+			album, artistID, genreID).Scan(&albumID)
+		e.pool.QueryRow(ctx, `INSERT INTO tracks (path, title, artist_id, album_id, genre_id) VALUES ($1,$2,$3,$4,$5) RETURNING id`,
+			"/m/"+artist+"/"+album+".flac", album, artistID, albumID, genreID).Scan(&trackID)
+		return
+	}
+
+	favAlbum, favTrack := seedAlbum("Кино", "Группа крови")
+	for _, a := range []string{"А", "Б", "В", "Г", "Д"} {
+		seedAlbum("Артист "+a, "Альбом "+a)
+	}
+
+	for i := 0; i < 5; i++ {
+		e.pool.Exec(ctx, `INSERT INTO listening_events (user_id, track_id, played_seconds, completed) VALUES ($1,$2,180,true)`,
+			e.uid, favTrack)
+	}
+	if code := e.do(t, "POST", "/api/v1/favorites/tracks/"+favTrack, e.token); code != http.StatusOK {
+		t.Fatalf("favorite: %d", code)
+	}
+
+	genreAlbums := func() []string {
+		_, m := e.get(t, "/api/v1/music/home", e.token)
+		blocks, _ := m["genres"].([]interface{})
+		if len(blocks) == 0 {
+			t.Fatal("no genre blocks on music home")
+		}
+		albums, _ := blocks[0].(map[string]interface{})["albums"].([]interface{})
+		if len(albums) != 6 {
+			t.Fatalf("genre block albums = %d, want 6", len(albums))
+		}
+		ids := make([]string, 0, len(albums))
+		for _, a := range albums {
+			ids = append(ids, a.(map[string]interface{})["id"].(string))
+		}
+		return ids
+	}
+
+	tails := map[string]bool{}
+	for i := 0; i < 8; i++ {
+		ids := genreAlbums()
+		if ids[0] != favAlbum {
+			t.Fatalf("run %d: first album = %s, want the favoured %s", i, ids[0], favAlbum)
+		}
+		tails[strings.Join(ids[1:], ",")] = true
+	}
+	// 5 no-signal albums → 120 permutations; 8 identical draws ≈ impossible.
+	if len(tails) < 2 {
+		t.Error("tail order never changed across 8 requests — jitter is not applied")
 	}
 }
 

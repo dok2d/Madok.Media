@@ -210,8 +210,9 @@ func (s *Store) musicDiscover(w http.ResponseWriter, r *http.Request) {
 }
 
 // topGenres ranks genres for a user by a weighted score of plays + likes (likes
-// count triple), then loads each genre's albums. New users with no history fall
-// back to the most populated genres so the page is never empty. It returns both
+// count triple), then loads each genre's albums, taste-ranked with jitter (see
+// the album query below). New users with no history fall back to the most
+// populated genres so the page is never empty. It returns both
 // the ordered genre ids (for playlist seeding) and the ready-to-render blocks.
 func (s *Store) topGenres(ctx context.Context, uid string) ([]string, []genreHomeBlock) {
 	const maxGenres = 8
@@ -278,16 +279,45 @@ func (s *Store) topGenres(ctx context.Context, uid string) ([]string, []genreHom
 	}
 
 	// One windowed query for the top albums of ALL ranked genres, instead of a
-	// per-genre query loop (was up to 8 round-trips).
+	// per-genre query loop (was up to 8 round-trips). Within a genre albums are
+	// ranked toward the user's taste — affinity to the album's artist
+	// (plays + likes×3, normalized, like topGenres/musicDiscover) plus liked
+	// tracks on the album itself — with uniform jitter on top, so favourites
+	// float up but the row reshuffles between visits. Taste terms cap at 1.5+1.0
+	// against random()'s [0,1): taste dominates but never pins the order. New
+	// users (empty taste CTEs) get a pure random rotation.
 	albRows, err := s.pool.Query(ctx, `
+		WITH artist_taste AS (
+			SELECT t.artist_id AS aid,
+			       (count(*) + 3 * count(*) FILTER (WHERE f.track_id IS NOT NULL))::float AS score
+			FROM listening_events le
+			JOIN tracks t ON t.id = le.track_id
+			LEFT JOIN favorites f ON f.user_id = le.user_id AND f.track_id = t.id
+			WHERE le.user_id = $3 AND t.artist_id IS NOT NULL AND t.section_id IS NULL
+			GROUP BY t.artist_id
+		), artist_max AS (SELECT COALESCE(max(score), 0) AS m FROM artist_taste
+		), album_likes AS (
+			SELECT t.album_id AS bid, count(*)::float AS n
+			FROM favorites f JOIN tracks t ON t.id = f.track_id
+			WHERE f.user_id = $3 AND t.album_id IS NOT NULL AND t.section_id IS NULL
+			GROUP BY t.album_id
+		), album_max AS (SELECT COALESCE(max(n), 0) AS m FROM album_likes)
 		SELECT id, title, artist_id, artist_name, year, genre_id, cover_path, description, created_at, aj FROM (
 			SELECT al.id, al.title, al.artist_id, ar.name AS artist_name, al.year, al.genre_id,
 				al.cover_path, al.description, al.created_at, `+albumArtistsAgg+` AS aj,
-				row_number() OVER (PARTITION BY al.genre_id ORDER BY al.created_at DESC, al.title) AS rn
-			FROM albums al LEFT JOIN artists ar ON ar.id = al.artist_id
+				row_number() OVER (PARTITION BY al.genre_id ORDER BY
+					COALESCE(ta.score / NULLIF(am.m, 0), 0) * 1.5
+					+ COALESCE(bl.n / NULLIF(bm.m, 0), 0)
+					+ random() DESC) AS rn
+			FROM albums al
+			LEFT JOIN artists ar ON ar.id = al.artist_id
+			LEFT JOIN artist_taste ta ON ta.aid = al.artist_id
+			LEFT JOIN album_likes bl ON bl.bid = al.id
+			CROSS JOIN artist_max am
+			CROSS JOIN album_max bm
 			WHERE al.genre_id = ANY($1::uuid[])
 			  AND EXISTS (SELECT 1 FROM tracks t WHERE t.album_id = al.id AND t.section_id IS NULL AND t.deleted_at IS NULL)
-		) x WHERE rn <= $2 ORDER BY genre_id, rn`, ids, albumsPerGenre)
+		) x WHERE rn <= $2 ORDER BY genre_id, rn`, ids, albumsPerGenre, uid)
 	if err != nil {
 		return ids, nil
 	}
