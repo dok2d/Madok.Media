@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { onPasteImage } from '../lib/pasteImage';
   // One franchise: its video items oldest-release-first. Members are unified
   // video_item rows, so cards link to the item page and posters come by id.
   import { api } from '../api/client';
@@ -58,7 +59,11 @@
   let posterBusy = false;
   async function uploadPoster(e: Event) {
     const file = (e.target as HTMLInputElement).files?.[0];
-    if (!file || !loadedId) return;
+    if (file) await uploadPosterFile(file);
+    if (posterInput) posterInput.value = '';
+  }
+  async function uploadPosterFile(file: File) {
+    if (!loadedId) return;
     posterBusy = true;
     try {
       const fd = new FormData();
@@ -82,6 +87,9 @@
     await api.del('/admin/franchises/' + loadedId);
     history.back();
   }
+
+  import { onMount as __om } from 'svelte';
+  __om(() => onPasteImage((f) => isAdmin && void uploadPosterFile(f)));
 </script>
 
 <Crumbs items={[{ title: 'Видео', href: '#/video' }]} current={title || 'Франшиза'} />

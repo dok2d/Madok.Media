@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { onPasteImage } from '../lib/pasteImage';
   import { onMount } from 'svelte';
   import { user, logout, bootstrap, avatarVersion } from '../stores/auth';
   import { scrubTheme, setScrubTheme, type ScrubTheme } from '../stores/scrub';
@@ -27,7 +28,10 @@
   let avatarBusy = false;
   async function uploadAvatar(e: Event) {
     const file = (e.target as HTMLInputElement).files?.[0];
-    if (!file) return;
+    if (file) await uploadAvatarFile(file);
+    if (avatarInput) avatarInput.value = '';
+  }
+  async function uploadAvatarFile(file: File) {
     if (!file.type.startsWith('image/')) {
       await alertModal('Выберите изображение.');
       return;
@@ -98,7 +102,11 @@
     location.reload(); // слой декора рендерится при старте приложения
   }
 
-  onMount(loadLastfm);
+  onMount(() => {
+    void loadLastfm();
+    // Ctrl+V со скопированной картинкой = загрузка аватара.
+    return onPasteImage((f) => void uploadAvatarFile(f));
+  });
 </script>
 
 {#if $user}

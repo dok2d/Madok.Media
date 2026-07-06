@@ -15,7 +15,8 @@ func TestCoverGenerate(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	// Build a non-square source image to exercise center-crop.
+	// Non-square source: variants must PRESERVE the 2:1 aspect (the old square
+	// center-crop made video frames/posters render zoomed-in).
 	src := imaging.New(800, 400, color.NRGBA{R: 10, G: 120, B: 200, A: 255})
 	var buf bytes.Buffer
 	if err := imaging.Encode(&buf, src, imaging.PNG); err != nil {
@@ -37,8 +38,12 @@ func TestCoverGenerate(t *testing.T) {
 			continue
 		}
 		b := img.Bounds()
-		if b.Dx() != size || b.Dy() != size {
-			t.Errorf("%dpx variant is %dx%d, want square %d", size, b.Dx(), b.Dy(), size)
+		wantW := size
+		if wantW > 800 {
+			wantW = 800 // Fit never upscales
+		}
+		if b.Dx() != wantW || b.Dy() != wantW/2 {
+			t.Errorf("%dpx variant is %dx%d, want %dx%d (2:1 preserved)", size, b.Dx(), b.Dy(), wantW, wantW/2)
 		}
 	}
 }

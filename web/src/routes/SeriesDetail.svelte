@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { onPasteImage } from '../lib/pasteImage';
   import { coverFallback } from '../lib/coverFallback';
   import { push } from 'svelte-spa-router';
   import { api } from '../api/client';
@@ -22,7 +23,11 @@
 
   async function uploadCover(e: Event) {
     const file = (e.target as HTMLInputElement).files?.[0];
-    if (!file || !series) return;
+    if (file) await uploadCoverFile(file);
+    if (coverInput) coverInput.value = '';
+  }
+  async function uploadCoverFile(file: File) {
+    if (!series) return;
     const fd = new FormData();
     fd.append('cover', file);
     try {
@@ -92,6 +97,9 @@
       episodes = episodes;
     }
   }
+
+  import { onMount as __om } from 'svelte';
+  __om(() => onPasteImage((f) => void uploadCoverFile(f)));
 </script>
 
 {#if error}<p class="err">{error}</p>{/if}

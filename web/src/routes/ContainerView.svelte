@@ -1,4 +1,6 @@
 <script lang="ts">
+  import { onMount } from 'svelte';
+  import { onPasteImage } from '../lib/pasteImage';
   import { api } from '../api/client';
   import type { SectionContent } from '../api/types';
   import MediaGrid from '../lib/MediaGrid.svelte';
@@ -48,7 +50,11 @@
   }
   async function uploadCover(e: Event) {
     const file = (e.target as HTMLInputElement).files?.[0];
-    if (!file || !container) return;
+    if (file) await uploadCoverFile(file);
+    if (coverInput) coverInput.value = '';
+  }
+  async function uploadCoverFile(file: File) {
+    if (!container) return;
     const fd = new FormData();
     fd.append('cover', file);
     const res = await fetch(`/api/v1/admin/containers/${container.id}/cover`, {
@@ -59,6 +65,8 @@
     if (res.ok) coverBust++;
     else await confirmModal('Не удалось загрузить обложку', { ok: 'OK' });
   }
+  onMount(() => onPasteImage((f) => isAdmin && void uploadCoverFile(f)));
+
   async function remove() {
     if (!container) return;
     if (!(await confirmModal(`Удалить «${container.title}»? Вложенные удалятся, элементы станут без контейнера.`, { ok: 'Удалить', danger: true }))) return;
