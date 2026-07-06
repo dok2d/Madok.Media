@@ -10,7 +10,7 @@
   // or ⤢ = fit); it auto-fits only until the user takes over. Admins get an
   // edit mode: pick two genres → add/hide/reset the link between them
   // (genre_link_overrides on the server).
-  import { onMount } from 'svelte';
+  import { onMount, tick as domTick } from 'svelte';
   import { api } from '../api/client';
   import { user } from '../stores/auth';
   import Icon from '../lib/Icon.svelte';
@@ -21,6 +21,27 @@
   type GEdge = { a: number; b: number; shared: number; weight: number; manual: boolean; hidden: boolean };
 
   $: isAdmin = $user?.role === 'admin';
+
+  // Graph or plain chip list. Phones default to the list — the graph stays
+  // available as an option (pannable + pinch-zoomable); the choice persists.
+  const storedView = localStorage.getItem('genres:view');
+  let viewMode: 'graph' | 'list' =
+    storedView === 'graph' || storedView === 'list'
+      ? storedView
+      : window.matchMedia('(max-width: 700px)').matches
+        ? 'list'
+        : 'graph';
+  async function setView(v: 'graph' | 'list') {
+    viewMode = v;
+    localStorage.setItem('genres:view', v);
+    if (v === 'graph') {
+      await domTick(); // svg mounts after the switch — only then can we fit
+      fit();
+    } else {
+      editMode = false;
+      sel = [];
+    }
+  }
 
   let nodes: GNode[] = [];
   let edges: GEdge[] = []; // includes hidden ones (flagged) for the edit mode
@@ -97,17 +118,39 @@
     startY = 0,
     startVX = 0,
     startVY = 0;
+  // Touch: two active pointers = pinch zoom around their midpoint.
+  const pointers = new Map<number, { x: number; y: number }>();
+  let pinchDist = 0;
+  function pinch(): { d: number; mx: number; my: number } {
+    const [p1, p2] = [...pointers.values()];
+    return { d: Math.hypot(p2.x - p1.x, p2.y - p1.y), mx: (p1.x + p2.x) / 2, my: (p1.y + p2.y) / 2 };
+  }
   function onPointerDown(ev: PointerEvent) {
-    if (ev.button !== 0) return;
+    if (ev.pointerType === 'mouse' && ev.button !== 0) return;
+    pointers.set(ev.pointerId, { x: ev.clientX, y: ev.clientY });
+    svgEl.setPointerCapture(ev.pointerId);
+    if (pointers.size === 2) {
+      panning = false;
+      moved = true; // a pinch is never a click
+      pinchDist = pinch().d;
+      return;
+    }
     panning = true;
     moved = false;
     startX = ev.clientX;
     startY = ev.clientY;
     startVX = view.x;
     startVY = view.y;
-    svgEl.setPointerCapture(ev.pointerId);
   }
   function onPointerMove(ev: PointerEvent) {
+    if (!pointers.has(ev.pointerId)) return;
+    pointers.set(ev.pointerId, { x: ev.clientX, y: ev.clientY });
+    if (pointers.size === 2) {
+      const { d, mx, my } = pinch();
+      if (pinchDist > 0 && d > 0) zoomAt(mx, my, pinchDist / d);
+      pinchDist = d;
+      return;
+    }
     if (!panning) return;
     const dx = ev.clientX - startX;
     const dy = ev.clientY - startY;
@@ -121,7 +164,9 @@
       y: startVY - (dy / rect.height) * view.h,
     };
   }
-  function onPointerUp() {
+  function onPointerUp(ev: PointerEvent) {
+    pointers.delete(ev.pointerId);
+    pinchDist = 0;
     panning = false;
   }
   function refit() {
@@ -255,18 +300,25 @@
         b.vx -= dx * f * alpha;
         b.vy -= dy * f * alpha;
       }
-      // Radial placement instead of plain gravity: each node seeks a ring
-      // whose radius grows with its size, so the biggest genres sit at the
-      // outskirts and small ones fill the middle; mutual repulsion spreads
-      // same-ring nodes around the circle. Rings are elliptical (y squeezed)
-      // for a widescreen layout. This also keeps disconnected components on
-      // one screen — the ring target is finite.
-      for (const n of nodes) {
+      // Radial placement instead of plain gravity. Three roles:
+      //  · unlinked genres — firmly to the CENTRE (they have no cluster to
+      //    belong to, so the middle is theirs);
+      //  · the biggest genres — firmly to the OUTER ring (force grows with
+      //    size², so the giants really stick to the edges);
+      //  · small linked genres — barely any radial pull: their springs drag
+      //    them next to the big neighbour they share artists with.
+      // Rings are elliptical (y squeezed) for a widescreen layout; finite
+      // targets keep every component on one screen.
+      for (let i = 0; i < nodes.length; i++) {
+        const n = nodes[i];
         const ex = n.x;
         const ey = n.y * Y_SQUEEZE;
         const d = Math.sqrt(ex * ex + ey * ey) + 0.01;
-        const target = (rMax > rMin ? (n.r - rMin) / (rMax - rMin) : 0.5) * maxRad;
-        const f = ((target - d) / d) * 0.03;
+        const sn = rMax > rMin ? (n.r - rMin) / (rMax - rMin) : 0.5;
+        const linked = neighbors[i]?.size > 0;
+        const target = linked ? (0.45 + 0.55 * sn) * maxRad : 0;
+        const k = linked ? 0.008 + 0.05 * sn * sn : 0.03;
+        const f = ((target - d) / d) * k;
         n.vx += ex * f * alpha;
         n.vy += (ey * f * alpha) / Y_SQUEEZE;
         n.vx *= 0.82;
@@ -371,11 +423,17 @@
 
 <div class="head">
   <h1>Жанры</h1>
-  {#if isAdmin && nodes.length}
-    <button class="editbtn" class:on={editMode} on:click={toggleEdit}>
-      <Icon name="edit" size={14} />
-      {editMode ? 'Готово' : 'Настроить связи'}
-    </button>
+  {#if nodes.length}
+    <div class="seg" role="tablist" aria-label="Вид">
+      <button class:on={viewMode === 'graph'} on:click={() => setView('graph')}>Карта</button>
+      <button class:on={viewMode === 'list'} on:click={() => setView('list')}>Список</button>
+    </div>
+    {#if isAdmin && viewMode === 'graph'}
+      <button class="editbtn" class:on={editMode} on:click={toggleEdit}>
+        <Icon name="edit" size={14} />
+        {editMode ? 'Готово' : 'Настроить связи'}
+      </button>
+    {/if}
   {/if}
 </div>
 {#if error}<p class="err">{error}</p>{/if}
@@ -383,13 +441,23 @@
   <p class="muted">Пока нет жанров с треками в каталоге.</p>
 {/if}
 
-{#if nodes.length}
+{#if nodes.length && viewMode === 'list'}
+  <ul class="chips">
+    {#each nodes as n (n.id)}
+      <li>
+        <a href={'#/music/genres/' + n.id}>{n.name}<span class="cnt">{n.tracks}</span></a>
+      </li>
+    {/each}
+  </ul>
+{/if}
+
+{#if nodes.length && viewMode === 'graph'}
   <p class="legend muted">
     {#if editMode}
       Выберите два жанра, чтобы добавить, скрыть или сбросить связь между ними. Пунктир — скрытые связи.
     {:else}
-      Размер круга — количество треков, насыщенность — сколько слушаете вы, линии — общие артисты. Колесо — масштаб,
-      перетаскивание — перемещение, двойной клик — вписать.
+      Размер круга — количество треков, насыщенность — сколько слушаете вы, линии — общие артисты. Колесо или щипок —
+      масштаб, перетаскивание — перемещение, двойной клик — вписать.
     {/if}
   </p>
   <div class="map">
@@ -495,6 +563,50 @@
     display: flex;
     align-items: center;
     gap: 1rem;
+    flex-wrap: wrap;
+  }
+  .seg {
+    display: inline-flex;
+    border: 1px solid var(--border);
+    border-radius: var(--radius-pill);
+    overflow: hidden;
+    background: var(--bg-primary);
+  }
+  .seg button {
+    padding: 0.3rem 0.9rem;
+    border: none;
+    background: transparent;
+    color: var(--text-secondary);
+    cursor: pointer;
+    font: inherit;
+  }
+  .seg button.on {
+    background: var(--bg-secondary);
+    color: var(--text-primary);
+  }
+  .chips {
+    list-style: none;
+    padding: 0;
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.5rem;
+  }
+  .chips a {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.45rem;
+    padding: 0.3rem 0.7rem;
+    background: var(--bg-secondary);
+    border-radius: var(--radius-pill);
+    color: inherit;
+    text-decoration: none;
+  }
+  .chips a:hover {
+    color: var(--accent);
+  }
+  .chips .cnt {
+    color: var(--text-secondary);
+    font-size: 0.8rem;
   }
   .editbtn {
     display: inline-flex;
@@ -538,26 +650,43 @@
   svg:active {
     cursor: grabbing;
   }
+  @media (max-width: 700px) {
+    svg {
+      height: 62vh;
+      min-height: 300px;
+    }
+    .legend {
+      font-size: 0.8rem;
+    }
+  }
+  /* One clean capsule instead of three floating squares. */
   .zoomctl {
     position: absolute;
     top: 0.6rem;
     right: 0.6rem;
     display: flex;
     flex-direction: column;
-    gap: 0.25rem;
+    border: 1px solid var(--border);
+    border-radius: var(--radius-md);
+    overflow: hidden;
+    background: var(--bg-secondary);
+    box-shadow: 0 2px 10px rgba(0, 0, 0, 0.25);
   }
   .zoomctl button {
-    width: 30px;
-    height: 30px;
+    width: 34px;
+    height: 34px;
     display: grid;
     place-items: center;
-    border: 1px solid var(--border);
-    border-radius: var(--radius-sm, 6px);
-    background: var(--bg-secondary);
+    border: none;
+    background: transparent;
     color: var(--text-primary);
     cursor: pointer;
   }
+  .zoomctl button + button {
+    border-top: 1px solid var(--border);
+  }
   .zoomctl button:hover {
+    background: var(--bg-primary);
     color: var(--accent);
   }
   .panel {
