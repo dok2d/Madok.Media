@@ -234,8 +234,8 @@
 </div>
 
 {#if dlgItem}
-  <div class="scrim" role="presentation" on:click={() => (dlgItem = null)}>
-    <div class="dlg" role="dialog" aria-label="Параметры конвертации" on:click|stopPropagation>
+  <div class="scrim" role="presentation" on:click={(e) => e.target === e.currentTarget && (dlgItem = null)}>
+    <div class="dlg" role="dialog" aria-label="Параметры конвертации">
       <h3>{dlgItem.title}</h3>
       {#if probing}
         <p class="muted">Анализ файла…</p>

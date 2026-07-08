@@ -293,6 +293,7 @@
         id={'fam-' + nodes[f.hub].id}
         class:kin={hoveredFam >= 0 && hoveredFam !== fi && isRelated(hoveredFam, fi)}
         class:flash={flashFam === fi}
+        role="group"
         on:mouseenter={() => (hoveredFam = fi)}
         on:mouseleave={() => (hoveredFam = -1)}
       >

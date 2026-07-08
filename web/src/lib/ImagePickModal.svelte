@@ -60,8 +60,8 @@
   });
 </script>
 
-<div class="scrim" role="presentation" on:click={() => dispatch('close')}>
-  <div class="dlg" role="dialog" aria-label={title} on:click|stopPropagation>
+<div class="scrim" role="presentation" on:click={(e) => e.target === e.currentTarget && dispatch('close')}>
+  <div class="dlg" role="dialog" aria-label={title}>
     <h3>{title}</h3>
     <div
       class="drop"
