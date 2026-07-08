@@ -464,6 +464,50 @@
     clearTimeout(hideTimer);
     hideTimer = setTimeout(() => (showControls = playing ? false : true), 5000);
   }
+  function hideControlsNow() {
+    clearTimeout(hideTimer);
+    showControls = false;
+  }
+
+  // ── Touch UX, YouTube grammar ─────────────────────────────────────────
+  // Tap = toggle controls; double-tap on the side thirds = ±10s (repeats
+  // accumulate into one indicator); double-tap centre = play/pause. Desktop
+  // keeps click = play/pause, double-click = fullscreen.
+  const isTouch = window.matchMedia('(pointer: coarse)').matches;
+  let lastTapAt = 0;
+  let tapTimer: ReturnType<typeof setTimeout> | null = null;
+  let seekFlash: { side: 'l' | 'r'; total: number } | null = null;
+  let seekFlashTimer: ReturnType<typeof setTimeout> | null = null;
+
+  function flashSeek(side: 'l' | 'r') {
+    seekFlash = seekFlash && seekFlash.side === side ? { side, total: seekFlash.total + 10 } : { side, total: 10 };
+    if (seekFlashTimer) clearTimeout(seekFlashTimer);
+    seekFlashTimer = setTimeout(() => (seekFlash = null), 700);
+    seekBy(side === 'l' ? -10 : 10);
+  }
+  function onVideoClick(e: MouseEvent) {
+    if (!isTouch) {
+      togglePlay();
+      return;
+    }
+    const now = Date.now();
+    if (now - lastTapAt < 350) {
+      lastTapAt = 0;
+      if (tapTimer) clearTimeout(tapTimer);
+      const rect = container.getBoundingClientRect();
+      const frac = (e.clientX - rect.left) / rect.width;
+      if (frac < 0.35) flashSeek('l');
+      else if (frac > 0.65) flashSeek('r');
+      else togglePlay();
+      return;
+    }
+    lastTapAt = now;
+    // Wait out the double-tap window before toggling the controls.
+    tapTimer = setTimeout(() => {
+      if (showControls) hideControlsNow();
+      else revealControls();
+    }, 350);
+  }
 
 
   let offs: Array<() => void> = [];
@@ -567,14 +611,14 @@
   class:fs={isFullscreen}
   use:fitAvailable
   bind:this={container}
-  on:mousemove={revealControls}
+  on:mousemove={() => !isTouch && revealControls()}
   role="application"
 >
   <!-- svelte-ignore a11y-media-has-caption -->
   <video
     bind:this={video}
-    on:click={togglePlay}
-    on:dblclick={toggleFullscreen}
+    on:click={onVideoClick}
+    on:dblclick={() => !isTouch && toggleFullscreen()}
     on:play={() => (playing = true)}
     on:pause={() => (playing = false)}
     on:timeupdate={onTimeUpdate}
@@ -612,6 +656,25 @@
           <button on:click={startOver}>С начала</button>
         </div>
       </div>
+    </div>
+  {/if}
+
+  {#if isTouch && showControls && !showResume}
+    <div class="tapctl">
+      {#if prevHref}
+        <button on:click|stopPropagation={goPrev} title="Предыдущее"><Icon name="skip-back" size={22} /></button>
+      {/if}
+      <button class="big" on:click|stopPropagation={togglePlay} title="Play/Pause">
+        <Icon name={playing ? 'pause' : 'play'} size={30} />
+      </button>
+      {#if nextHref}
+        <button on:click|stopPropagation={goNext} title="Следующее"><Icon name="skip-forward" size={22} /></button>
+      {/if}
+    </div>
+  {/if}
+  {#if seekFlash}
+    <div class="seekflash" class:l={seekFlash.side === 'l'} class:r={seekFlash.side === 'r'}>
+      {seekFlash.side === 'l' ? '−' : '+'}{seekFlash.total} с
     </div>
   {/if}
 
@@ -745,6 +808,50 @@
   }
   video.sub-l::cue {
     font-size: 1.6em;
+  }
+  /* Touch overlay: centre prev / play-pause / next, YouTube-style. */
+  .tapctl {
+    position: absolute;
+    inset: 0;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    gap: 2.4rem;
+    pointer-events: none;
+  }
+  .tapctl button {
+    pointer-events: auto;
+    width: 54px;
+    height: 54px;
+    border: none;
+    border-radius: var(--radius-pill);
+    background: rgba(0, 0, 0, 0.55);
+    color: #fff;
+    display: grid;
+    place-items: center;
+  }
+  .tapctl .big {
+    width: 72px;
+    height: 72px;
+  }
+  /* Double-tap seek indicator; repeats accumulate (−10 → −20 → −30 с). */
+  .seekflash {
+    position: absolute;
+    top: 50%;
+    transform: translateY(-50%);
+    padding: 0.55rem 1rem;
+    border-radius: var(--radius-pill);
+    background: rgba(0, 0, 0, 0.6);
+    color: #fff;
+    font-size: 1.05rem;
+    font-variant-numeric: tabular-nums;
+    pointer-events: none;
+  }
+  .seekflash.l {
+    left: 8%;
+  }
+  .seekflash.r {
+    right: 8%;
   }
   .titlebar {
     position: absolute;

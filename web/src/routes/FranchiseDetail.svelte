@@ -121,13 +121,16 @@
     {#each items as m (m.id)}
       <div class="cell">
         <a class="card" href={'#/video/items/' + m.id}>
-          <span class="thumb">
+          <span class="art">
             <img src={`/api/v1/covers/${m.id}?size=512`} alt="" loading="lazy" use:coverFallback={'film'} />
+            {#if m.year}<span class="ybadge">{m.year}</span>{/if}
           </span>
-          <span class="title">{m.title}{#if m.year} <span class="muted">({m.year})</span>{/if}</span>
+          <span class="cap">{m.title}</span>
         </a>
         {#if isAdmin}
-          <button class="unlink" title="Убрать из франшизы" on:click={() => removeOne(m)}>убрать</button>
+          <button class="unlink" title="Убрать из франшизы" on:click={() => removeOne(m)}>
+            <Icon name="x" size={13} />
+          </button>
         {/if}
       </div>
     {/each}
@@ -167,44 +170,70 @@
     grid-template-columns: repeat(auto-fill, minmax(var(--tile-wide), 1fr));
     gap: var(--space-4);
   }
+  .cell {
+    position: relative;
+  }
+  /* Card look mirrors MediaGrid: 16:9 art, year pill bottom-left. */
   .card {
     display: flex;
     flex-direction: column;
-    gap: 0.3rem;
+    gap: 0.35rem;
     color: inherit;
     text-decoration: none;
   }
-  .thumb {
+  .art {
+    position: relative;
     aspect-ratio: 16 / 9;
-    border-radius: 6px;
+    border-radius: var(--radius-md);
     overflow: hidden;
     background: var(--bg-secondary);
     display: block;
   }
-  .thumb img {
+  .art img {
     width: 100%;
     height: 100%;
     object-fit: cover;
   }
-  .title {
-    font-size: var(--fs-sm);
-    font-weight: var(--weight-semibold);
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
+  .ybadge {
+    position: absolute;
+    left: 0.4rem;
+    bottom: 0.4rem;
+    padding: 0.1rem 0.45rem;
+    border-radius: var(--radius-pill);
+    background: rgba(0, 0, 0, 0.55);
+    color: #fff;
+    font-size: var(--fs-xs);
+    font-variant-numeric: tabular-nums;
+    backdrop-filter: blur(2px);
   }
-  .card:hover .title {
+  .cap {
+    font-size: 0.9rem;
+    line-height: 1.25;
+    display: -webkit-box;
+    -webkit-line-clamp: 2;
+    -webkit-box-orient: vertical;
+    overflow: hidden;
+  }
+  .card:hover .cap {
     color: var(--accent);
   }
+  /* Admin: remove-from-franchise as an overlay chip on the art. */
   .unlink {
-    background: none;
+    position: absolute;
+    top: 0.4rem;
+    right: 0.4rem;
+    width: 26px;
+    height: 26px;
     border: none;
-    padding: 0;
-    font-size: var(--fs-xs);
-    color: var(--text-secondary);
+    border-radius: var(--radius-pill);
+    background: rgba(0, 0, 0, 0.55);
+    color: #fff;
+    display: grid;
+    place-items: center;
+    cursor: pointer;
   }
   .unlink:hover {
-    color: var(--danger);
+    background: var(--danger);
   }
   .titlewrap {
     display: flex;

@@ -299,3 +299,27 @@ select:focus {
   /* Новый год держит родной акцент — магию делает снегопад (SeasonalDecor). */
   --wrapbanner-tint: #9ecbff;
 }
+
+/* ── Админ-ряды кнопок (.adminbtns на страницах) ─────────────────────────
+   На телефонах ряд обязан переноситься компактными строками на всю ширину,
+   а не выталкивать заголовок за край экрана. Правило глобальное: svelte
+   сохраняет имена классов, так что оно доезжает до всех страниц. */
+.adminbtns {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2, 0.5rem);
+  flex-wrap: wrap;
+  min-width: 0;
+}
+@media (max-width: 700px) {
+  .adminbtns {
+    width: 100%;
+    order: 10; /* внутри flex-шапок уходит строкой ПОД заголовок */
+  }
+  .adminbtns > button,
+  .adminbtns > .btnlike {
+    font-size: 0.85rem;
+    padding: 0.3rem 0.65rem;
+    white-space: nowrap;
+  }
+}

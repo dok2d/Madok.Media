@@ -128,6 +128,7 @@
     display: flex;
     align-items: center;
     gap: 1rem;
+    flex-wrap: wrap; /* телефон: админ-кнопки переносятся под заголовок */
   }
   .head h1 {
     margin: 0;
