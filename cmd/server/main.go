@@ -20,6 +20,7 @@ import (
 	"github.com/dok/madok-media/internal/auth"
 	"github.com/dok/madok-media/internal/catalog"
 	"github.com/dok/madok-media/internal/config"
+	"github.com/dok/madok-media/internal/convert"
 	"github.com/dok/madok-media/internal/db"
 	"github.com/dok/madok-media/internal/handler"
 	"github.com/dok/madok-media/internal/history"
@@ -154,6 +155,16 @@ func main() {
 		cr.Use(authHandler.RequireAdmin)
 		catalogStore.AdminRoutes(cr)
 	})
+
+	// Конвертер видео (админ): подготовка сырых файлов в целевой формат
+	// проекта (H.264+AAC MP4) — очередь заданий + фоновый воркер.
+	convStore := convert.NewStore(appDB.Pool(), log)
+	router.Group(func(cr chi.Router) {
+		cr.Use(authHandler.RequireAuth)
+		cr.Use(authHandler.RequireAdmin)
+		convStore.Routes(cr)
+	})
+	convStore.Start(cleanupCtx)
 
 	// Streaming (stage 06) — token/session-protected media delivery.
 	streamStore := streaming.NewStore(appDB.Pool(), log, authHandler, cfg.SessionCookieSecret,

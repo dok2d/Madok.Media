@@ -67,6 +67,7 @@
   <a href="#/admin/scanner">Обслуживание</a>
   <a href="#/admin/sections">Разделы</a>
   <a href="#/admin/backups">Бэкапы</a>
+  <a href="#/admin/convert">Конвертация</a>
 </nav>
 
 {#if error}<p class="err">{error}</p>{/if}
