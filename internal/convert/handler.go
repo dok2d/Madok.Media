@@ -4,7 +4,9 @@ import (
 	"encoding/json"
 	"io"
 	"net/http"
+	"os"
 	"path/filepath"
+	"sort"
 	"strings"
 
 	"github.com/go-chi/chi/v5"
@@ -23,10 +25,10 @@ func writeErr(w http.ResponseWriter, status int, code, msg string) {
 // Routes — админ-эндпоинты; вызывающий оборачивает RequireAuth+RequireAdmin.
 func (s *Store) Routes(r chi.Router) {
 	r.Get("/api/v1/admin/convert/encoders", s.handleEncoders)
-	r.Get("/api/v1/admin/convert/items", s.handleItems)
+	r.Get("/api/v1/admin/convert/fs", s.handleFS)
 	r.Get("/api/v1/admin/convert/probe", s.handleProbe)
 	r.Get("/api/v1/admin/convert/jobs", s.handleJobs)
-	r.Post("/api/v1/admin/convert/jobs", s.handleCreateJob)
+	r.Post("/api/v1/admin/convert/jobs", s.handleCreateJobs)
 	r.Delete("/api/v1/admin/convert/jobs/{id}", s.handleCancelJob)
 }
 
@@ -34,53 +36,89 @@ func (s *Store) handleEncoders(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]interface{}{"encoders": s.AvailableEncoders()})
 }
 
-// handleItems: видеофайлы каталога (крупные сверху) c быстрым фильтром.
-// По умолчанию показываются только кандидаты на конвертацию (не .mp4) —
-// уже готовые файлы прячутся за ?all=1 (пригодится для HEVC-в-mp4).
-// Кодек не показываем в списке — он дорогой (ffprobe) и запрашивается
-// точечно при подготовке файла.
-func (s *Store) handleItems(w http.ResponseWriter, r *http.Request) {
-	q := "%" + strings.ToLower(r.URL.Query().Get("q")) + "%"
-	cond := "AND lower(path) NOT LIKE '%.mp4'"
-	if r.URL.Query().Get("all") == "1" {
-		cond = ""
+// Медиарасширения для браузера файлов: что вообще имеет смысл конвертировать.
+var mediaExts = map[string]bool{
+	// видео
+	"mkv": true, "avi": true, "mp4": true, "m4v": true, "mov": true, "wmv": true,
+	"flv": true, "webm": true, "ts": true, "mpg": true, "mpeg": true, "vob": true, "3gp": true,
+	// аудио
+	"mp3": true, "flac": true, "m4a": true, "aac": true, "ogg": true, "opus": true,
+	"wav": true, "ape": true, "wma": true, "dts": true, "ac3": true, "tak": true,
+	"wv": true, "aiff": true, "mka": true,
+}
+
+// handleFS — файловый браузер по медиа-корням: указать можно ЛЮБОЙ файл
+// (в том числе не попавший в каталог как «невалидный» для плеера), но
+// строго внутри корней медиатеки.
+func (s *Store) handleFS(w http.ResponseWriter, r *http.Request) {
+	type entry struct {
+		Name  string `json:"name"`
+		Path  string `json:"path"`
+		Size  int64  `json:"size,omitempty"`
+		Ext   string `json:"ext,omitempty"`
+		Media bool   `json:"media,omitempty"`
 	}
-	rows, err := s.pool.Query(r.Context(), `
-		SELECT id, title, path, COALESCE(size, 0), COALESCE(duration_seconds, 0)
-		FROM video_item
-		WHERE deleted_at IS NULL AND (lower(title) LIKE $1 OR lower(path) LIKE $1) `+cond+`
-		ORDER BY size DESC NULLS LAST
-		LIMIT 300`, q)
-	if err != nil {
-		writeErr(w, http.StatusInternalServerError, "db_error", err.Error())
+	type resp struct {
+		Path   string  `json:"path"`
+		Parent string  `json:"parent,omitempty"`
+		Roots  []entry `json:"roots"`
+		Dirs   []entry `json:"dirs"`
+		Files  []entry `json:"files"`
+	}
+	out := resp{Roots: []entry{}, Dirs: []entry{}, Files: []entry{}}
+	for _, root := range s.roots {
+		out.Roots = append(out.Roots, entry{Name: filepath.Base(root), Path: root})
+	}
+
+	p := r.URL.Query().Get("path")
+	if p == "" {
+		writeJSON(w, http.StatusOK, out)
 		return
 	}
-	defer rows.Close()
-	type item struct {
-		ID       string  `json:"id"`
-		Title    string  `json:"title"`
-		Path     string  `json:"path"`
-		Ext      string  `json:"ext"`
-		Size     int64   `json:"size"`
-		Duration float64 `json:"duration_seconds"`
+	abs, err := s.ValidatePath(p)
+	if err != nil {
+		writeErr(w, http.StatusBadRequest, "bad_path", err.Error())
+		return
 	}
-	out := []item{}
-	for rows.Next() {
-		var it item
-		if rows.Scan(&it.ID, &it.Title, &it.Path, &it.Size, &it.Duration) == nil {
-			it.Ext = strings.TrimPrefix(strings.ToLower(filepath.Ext(it.Path)), ".")
-			out = append(out, it)
+	out.Path = abs
+	if parent := filepath.Dir(abs); parent != abs {
+		if pv, err := s.ValidatePath(parent); err == nil {
+			out.Parent = pv
 		}
 	}
-	writeJSON(w, http.StatusOK, map[string]interface{}{"data": out})
+	entries, err := os.ReadDir(abs)
+	if err != nil {
+		writeErr(w, http.StatusBadRequest, "read_dir", err.Error())
+		return
+	}
+	for _, e := range entries {
+		name := e.Name()
+		if strings.HasPrefix(name, ".") {
+			continue
+		}
+		full := filepath.Join(abs, name)
+		if e.IsDir() {
+			out.Dirs = append(out.Dirs, entry{Name: name, Path: full})
+			continue
+		}
+		info, err := e.Info()
+		if err != nil {
+			continue
+		}
+		ext := strings.TrimPrefix(strings.ToLower(filepath.Ext(name)), ".")
+		out.Files = append(out.Files, entry{
+			Name: name, Path: full, Size: info.Size(), Ext: ext, Media: mediaExts[ext],
+		})
+	}
+	sort.Slice(out.Dirs, func(i, j int) bool { return out.Dirs[i].Name < out.Dirs[j].Name })
+	sort.Slice(out.Files, func(i, j int) bool { return out.Files[i].Name < out.Files[j].Name })
+	writeJSON(w, http.StatusOK, out)
 }
 
 func (s *Store) handleProbe(w http.ResponseWriter, r *http.Request) {
-	itemID := r.URL.Query().Get("item")
-	var path string
-	if err := s.pool.QueryRow(r.Context(),
-		`SELECT path FROM video_item WHERE id=$1 AND deleted_at IS NULL`, itemID).Scan(&path); err != nil {
-		writeErr(w, http.StatusNotFound, "not_found", "item not found")
+	path, err := s.ValidatePath(r.URL.Query().Get("path"))
+	if err != nil {
+		writeErr(w, http.StatusBadRequest, "bad_path", err.Error())
 		return
 	}
 	res, err := ProbeFile(r.Context(), path)
@@ -88,44 +126,74 @@ func (s *Store) handleProbe(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusInternalServerError, "probe_failed", err.Error())
 		return
 	}
+	res.Streams = append([]StreamInfo{}, res.Streams...) // не отдаём nil
 	writeJSON(w, http.StatusOK, res)
 }
 
-func (s *Store) handleCreateJob(w http.ResponseWriter, r *http.Request) {
+// handleCreateJobs ставит в очередь один файл или пачку с общими опциями.
+func (s *Store) handleCreateJobs(w http.ResponseWriter, r *http.Request) {
 	var req struct {
-		ItemID string  `json:"item_id"`
-		Opts   Options `json:"opts"`
+		Paths []string `json:"paths"`
+		Opts  Options  `json:"opts"`
 	}
-	if err := json.NewDecoder(io.LimitReader(r.Body, 64*1024)).Decode(&req); err != nil {
+	if err := json.NewDecoder(io.LimitReader(r.Body, 256*1024)).Decode(&req); err != nil {
 		writeErr(w, http.StatusBadRequest, "bad_json", err.Error())
 		return
 	}
-	var path, title string
-	if err := s.pool.QueryRow(r.Context(),
-		`SELECT path, title FROM video_item WHERE id=$1 AND deleted_at IS NULL`, req.ItemID).Scan(&path, &title); err != nil {
-		writeErr(w, http.StatusNotFound, "not_found", "item not found")
+	if len(req.Paths) == 0 {
+		writeErr(w, http.StatusBadRequest, "no_paths", "не выбраны файлы")
 		return
 	}
-	// Один активный джоб на файл — двойная постановка почти наверняка ошибка.
-	var busy bool
-	_ = s.pool.QueryRow(r.Context(), `SELECT EXISTS (SELECT 1 FROM convert_jobs
-		WHERE src_path=$1 AND status IN ('queued','running'))`, path).Scan(&busy)
-	if busy {
-		writeErr(w, http.StatusConflict, "already_queued", "этот файл уже в очереди")
-		return
+	if req.Opts.DstDir != "" {
+		dst, err := s.ValidatePath(req.Opts.DstDir)
+		if err != nil {
+			writeErr(w, http.StatusBadRequest, "bad_dst", "целевая папка вне медиатеки")
+			return
+		}
+		if st, err := os.Stat(dst); err != nil || !st.IsDir() {
+			writeErr(w, http.StatusBadRequest, "bad_dst", "целевая папка не существует")
+			return
+		}
+		req.Opts.DstDir = dst
 	}
-	optsJSON, _ := json.Marshal(req.Opts)
-	var id string
-	var size int64
-	_ = s.pool.QueryRow(r.Context(), `SELECT COALESCE(size,0) FROM video_item WHERE id=$1`, req.ItemID).Scan(&size)
-	if err := s.pool.QueryRow(r.Context(), `
-		INSERT INTO convert_jobs (item_id, src_path, title, opts, src_bytes)
-		VALUES ($1, $2, $3, $4, $5) RETURNING id`,
-		req.ItemID, path, title, optsJSON, size).Scan(&id); err != nil {
-		writeErr(w, http.StatusInternalServerError, "db_error", err.Error())
-		return
+
+	created, skipped := 0, []string{}
+	for _, p := range req.Paths {
+		abs, err := s.ValidatePath(p)
+		if err != nil {
+			skipped = append(skipped, filepath.Base(p)+": вне медиатеки")
+			continue
+		}
+		if st, err := os.Stat(abs); err != nil || st.IsDir() {
+			skipped = append(skipped, filepath.Base(p)+": не файл")
+			continue
+		}
+		var busy bool
+		_ = s.pool.QueryRow(r.Context(), `SELECT EXISTS (SELECT 1 FROM convert_jobs
+			WHERE src_path=$1 AND status IN ('queued','running'))`, abs).Scan(&busy)
+		if busy {
+			skipped = append(skipped, filepath.Base(p)+": уже в очереди")
+			continue
+		}
+		var size int64
+		if st, err := os.Stat(abs); err == nil {
+			size = st.Size()
+		}
+		// item_id для связи с каталогом, если файл там есть (может и не быть).
+		var itemID *string
+		_ = s.pool.QueryRow(r.Context(),
+			`SELECT id::text FROM video_item WHERE path=$1 AND deleted_at IS NULL`, abs).Scan(&itemID)
+		optsJSON, _ := json.Marshal(req.Opts)
+		if _, err := s.pool.Exec(r.Context(), `
+			INSERT INTO convert_jobs (item_id, src_path, title, opts, src_bytes)
+			VALUES ($1, $2, $3, $4, $5)`,
+			itemID, abs, filepath.Base(abs), optsJSON, size); err != nil {
+			skipped = append(skipped, filepath.Base(p)+": "+err.Error())
+			continue
+		}
+		created++
 	}
-	writeJSON(w, http.StatusOK, map[string]string{"id": id})
+	writeJSON(w, http.StatusOK, map[string]interface{}{"created": created, "skipped": skipped})
 }
 
 func (s *Store) handleJobs(w http.ResponseWriter, r *http.Request) {

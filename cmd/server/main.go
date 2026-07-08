@@ -158,7 +158,7 @@ func main() {
 
 	// Конвертер видео (админ): подготовка сырых файлов в целевой формат
 	// проекта (H.264+AAC MP4) — очередь заданий + фоновый воркер.
-	convStore := convert.NewStore(appDB.Pool(), log)
+	convStore := convert.NewStore(appDB.Pool(), log, []string{cfg.MediaAudioRoot, cfg.MediaVideoRoot})
 	router.Group(func(cr chi.Router) {
 		cr.Use(authHandler.RequireAuth)
 		cr.Use(authHandler.RequireAdmin)

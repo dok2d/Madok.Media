@@ -140,6 +140,111 @@ type Options struct {
 	Subs         []int      `json:"subs"`                     // текстовые сабы → mov_text
 	BurnSubIndex *int       `json:"burn_sub_index,omitempty"` // вшить в видеопоток
 	KeepOriginal bool       `json:"keep_original"`
+	// Пакетный режим: дорожки не выбраны заранее — воркер выводит их сам из
+	// ffprobe по приоритету языков (все аудио copy, default по приоритету,
+	// все текстовые сабы).
+	Auto         bool     `json:"auto,omitempty"`
+	LangPriority []string `json:"lang_priority,omitempty"`
+	// Аудиофайлы: целевой формат (flac | mp3 | m4a).
+	AudioTarget string `json:"audio_target,omitempty"`
+	// Куда класть результат; пусто — рядом с исходником (замена на месте).
+	DstDir string `json:"dst_dir,omitempty"`
+}
+
+// HasVideo: есть ли настоящий видеопоток (вложенные обложки не считаются).
+func HasVideo(p *ProbeResult) bool {
+	attached := map[string]bool{"mjpeg": true, "png": true, "bmp": true, "gif": true}
+	for _, st := range p.Streams {
+		if st.Type == "video" && !attached[st.Codec] {
+			return true
+		}
+	}
+	return false
+}
+
+// DeriveAuto — правила пакетного режима: все аудиодорожки (copy), впереди и
+// default — первая по приоритету языков (как rus-first в ffconv), все
+// текстовые субтитры.
+func DeriveAuto(probe *ProbeResult, langPriority []string) ([]AudioSel, []int) {
+	if len(langPriority) == 0 {
+		langPriority = []string{"rus", "eng"}
+	}
+	rank := func(lang string) int {
+		for i, l := range langPriority {
+			if strings.EqualFold(lang, l) {
+				return i
+			}
+		}
+		return len(langPriority)
+	}
+	var audio []AudioSel
+	var subs []int
+	for _, st := range probe.Streams {
+		switch st.Type {
+		case "audio":
+			audio = append(audio, AudioSel{Index: st.Index, Mode: "copy"})
+		case "subtitle":
+			if st.TextSub {
+				subs = append(subs, st.Index)
+			}
+		}
+	}
+	byIdx := map[int]StreamInfo{}
+	for _, st := range probe.Streams {
+		byIdx[st.Index] = st
+	}
+	sortStable := func() {
+		for i := 1; i < len(audio); i++ {
+			for j := i; j > 0 && rank(byIdx[audio[j].Index].Lang) < rank(byIdx[audio[j-1].Index].Lang); j-- {
+				audio[j], audio[j-1] = audio[j-1], audio[j]
+			}
+		}
+	}
+	sortStable()
+	if len(audio) > 0 {
+		audio[0].Default = true
+	}
+	return audio, subs
+}
+
+// BuildAudioArgs — конвейер для аудиофайлов: один аудиопоток + метаданные;
+// обложка (attached_pic) сохраняется там, где контейнер её умеет (mp3).
+func BuildAudioArgs(src, dst string, target string, probe *ProbeResult) []string {
+	args := []string{"-y", "-i", src, "-map", "0:a:0", "-map_metadata", "0"}
+	hasArt := false
+	for _, st := range probe.Streams {
+		if st.Type == "video" {
+			hasArt = true
+		}
+	}
+	switch target {
+	case "mp3":
+		if hasArt {
+			args = append(args, "-map", "0:v:0", "-c:v", "copy")
+		}
+		args = append(args, "-c:a", "libmp3lame", "-b:a", "320k", "-id3v2_version", "3")
+	case "m4a":
+		args = append(args, "-c:a", "aac", "-b:a", "256k", "-movflags", "+faststart")
+	default: // flac — без потерь
+		args = append(args, "-c:a", "flac")
+	}
+	args = append(args, "-progress", "pipe:1", "-nostats", dst)
+	return args
+}
+
+// TargetExt — расширение результата по типу файла и настройкам.
+func TargetExt(isVideo bool, audioTarget string) string {
+	if isVideo {
+		return ".mp4"
+	}
+	switch audioTarget {
+	case "mp3":
+		return ".mp3"
+	case "m4a":
+		return ".m4a"
+	default:
+		return ".flac"
+	}
 }
 
 // escapeFilterPath экранирует путь для значения filename= внутри -vf
@@ -246,8 +351,9 @@ func BuildArgs(src, dst string, o Options, probe *ProbeResult) []string {
 // ── стор + воркер ──────────────────────────────────────────────────────────
 
 type Store struct {
-	pool *pgxpool.Pool
-	log  *slog.Logger
+	pool  *pgxpool.Pool
+	log   *slog.Logger
+	roots []string // разрешённые корни ФС (медиатека)
 
 	mu      sync.Mutex
 	cancels map[string]context.CancelFunc
@@ -256,8 +362,29 @@ type Store struct {
 	encoders []string
 }
 
-func NewStore(pool *pgxpool.Pool, log *slog.Logger) *Store {
-	return &Store{pool: pool, log: log, cancels: map[string]context.CancelFunc{}}
+func NewStore(pool *pgxpool.Pool, log *slog.Logger, roots []string) *Store {
+	rs := make([]string, 0, len(roots))
+	for _, r := range roots {
+		if abs, err := filepath.Abs(r); err == nil {
+			rs = append(rs, abs)
+		}
+	}
+	return &Store{pool: pool, log: log, roots: rs, cancels: map[string]context.CancelFunc{}}
+}
+
+// ValidatePath: абсолютный, очищенный путь строго внутри одного из корней —
+// админ-эндпоинты не должны уметь гулять по всей ФС сервера.
+func (s *Store) ValidatePath(p string) (string, error) {
+	abs, err := filepath.Abs(filepath.Clean(p))
+	if err != nil {
+		return "", err
+	}
+	for _, r := range s.roots {
+		if abs == r || strings.HasPrefix(abs, r+string(filepath.Separator)) {
+			return abs, nil
+		}
+	}
+	return "", fmt.Errorf("путь вне медиатеки")
 }
 
 // AvailableEncoders: libx264 есть в любой сборке ffmpeg проекта; аппаратные
@@ -341,11 +468,26 @@ func (s *Store) runJob(ctx context.Context, id, src string, opts Options) error 
 	if err != nil {
 		return err
 	}
-	dir := filepath.Dir(src)
-	tmp := filepath.Join(dir, ".convert-"+id+".mp4")
+	isVideo := HasVideo(probe)
+	if opts.Auto && isVideo {
+		opts.Audio, opts.Subs = DeriveAuto(probe, opts.LangPriority)
+	}
+	dstDir := opts.DstDir
+	if dstDir == "" {
+		dstDir = filepath.Dir(src)
+	}
+	ext := TargetExt(isVideo, opts.AudioTarget)
+	base := strings.TrimSuffix(filepath.Base(src), filepath.Ext(src))
+	dst := filepath.Join(dstDir, base+ext)
+	tmp := filepath.Join(dstDir, ".convert-"+id+ext)
 	defer os.Remove(tmp) // после успешного rename файла уже нет — no-op
 
-	args := BuildArgs(src, tmp, opts, probe)
+	var args []string
+	if isVideo {
+		args = BuildArgs(src, tmp, opts, probe)
+	} else {
+		args = BuildAudioArgs(src, tmp, opts.AudioTarget, probe)
+	}
 	cmd := exec.CommandContext(ctx, "ffmpeg", args...)
 	stdout, err := cmd.StdoutPipe()
 	if err != nil {
@@ -420,33 +562,43 @@ func (s *Store) runJob(ctx context.Context, id, src string, opts Options) error 
 		}
 	}
 
-	// Подмена файла: оригинал в сторону (или под замену), результат — на
-	// место с расширением .mp4.
-	dst := strings.TrimSuffix(src, filepath.Ext(src)) + ".mp4"
-	if opts.KeepOriginal {
+	// Подмена/вывод. Замена на месте (dst рядом с исходником): оригинал в
+	// .orig или под замену. Вывод в другую папку: исходник трогаем только
+	// если админ снял «сохранить оригинал».
+	if dst == src {
 		if err := os.Rename(src, src+".orig"); err != nil {
 			return fmt.Errorf("backup original: %w", err)
 		}
-	} else if dst != src {
-		if err := os.Remove(src); err != nil {
+		if err := os.Rename(tmp, dst); err != nil {
+			_ = os.Rename(src+".orig", src)
+			return fmt.Errorf("replace: %w", err)
+		}
+		if !opts.KeepOriginal {
+			_ = os.Remove(src + ".orig")
+		}
+	} else {
+		if err := os.Rename(tmp, dst); err != nil {
+			return fmt.Errorf("move result: %w", err)
+		}
+		if opts.KeepOriginal {
+			// оригинал остаётся как есть
+		} else if err := os.Remove(src); err != nil {
 			return fmt.Errorf("remove original: %w", err)
 		}
 	}
-	if err := os.Rename(tmp, dst); err != nil {
-		// вернуть оригинал, если убирали
-		if opts.KeepOriginal {
-			_ = os.Rename(src+".orig", src)
-		}
-		return fmt.Errorf("replace: %w", err)
-	}
 
-	// Каталог: путь/размер обновляем точечно, hash_head сбрасываем — сканер
-	// пересчитает при следующем проходе, id и история просмотра сохраняются.
-	_, _ = s.pool.Exec(ctx, `
-		UPDATE video_item SET path=$2, size=$3, mtime=now(), hash_head=NULL,
-			duration_seconds=$4, updated_at=now()
-		WHERE id = (SELECT item_id FROM convert_jobs WHERE id=$1) AND $2 <> ''`,
-		id, dst, outProbe.SizeBytes, outProbe.DurationSeconds)
+	// Каталог: если исходник был записью каталога и его больше нет (замена
+	// на месте или удаление) — точечно перенаправляем запись на результат:
+	// id, история просмотра и позиции сохраняются; hash_head пересчитает
+	// сканер. Если оригинал остался — каталог не трогаем, новый файл
+	// подхватит сканер.
+	if isVideo && (dst == src || !opts.KeepOriginal) {
+		_, _ = s.pool.Exec(ctx, `
+			UPDATE video_item SET path=$2, size=$3, mtime=now(), hash_head=NULL,
+				duration_seconds=$4, updated_at=now()
+			WHERE path=$1`,
+			src, dst, outProbe.SizeBytes, outProbe.DurationSeconds)
+	}
 
 	s.finish(ctx, id, "done", "", logTail, outProbe.SizeBytes)
 	s.log.Info("convert: done", "job", id, "dst", dst,

@@ -142,3 +142,52 @@ func TestConvertBurnSubs(t *testing.T) {
 		t.Fatalf("burned output invalid: %v", err)
 	}
 }
+
+// Аудиофайлы: конвейер BuildAudioArgs (wav → flac) и авто-выбор дорожек.
+func TestAudioPipelineAndDeriveAuto(t *testing.T) {
+	if _, err := exec.LookPath("ffmpeg"); err != nil {
+		t.Skip("ffmpeg not installed")
+	}
+	dir := t.TempDir()
+	wav := filepath.Join(dir, "in.wav")
+	if out, err := exec.Command("ffmpeg", "-y", "-f", "lavfi", "-i",
+		"sine=frequency=440:duration=1", wav).CombinedOutput(); err != nil {
+		t.Fatalf("make wav: %v\n%s", err, out)
+	}
+	probe, err := ProbeFile(context.Background(), wav)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if HasVideo(probe) {
+		t.Fatal("wav must not be video")
+	}
+	dst := filepath.Join(dir, "out.flac")
+	args := BuildAudioArgs(wav, dst, "flac", probe)
+	if out, err := exec.Command("ffmpeg", args...).CombinedOutput(); err != nil {
+		t.Fatalf("ffmpeg: %v\n%s", err, out)
+	}
+	got, err := ProbeFile(context.Background(), dst)
+	if err != nil || findStream(got.Streams, "audio", 0) == nil ||
+		findStream(got.Streams, "audio", 0).Codec != "flac" {
+		t.Fatalf("flac output invalid: %v %+v", err, got)
+	}
+
+	// DeriveAuto на видеоисточнике: приоритет eng → английская дорожка
+	// первая и default, все текстовые сабы взяты.
+	src := makeSource(t, dir)
+	vprobe, err := ProbeFile(context.Background(), src)
+	if err != nil {
+		t.Fatal(err)
+	}
+	audio, subs := DeriveAuto(vprobe, []string{"eng", "rus"})
+	if len(audio) != 2 || len(subs) != 1 {
+		t.Fatalf("derive: audio=%d subs=%d", len(audio), len(subs))
+	}
+	byIdx := map[int]StreamInfo{}
+	for _, st := range vprobe.Streams {
+		byIdx[st.Index] = st
+	}
+	if byIdx[audio[0].Index].Lang != "eng" || !audio[0].Default {
+		t.Errorf("first audio = %+v (%s), want eng default", audio[0], byIdx[audio[0].Index].Lang)
+	}
+}

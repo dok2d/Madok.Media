@@ -1,13 +1,15 @@
 <script lang="ts">
-  // Админ → Конвертация: подготовка сырых видео в целевой формат проекта
-  // (H.264+AAC MP4, см. internal/convert). Слева от жизни: список файлов с
-  // поиском; «Подготовить…» пробит файл через ffprobe и открывает выбор
-  // дорожек; очередь с прогресс-барами обновляется раз в 2 секунды.
+  // Админ → Конвертация: выбрать в медиатеке ЛЮБЫЕ сырые аудио/видеофайлы
+  // (файловый браузер — видно и то, что не попало в каталог), указать куда и
+  // с какими параметрами сконвертировать — одиночно (детальный выбор дорожек
+  // через ffprobe) или пачкой (авто-правила: все дорожки copy, default по
+  // приоритету языков, все текстовые сабы). Очередь со статус-барами сверху.
   import { onMount, onDestroy } from 'svelte';
   import { api } from '../api/client';
   import Icon from '../lib/Icon.svelte';
 
-  type Item = { id: string; title: string; path: string; ext: string; size: number; duration_seconds: number };
+  type FsEntry = { name: string; path: string; size?: number; ext?: string; media?: boolean };
+  type Fs = { path: string; parent?: string; roots: FsEntry[]; dirs: FsEntry[]; files: FsEntry[] };
   type Stream = {
     index: number;
     type: string;
@@ -35,51 +37,40 @@
     out_bytes: number;
   };
 
-  let items: Item[] = [];
+  const VIDEO_EXT = new Set(['mkv', 'avi', 'mp4', 'm4v', 'mov', 'wmv', 'flv', 'webm', 'ts', 'mpg', 'mpeg', 'vob', '3gp']);
+
+  let fs: Fs = { path: '', roots: [], dirs: [], files: [] };
   let jobs: Job[] = [];
   let encoders: string[] = ['libx264'];
-  let q = '';
-  let showAll = false; // по умолчанию — только кандидаты (не .mp4)
+  let selected = new Map<string, FsEntry>();
   let error = '';
+  let notice = '';
   let poll: ReturnType<typeof setInterval> | null = null;
   let expandedLog = '';
 
   const GB = 1024 ** 3;
-  const fmtBytes = (b: number) =>
-    b >= GB ? (b / GB).toFixed(2) + ' ГБ' : (b / 1024 ** 2).toFixed(0) + ' МБ';
-  const fmtDur = (s: number) => (s >= 3600 ? `${Math.floor(s / 3600)}ч ${Math.floor((s % 3600) / 60)}м` : `${Math.floor(s / 60)}м`);
+  const fmtBytes = (b: number) => (b >= GB ? (b / GB).toFixed(2) + ' ГБ' : (b / 1024 ** 2).toFixed(0) + ' МБ');
 
-  async function loadItems() {
+  async function nav(path: string) {
     try {
-      const params: Record<string, string> = {};
-      if (q) params.q = q;
-      if (showAll) params.all = '1';
-      const res = await api.get<{ data: Item[] }>('/admin/convert/items', params);
-      items = res.data ?? [];
+      fs = await api.get<Fs>('/admin/convert/fs', path ? { path } : undefined);
+      error = '';
     } catch (e) {
       error = (e as Error).message;
     }
   }
   async function loadJobs() {
     try {
-      const res = await api.get<{ data: Job[] }>('/admin/convert/jobs');
-      jobs = res.data ?? [];
+      jobs = (await api.get<{ data: Job[] }>('/admin/convert/jobs')).data ?? [];
     } catch {
-      /* очередь недоступна — покажет следующий тик */
+      /* следующий тик */
     }
   }
-  let debounce: ReturnType<typeof setTimeout>;
-  function onSearch() {
-    clearTimeout(debounce);
-    debounce = setTimeout(loadItems, 300);
-  }
-
   onMount(async () => {
-    void loadItems();
+    void nav('');
     void loadJobs();
     try {
-      const res = await api.get<{ encoders: string[] }>('/admin/convert/encoders');
-      encoders = res.encoders ?? ['libx264'];
+      encoders = (await api.get<{ encoders: string[] }>('/admin/convert/encoders')).encoders ?? ['libx264'];
     } catch {
       /* останется libx264 */
     }
@@ -87,19 +78,50 @@
   });
   onDestroy(() => poll && clearInterval(poll));
 
-  // ── Диалог подготовки ────────────────────────────────────────────────
-  let dlgItem: Item | null = null;
+  // Хлебные крошки: сегменты пути от корня.
+  $: crumbs = (() => {
+    if (!fs.path) return [] as { name: string; path: string }[];
+    const root = fs.roots.find((r) => fs.path === r.path || fs.path.startsWith(r.path + '/'));
+    if (!root) return [{ name: fs.path, path: fs.path }];
+    const out = [{ name: root.name, path: root.path }];
+    const rest = fs.path.slice(root.path.length).split('/').filter(Boolean);
+    let acc = root.path;
+    for (const seg of rest) {
+      acc += '/' + seg;
+      out.push({ name: seg, path: acc });
+    }
+    return out;
+  })();
+
+  function toggle(f: FsEntry) {
+    if (selected.has(f.path)) selected.delete(f.path);
+    else selected.set(f.path, f);
+    selected = selected;
+  }
+  $: selArr = [...selected.values()];
+  $: selBytes = selArr.reduce((s, f) => s + (f.size ?? 0), 0);
+  $: selVideo = selArr.filter((f) => VIDEO_EXT.has(f.ext ?? ''));
+  $: selAudio = selArr.filter((f) => !VIDEO_EXT.has(f.ext ?? ''));
+
+  // ── Диалог параметров ────────────────────────────────────────────────
+  let dlgOpen = false;
+  let detailed = false; // один видеофайл → детальный выбор дорожек
   let probe: Probe | null = null;
   let probing = false;
   let audioSel: { index: number; on: boolean; mode: 'copy' | 'aac'; def: boolean }[] = [];
   let subSel: { index: number; on: boolean }[] = [];
-  let burnIndex = -1; // -1 = не вшивать
+  let burnIndex = -1;
   let encoder = 'libx264';
   let crf = 20;
+  let langPriority = 'rus,eng';
+  let audioTarget: 'flac' | 'mp3' | 'm4a' = 'flac';
+  let dstMode: 'inplace' | 'dir' = 'inplace';
+  let dstDir = '';
   let keepOriginal = true;
   let queueing = false;
 
-  $: videoStream = probe?.streams.find((s) => s.type === 'video') ?? null;
+  $: videoStream =
+    probe?.streams.find((s) => s.type === 'video' && !['mjpeg', 'png', 'bmp', 'gif'].includes(s.codec)) ?? null;
   $: audioStreams = probe?.streams.filter((s) => s.type === 'audio') ?? [];
   $: subStreams = probe?.streams.filter((s) => s.type === 'subtitle') ?? [];
   $: defIdx = audioSel.find((a) => a.def)?.index;
@@ -115,27 +137,35 @@
     return bits.join(' · ');
   }
 
-  async function openDialog(it: Item) {
-    dlgItem = it;
+  async function openDialog() {
+    if (!selArr.length) return;
+    detailed = selArr.length === 1 && VIDEO_EXT.has(selArr[0].ext ?? '');
+    encoder = encoders[0];
+    crf = 20;
+    dstMode = 'inplace';
+    dstDir = fs.path;
+    keepOriginal = true;
     probe = null;
-    probing = true;
-    error = '';
-    try {
-      probe = await api.get<Probe>('/admin/convert/probe', { item: it.id });
-      const audio = probe.streams.filter((s) => s.type === 'audio');
-      const defaultIdx = (audio.find((s) => s.lang === 'rus') ?? audio.find((s) => s.default) ?? audio[0])?.index;
-      audioSel = audio.map((s) => ({ index: s.index, on: true, mode: 'copy', def: s.index === defaultIdx }));
-      // Субтитры: текстовые берём ВСЕ по умолчанию.
-      subSel = probe.streams.filter((s) => s.type === 'subtitle' && s.text_sub).map((s) => ({ index: s.index, on: true }));
-      burnIndex = -1;
-      encoder = encoders[0];
-      crf = 20;
-      keepOriginal = true;
-    } catch (e) {
-      error = (e as Error).message;
-      dlgItem = null;
-    } finally {
-      probing = false;
+    dlgOpen = true;
+    if (detailed) {
+      probing = true;
+      try {
+        probe = await api.get<Probe>('/admin/convert/probe', { path: selArr[0].path });
+        const audio = probe.streams.filter((s) => s.type === 'audio');
+        const langs = langPriority.split(',').map((l) => l.trim().toLowerCase());
+        const byLang = langs.map((l) => audio.find((s) => (s.lang ?? '').toLowerCase() === l)).find(Boolean);
+        const defaultIdx = (byLang ?? audio.find((s) => s.default) ?? audio[0])?.index;
+        audioSel = audio.map((s) => ({ index: s.index, on: true, mode: 'copy', def: s.index === defaultIdx }));
+        subSel = probe.streams
+          .filter((s) => s.type === 'subtitle' && s.text_sub)
+          .map((s) => ({ index: s.index, on: true }));
+        burnIndex = -1;
+      } catch (e) {
+        error = (e as Error).message;
+        dlgOpen = false;
+      } finally {
+        probing = false;
+      }
     }
   }
 
@@ -144,21 +174,39 @@
   }
 
   async function enqueue() {
-    if (!dlgItem || queueing) return;
+    if (queueing) return;
     queueing = true;
+    error = '';
     try {
-      await api.post('/admin/convert/jobs', {
-        item_id: dlgItem.id,
-        opts: {
-          encoder,
-          crf,
-          audio: audioSel.filter((a) => a.on).map((a) => ({ index: a.index, mode: a.mode, default: a.def })),
-          subs: subSel.filter((s) => s.on).map((s) => s.index),
-          burn_sub_index: burnIndex >= 0 ? burnIndex : undefined,
-          keep_original: keepOriginal,
-        },
+      const base = {
+        encoder,
+        crf,
+        audio_target: audioTarget,
+        dst_dir: dstMode === 'dir' ? dstDir : undefined,
+        keep_original: keepOriginal,
+      };
+      const opts = detailed
+        ? {
+            ...base,
+            audio: audioSel.filter((a) => a.on).map((a) => ({ index: a.index, mode: a.mode, default: a.def })),
+            subs: subSel.filter((s) => s.on).map((s) => s.index),
+            burn_sub_index: burnIndex >= 0 ? burnIndex : undefined,
+          }
+        : {
+            ...base,
+            auto: true,
+            lang_priority: langPriority
+              .split(',')
+              .map((l) => l.trim())
+              .filter(Boolean),
+          };
+      const res = await api.post<{ created: number; skipped: string[] }>('/admin/convert/jobs', {
+        paths: selArr.map((f) => f.path),
+        opts,
       });
-      dlgItem = null;
+      notice = `В очередь: ${res.created}` + (res.skipped?.length ? ` · пропущено: ${res.skipped.join('; ')}` : '');
+      dlgOpen = false;
+      selected = new Map();
       void loadJobs();
     } catch (e) {
       error = (e as Error).message;
@@ -181,13 +229,14 @@
   };
 </script>
 
-<h1>Конвертация видео</h1>
+<h1>Конвертация</h1>
 <p class="muted intro">
-  Целевой формат: H.264 + AAC в MP4 — играет на любом устройстве и в raw-режиме, и через HLS. Выбранные
-  аудиодорожки копируются без потерь; дорожка по умолчанию при необходимости приводится к AAC (иначе она
-  нема в браузере). Текстовые субтитры переносятся все; одну (включая графическую) можно вшить в кадр.
+  Выберите в медиатеке сырые аудио/видеофайлы (видно всё, включая не попавшее в каталог) и укажите, куда и
+  как их сконвертировать. Видео — в H.264+AAC MP4 (играет везде); аудио — во FLAC/MP3/AAC. Один видеофайл —
+  детальный выбор дорожек; пачка — авто-правила по приоритету языков.
 </p>
 {#if error}<p class="err">{error}</p>{/if}
+{#if notice}<p class="notice">{notice}</p>{/if}
 
 {#if jobs.length}
   <h2>Очередь</h2>
@@ -211,116 +260,174 @@
           </div>
         {:else if j.error}
           <div class="jerr">{j.error.split('\n')[0]}</div>
-          {#if j.log_tail || j.error.includes('\n')}
-            <button class="loglink" on:click={() => (expandedLog = expandedLog === j.id ? '' : j.id)}>
-              {expandedLog === j.id ? 'скрыть лог' : 'показать лог'}
-            </button>
-            {#if expandedLog === j.id}<pre class="log">{j.error}\n{j.log_tail}</pre>{/if}
-          {/if}
+          <button class="loglink" on:click={() => (expandedLog = expandedLog === j.id ? '' : j.id)}>
+            {expandedLog === j.id ? 'скрыть лог' : 'показать лог'}
+          </button>
+          {#if expandedLog === j.id}<pre class="log">{j.error}{'\n'}{j.log_tail}</pre>{/if}
         {/if}
       </div>
     {/each}
   </div>
 {/if}
 
-<h2>Файлы</h2>
-<div class="filters">
-  <input class="search" type="search" placeholder="Фильтр по названию или пути" bind:value={q} on:input={onSearch} />
-  <label class="showall">
-    <input type="checkbox" bind:checked={showAll} on:change={loadItems} />
-    показать и MP4 (например, для HEVC внутри mp4)
-  </label>
-</div>
-<div class="files">
-  {#each items as it (it.id)}
-    <div class="frow">
-      <span class="ext" class:mp4={it.ext === 'mp4'}>{it.ext || '?'}</span>
-      <span class="ftitle" title={it.path}>{it.title}</span>
-      <span class="fmeta muted">{fmtBytes(it.size)}{#if it.duration_seconds} · {fmtDur(it.duration_seconds)}{/if}</span>
-      <button on:click={() => openDialog(it)}>Подготовить…</button>
-    </div>
+<h2>Источник</h2>
+<div class="fsbar">
+  {#each fs.roots as r (r.path)}
+    <button
+      class="rootbtn"
+      class:on={fs.path === r.path || fs.path.startsWith(r.path + '/')}
+      on:click={() => nav(r.path)}
+    >
+      <Icon name={r.name === 'audio' ? 'music' : 'film'} size={14} />
+      {r.name}
+    </button>
   {/each}
-  {#if !items.length}
-    <p class="muted">
-      {#if showAll}Ничего не найдено.{:else}Кандидатов нет — всё уже в MP4. Файлы в mp4-контейнере можно
-        увидеть галкой «показать и MP4».{/if}
-    </p>
+  {#if crumbs.length}
+    <span class="crumbs">
+      {#each crumbs as c, i (c.path)}
+        {#if i > 0}<span class="sep">/</span>{/if}
+        <button class="crumb" on:click={() => nav(c.path)}>{c.name}</button>
+      {/each}
+    </span>
   {/if}
 </div>
 
-{#if dlgItem}
-  <div class="scrim" role="presentation" on:click={(e) => e.target === e.currentTarget && (dlgItem = null)}>
-    <div class="dlg" role="dialog" aria-label="Параметры конвертации">
-      <h3>{dlgItem.title}</h3>
-      {#if probing}
-        <p class="muted">Анализ файла…</p>
-      {:else if probe}
-        {#if videoStream}
-          <p class="vinfo muted">
-            Видео: {videoStream.codec} {videoStream.width}×{videoStream.height}
-            {videoStream.pix_fmt}{#if videoStream.bit_rate} · {(videoStream.bit_rate / 1e6).toFixed(1)} Мбит/с{/if}
-            · {fmtBytes(probe.size_bytes)}
-          </p>
-        {/if}
+{#if fs.path}
+  <div class="fslist">
+    {#if fs.parent && fs.parent !== fs.path}
+      <button class="fsrow updir" on:click={() => nav(fs.parent ?? '')}>
+        <Icon name="folder" size={16} /> ..
+      </button>
+    {/if}
+    {#each fs.dirs as d (d.path)}
+      <button class="fsrow dir" on:click={() => nav(d.path)}>
+        <Icon name="folder" size={16} />
+        <span class="fname">{d.name}</span>
+        <Icon name="chevron-right" size={14} />
+      </button>
+    {/each}
+    {#each fs.files as f (f.path)}
+      <label class="fsrow file" class:dim={!f.media} class:sel={selected.has(f.path)}>
+        <input type="checkbox" disabled={!f.media} checked={selected.has(f.path)} on:change={() => toggle(f)} />
+        <span class="ext" class:done={['mp4', 'flac', 'mp3', 'm4a'].includes(f.ext ?? '')}>{f.ext || '?'}</span>
+        <span class="fname">{f.name}</span>
+        <span class="fsize muted">{fmtBytes(f.size ?? 0)}</span>
+      </label>
+    {/each}
+    {#if !fs.dirs.length && !fs.files.length}
+      <p class="muted">Папка пуста.</p>
+    {/if}
+  </div>
+{:else}
+  <p class="muted">Выберите корень медиатеки выше.</p>
+{/if}
 
-        <h4>Аудиодорожки</h4>
-        <table class="tracks">
-          <thead><tr><th></th><th>Дорожка</th><th>Режим</th><th>По умолчанию</th></tr></thead>
-          <tbody>
-            {#each audioSel as sel (sel.index)}
-              {@const s = audioStreams.find((st) => st.index === sel.index)}
+{#if selArr.length}
+  <div class="selbar">
+    <span>
+      Выбрано: <b>{selArr.length}</b> · {fmtBytes(selBytes)}
+      {#if selVideo.length && selAudio.length}(видео {selVideo.length}, аудио {selAudio.length}){/if}
+    </span>
+    <button class="primary" on:click={openDialog}>Параметры и в очередь…</button>
+    <button on:click={() => (selected = new Map())}>Снять выбор</button>
+  </div>
+{/if}
+
+{#if dlgOpen}
+  <div class="scrim" role="presentation" on:click={(e) => e.target === e.currentTarget && (dlgOpen = false)}>
+    <div class="dlg" role="dialog" aria-label="Параметры конвертации">
+      <h3>{detailed ? selArr[0]?.name : `Пакет: ${selArr.length} файлов`}</h3>
+
+      {#if detailed}
+        {#if probing}
+          <p class="muted">Анализ файла…</p>
+        {:else if probe}
+          {#if videoStream}
+            <p class="vinfo muted">
+              Видео: {videoStream.codec} {videoStream.width}×{videoStream.height}
+              {videoStream.pix_fmt}{#if videoStream.bit_rate} · {(videoStream.bit_rate / 1e6).toFixed(1)} Мбит/с{/if}
+              · {fmtBytes(probe.size_bytes)}
+            </p>
+          {/if}
+          <h4>Аудиодорожки</h4>
+          <table class="tracks">
+            <thead><tr><th></th><th>Дорожка</th><th>Режим</th><th>По умолчанию</th></tr></thead>
+            <tbody>
+              {#each audioSel as sel (sel.index)}
+                {@const s = audioStreams.find((st) => st.index === sel.index)}
+                {#if s}
+                  <tr>
+                    <td><input type="checkbox" bind:checked={sel.on} disabled={sel.def} /></td>
+                    <td>{streamLabel(s)}</td>
+                    <td>
+                      <select bind:value={sel.mode} disabled={!sel.on}>
+                        <option value="copy">копия (макс. качество)</option>
+                        <option value="aac">AAC</option>
+                      </select>
+                    </td>
+                    <td><input type="radio" name="defaudio" checked={sel.def} on:change={() => setDefault(sel.index)} /></td>
+                  </tr>
+                {/if}
+              {/each}
+            </tbody>
+          </table>
+          {#if defForcedAAC}
+            <p class="note">
+              Дорожка по умолчанию ({defStream?.codec}) не играет в браузере как есть — будет перекодирована в
+              AAC. Остальные копируются без потерь.
+            </p>
+          {/if}
+          <h4>Субтитры</h4>
+          {#if subStreams.length}
+            {#each subSel as sel (sel.index)}
+              {@const s = subStreams.find((st) => st.index === sel.index)}
               {#if s}
-                <tr>
-                  <td><input type="checkbox" bind:checked={sel.on} disabled={sel.def} /></td>
-                  <td>{streamLabel(s)}</td>
-                  <td>
-                    <select bind:value={sel.mode} disabled={!sel.on}>
-                      <option value="copy">копия (макс. качество)</option>
-                      <option value="aac">AAC</option>
-                    </select>
-                  </td>
-                  <td><input type="radio" name="defaudio" checked={sel.def} on:change={() => setDefault(sel.index)} /></td>
-                </tr>
+                <label class="subrow"><input type="checkbox" bind:checked={sel.on} /> {streamLabel(s)}</label>
               {/if}
             {/each}
-          </tbody>
-        </table>
-        {#if defForcedAAC}
-          <p class="note">Дорожка по умолчанию ({defStream?.codec}) не играет в браузере как есть — она будет
-            перекодирована в AAC {defStream && (defStream.channels ?? 2) > 2 ? '448' : '256'} кбит/с. Остальные копируются без потерь.</p>
-        {/if}
-
-        <h4>Субтитры</h4>
-        {#if subStreams.length}
-          {#each subSel as sel (sel.index)}
-            {@const s = subStreams.find((st) => st.index === sel.index)}
-            {#if s}
+            {#each subStreams.filter((st) => !st.text_sub) as s (s.index)}
               <label class="subrow">
-                <input type="checkbox" bind:checked={sel.on} />
-                {streamLabel(s)}
+                <input type="checkbox" disabled />
+                {streamLabel(s)} <span class="muted">(графические — только вшить)</span>
               </label>
-            {/if}
-          {/each}
-          {#each subStreams.filter((st) => !st.text_sub) as s (s.index)}
-            <label class="subrow">
-              <input type="checkbox" disabled />
-              {streamLabel(s)} <span class="muted">(графические — только вшить)</span>
+            {/each}
+            <label class="burn">
+              Вшить в видеопоток:
+              <select bind:value={burnIndex}>
+                <option value={-1}>не вшивать</option>
+                {#each subStreams as s (s.index)}
+                  <option value={s.index}>{streamLabel(s)}</option>
+                {/each}
+              </select>
             </label>
-          {/each}
-          <label class="burn">
-            Вшить в видеопоток:
-            <select bind:value={burnIndex}>
-              <option value={-1}>не вшивать</option>
-              {#each subStreams as s (s.index)}
-                <option value={s.index}>{streamLabel(s)}</option>
-              {/each}
+          {:else}
+            <p class="muted">Дорожек субтитров нет.</p>
+          {/if}
+        {/if}
+      {:else}
+        {#if selVideo.length}
+          <h4>Видео ({selVideo.length})</h4>
+          <p class="muted small">
+            Авто-правила: все аудиодорожки копируются, по умолчанию — первая по приоритету языков
+            (несовместимая с браузером — в AAC), все текстовые субтитры переносятся.
+          </p>
+          <label class="field">Приоритет языков <input bind:value={langPriority} placeholder="rus,eng" /></label>
+        {/if}
+        {#if selAudio.length}
+          <h4>Аудио ({selAudio.length})</h4>
+          <label class="field">
+            Целевой формат
+            <select bind:value={audioTarget}>
+              <option value="flac">FLAC — без потерь</option>
+              <option value="mp3">MP3 320 кбит/с</option>
+              <option value="m4a">AAC 256 кбит/с (m4a)</option>
             </select>
           </label>
-        {:else}
-          <p class="muted">Дорожек субтитров нет.</p>
         {/if}
+      {/if}
 
-        <h4>Кодирование</h4>
+      {#if detailed || selVideo.length}
+        <h4>Кодирование видео</h4>
         <div class="encrow">
           <label>
             Кодер
@@ -331,77 +438,43 @@
             </select>
           </label>
           <label>CRF <input class="nospin" type="number" min="14" max="30" bind:value={crf} /></label>
-          <label class="keep"><input type="checkbox" bind:checked={keepOriginal} /> сохранить оригинал (.orig)</label>
-        </div>
-
-        <div class="dlgfoot">
-          <button class="primary" disabled={queueing || !audioSel.some((a) => a.on)} on:click={enqueue}>В очередь</button>
-          <button on:click={() => (dlgItem = null)}>Отмена</button>
         </div>
       {/if}
+
+      <h4>Куда</h4>
+      <label class="dstrow"><input type="radio" bind:group={dstMode} value="inplace" /> рядом с исходником (замена)</label>
+      <label class="dstrow">
+        <input type="radio" bind:group={dstMode} value="dir" /> в папку:
+        <input class="dstpath" bind:value={dstDir} disabled={dstMode !== 'dir'} placeholder="/opt/media/…" />
+        <button
+          class="usecur"
+          disabled={dstMode !== 'dir' || !fs.path}
+          on:click={() => (dstDir = fs.path)}
+          title="Подставить открытую папку браузера">текущая</button
+        >
+      </label>
+      <label class="keep"><input type="checkbox" bind:checked={keepOriginal} /> сохранить оригинал</label>
+
+      <div class="dlgfoot">
+        <button class="primary" disabled={queueing || (detailed && !audioSel.some((a) => a.on))} on:click={enqueue}>
+          В очередь{#if !detailed}&nbsp;({selArr.length}){/if}
+        </button>
+        <button on:click={() => (dlgOpen = false)}>Отмена</button>
+      </div>
     </div>
   </div>
 {/if}
 
 <style>
   .intro {
-    max-width: 760px;
+    max-width: 780px;
     font-size: 0.9rem;
   }
-  .filters {
-    display: flex;
-    align-items: center;
-    gap: 1rem;
-    flex-wrap: wrap;
-    margin-bottom: 0.7rem;
+  .notice {
+    color: var(--success);
+    font-size: 0.9rem;
   }
-  .search {
-    width: min(100%, 420px);
-  }
-  .showall {
-    display: flex;
-    align-items: center;
-    gap: 0.4rem;
-    font-size: 0.85rem;
-    color: var(--text-secondary);
-  }
-  .files {
-    display: flex;
-    flex-direction: column;
-    gap: 0.35rem;
-  }
-  .frow {
-    display: flex;
-    align-items: center;
-    gap: 0.7rem;
-    padding: 0.4rem 0.6rem;
-    border: 1px solid var(--border);
-    border-radius: var(--radius-sm);
-  }
-  .ext {
-    flex: 0 0 auto;
-    font-size: 0.72rem;
-    text-transform: uppercase;
-    padding: 0.1rem 0.45rem;
-    border-radius: var(--radius-xs);
-    background: var(--warning);
-    color: #000;
-  }
-  .ext.mp4 {
-    background: var(--bg-secondary);
-    color: var(--text-secondary);
-  }
-  .ftitle {
-    flex: 1;
-    min-width: 0;
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
-  }
-  .fmeta {
-    flex: 0 0 auto;
-    font-size: 0.85rem;
-  }
+  /* ── очередь ── */
   .jobs {
     display: flex;
     flex-direction: column;
@@ -485,6 +558,122 @@
     font-size: 0.72rem;
     white-space: pre-wrap;
   }
+  /* ── браузер файлов ── */
+  .fsbar {
+    display: flex;
+    align-items: center;
+    gap: 0.5rem;
+    flex-wrap: wrap;
+    margin-bottom: 0.5rem;
+  }
+  .rootbtn {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.35rem;
+    border-radius: var(--radius-pill);
+  }
+  .rootbtn.on {
+    border-color: var(--accent);
+    color: var(--accent);
+  }
+  .crumbs {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.15rem;
+    flex-wrap: wrap;
+    font-size: 0.9rem;
+  }
+  .crumb {
+    border: none;
+    background: none;
+    padding: 0.1rem 0.25rem;
+    color: var(--text-secondary);
+  }
+  .crumb:hover {
+    color: var(--accent);
+  }
+  .sep {
+    color: var(--text-secondary);
+  }
+  .fslist {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+    margin-bottom: 4.5rem; /* место под плавающий selbar */
+  }
+  .fsrow {
+    display: flex;
+    align-items: center;
+    gap: 0.6rem;
+    padding: 0.38rem 0.6rem;
+    border: 1px solid transparent;
+    border-radius: var(--radius-sm);
+    background: none;
+    text-align: left;
+    font: inherit;
+    color: var(--text-primary);
+  }
+  .fsrow.dir,
+  .fsrow.updir {
+    cursor: pointer;
+  }
+  .fsrow.dir:hover,
+  .fsrow.updir:hover {
+    background: var(--bg-secondary);
+  }
+  .fsrow.file {
+    cursor: pointer;
+  }
+  .fsrow.file.dim {
+    opacity: 0.45;
+    cursor: default;
+  }
+  .fsrow.file.sel {
+    border-color: var(--accent);
+    background: color-mix(in srgb, var(--accent) 8%, transparent);
+  }
+  .fname {
+    flex: 1;
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .fsize {
+    flex: 0 0 auto;
+    font-size: 0.85rem;
+  }
+  .ext {
+    flex: 0 0 auto;
+    font-size: 0.72rem;
+    text-transform: uppercase;
+    padding: 0.1rem 0.45rem;
+    border-radius: var(--radius-xs);
+    background: var(--warning);
+    color: #000;
+  }
+  .ext.done {
+    background: var(--bg-secondary);
+    color: var(--text-secondary);
+  }
+  .selbar {
+    position: fixed;
+    left: 50%;
+    bottom: calc(var(--player-height) + 1rem);
+    transform: translateX(-50%);
+    z-index: var(--z-toast);
+    display: flex;
+    align-items: center;
+    gap: 0.8rem;
+    padding: 0.55rem 1rem;
+    background: var(--bg-secondary);
+    border: 1px solid var(--border);
+    border-radius: var(--radius-pill);
+    box-shadow: var(--shadow-2);
+    max-width: 94vw;
+    flex-wrap: wrap;
+  }
+  /* ── диалог ── */
   .scrim {
     position: fixed;
     inset: 0;
@@ -511,6 +700,10 @@
   }
   .vinfo {
     font-size: 0.85rem;
+  }
+  .small {
+    font-size: 0.82rem;
+    margin: 0.2rem 0 0.5rem;
   }
   .tracks {
     width: 100%;
@@ -547,6 +740,13 @@
     margin-top: 0.45rem;
     font-size: 0.9rem;
   }
+  .field {
+    display: flex;
+    align-items: center;
+    gap: 0.5rem;
+    font-size: 0.9rem;
+    margin: 0.3rem 0;
+  }
   .encrow {
     display: flex;
     align-items: center;
@@ -561,6 +761,29 @@
   }
   .encrow input[type='number'] {
     width: 4.2rem;
+  }
+  .dstrow {
+    display: flex;
+    align-items: center;
+    gap: 0.5rem;
+    font-size: 0.9rem;
+    margin: 0.25rem 0;
+    flex-wrap: wrap;
+  }
+  .dstpath {
+    flex: 1;
+    min-width: 200px;
+  }
+  .usecur {
+    font-size: 0.8rem;
+    padding: 0.25rem 0.6rem;
+  }
+  .keep {
+    display: flex;
+    align-items: center;
+    gap: 0.45rem;
+    font-size: 0.9rem;
+    margin-top: 0.6rem;
   }
   .dlgfoot {
     display: flex;
