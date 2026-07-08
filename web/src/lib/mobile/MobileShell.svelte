@@ -9,6 +9,7 @@
 
   let drawer = false;
   let playerOpen = false; // expanded now-playing sheet
+  let contentEl: HTMLElement;
 
   const tabs = [
     { href: '#/music', label: 'Музыка', icon: 'music' },
@@ -23,16 +24,25 @@
     lastLoc = cur;
     drawer = false;
     playerOpen = false;
+    // Новая страница начинается сверху: контейнер скролла общий, и без
+    // сброса каждая страница открывалась на позиции предыдущей.
+    contentEl?.scrollTo(0, 0);
   }
+  // Музыкальные страницы, живущие вне префикса /music — вкладка «Музыка»
+  // остаётся подсвеченной (очередь, избранное, история, дизлайки).
+  const musicExtra = ['/queue', '/favorites', '/history', '/dislikes'];
   function tabActive(href: string): boolean {
     const p = href.replace('#', '');
-    return cur === p || cur.startsWith(p + '/');
+    if (cur === p || cur.startsWith(p + '/')) return true;
+    if (p === '/music') return musicExtra.some((e) => cur === e || cur.startsWith(e + '/'));
+    return false;
   }
-  // Re-tapping the active «Поиск» tab focuses the search field itself.
+  // Повторный тап по активной вкладке: наверх страницы; для «Поиска» —
+  // ещё и фокус в поле (грамматика мобильных приложений).
   function onTab(t: { href: string }) {
-    if (t.href === '#/search' && tabActive(t.href)) {
-      window.dispatchEvent(new CustomEvent('focus-search'));
-    }
+    if (!tabActive(t.href)) return;
+    if (t.href === '#/search') window.dispatchEvent(new CustomEvent('focus-search'));
+    contentEl?.scrollTo({ top: 0, behavior: 'smooth' });
   }
 </script>
 
@@ -54,7 +64,7 @@
     </div>
   {/if}
 
-  <main class="mcontent">
+  <main class="mcontent" bind:this={contentEl}>
     <slot />
   </main>
 
