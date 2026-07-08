@@ -39,6 +39,7 @@
   let jobs: Job[] = [];
   let encoders: string[] = ['libx264'];
   let q = '';
+  let showAll = false; // по умолчанию — только кандидаты (не .mp4)
   let error = '';
   let poll: ReturnType<typeof setInterval> | null = null;
   let expandedLog = '';
@@ -50,7 +51,10 @@
 
   async function loadItems() {
     try {
-      const res = await api.get<{ data: Item[] }>('/admin/convert/items', q ? { q } : undefined);
+      const params: Record<string, string> = {};
+      if (q) params.q = q;
+      if (showAll) params.all = '1';
+      const res = await api.get<{ data: Item[] }>('/admin/convert/items', params);
       items = res.data ?? [];
     } catch (e) {
       error = (e as Error).message;
@@ -220,7 +224,13 @@
 {/if}
 
 <h2>Файлы</h2>
-<input class="search" type="search" placeholder="Фильтр по названию или пути" bind:value={q} on:input={onSearch} />
+<div class="filters">
+  <input class="search" type="search" placeholder="Фильтр по названию или пути" bind:value={q} on:input={onSearch} />
+  <label class="showall">
+    <input type="checkbox" bind:checked={showAll} on:change={loadItems} />
+    показать и MP4 (например, для HEVC внутри mp4)
+  </label>
+</div>
 <div class="files">
   {#each items as it (it.id)}
     <div class="frow">
@@ -230,7 +240,12 @@
       <button on:click={() => openDialog(it)}>Подготовить…</button>
     </div>
   {/each}
-  {#if !items.length}<p class="muted">Ничего не найдено.</p>{/if}
+  {#if !items.length}
+    <p class="muted">
+      {#if showAll}Ничего не найдено.{:else}Кандидатов нет — всё уже в MP4. Файлы в mp4-контейнере можно
+        увидеть галкой «показать и MP4».{/if}
+    </p>
+  {/if}
 </div>
 
 {#if dlgItem}
@@ -333,9 +348,22 @@
     max-width: 760px;
     font-size: 0.9rem;
   }
+  .filters {
+    display: flex;
+    align-items: center;
+    gap: 1rem;
+    flex-wrap: wrap;
+    margin-bottom: 0.7rem;
+  }
   .search {
     width: min(100%, 420px);
-    margin-bottom: 0.7rem;
+  }
+  .showall {
+    display: flex;
+    align-items: center;
+    gap: 0.4rem;
+    font-size: 0.85rem;
+    color: var(--text-secondary);
   }
   .files {
     display: flex;

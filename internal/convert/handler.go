@@ -35,14 +35,20 @@ func (s *Store) handleEncoders(w http.ResponseWriter, r *http.Request) {
 }
 
 // handleItems: видеофайлы каталога (крупные сверху) c быстрым фильтром.
+// По умолчанию показываются только кандидаты на конвертацию (не .mp4) —
+// уже готовые файлы прячутся за ?all=1 (пригодится для HEVC-в-mp4).
 // Кодек не показываем в списке — он дорогой (ffprobe) и запрашивается
 // точечно при подготовке файла.
 func (s *Store) handleItems(w http.ResponseWriter, r *http.Request) {
 	q := "%" + strings.ToLower(r.URL.Query().Get("q")) + "%"
+	cond := "AND lower(path) NOT LIKE '%.mp4'"
+	if r.URL.Query().Get("all") == "1" {
+		cond = ""
+	}
 	rows, err := s.pool.Query(r.Context(), `
 		SELECT id, title, path, COALESCE(size, 0), COALESCE(duration_seconds, 0)
 		FROM video_item
-		WHERE deleted_at IS NULL AND (lower(title) LIKE $1 OR lower(path) LIKE $1)
+		WHERE deleted_at IS NULL AND (lower(title) LIKE $1 OR lower(path) LIKE $1) `+cond+`
 		ORDER BY size DESC NULLS LAST
 		LIMIT 300`, q)
 	if err != nil {
