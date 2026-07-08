@@ -587,6 +587,22 @@
 
   function onFsChange() {
     isFullscreen = !!document.fullscreenElement;
+    // Телефоны: фуллскрин широкоформатного видео сам поворачивает экран в
+    // альбомную ориентацию (lock работает только внутри fullscreen; iOS
+    // Safari его не реализует — молча пропускаем).
+    const so = screen.orientation as ScreenOrientation & {
+      lock?: (o: string) => Promise<void>;
+      unlock?: () => void;
+    };
+    if (isFullscreen && isTouch && video && video.videoWidth >= video.videoHeight) {
+      so.lock?.('landscape').catch(() => {});
+    } else if (!isFullscreen) {
+      try {
+        so.unlock?.();
+      } catch {
+        /* не поддерживается — ок */
+      }
+    }
   }
 
   onDestroy(() => {

@@ -74,6 +74,17 @@
 
   // Self-sufficient search field (the mobile shell has no search box).
   let input = '';
+  let searchEl: HTMLInputElement;
+  // Re-tapping the mobile «Поиск» tab (MobileShell) focuses the field.
+  import { onMount as __srchOm } from 'svelte';
+  __srchOm(() => {
+    const focus = () => {
+      searchEl?.focus();
+      searchEl?.select();
+    };
+    window.addEventListener('focus-search', focus);
+    return () => window.removeEventListener('focus-search', focus);
+  });
   $: input = q;
   let debounce: ReturnType<typeof setTimeout>;
   function onInput() {
@@ -103,7 +114,7 @@
     <button class:active={view === 'list'} on:click={() => setView('list')}><Icon name="list" size={14} /> Список</button>
   </div>
 </div>
-<input class="searchbox" type="search" placeholder="Треки, альбомы, исполнители, видео…" bind:value={input} on:input={onInput} />
+<input class="searchbox" type="search" placeholder="Треки, альбомы, исполнители, видео…" bind:this={searchEl} bind:value={input} on:input={onInput} />
 {#if error}<p class="err">{error}</p>{/if}
 {#if loading && !hasResults}
   <div class="skels">{#each Array(4) as _, i (i)}<div class="skeleton srow"></div>{/each}</div>

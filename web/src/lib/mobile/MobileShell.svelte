@@ -28,6 +28,12 @@
     const p = href.replace('#', '');
     return cur === p || cur.startsWith(p + '/');
   }
+  // Re-tapping the active «Поиск» tab focuses the search field itself.
+  function onTab(t: { href: string }) {
+    if (t.href === '#/search' && tabActive(t.href)) {
+      window.dispatchEvent(new CustomEvent('focus-search'));
+    }
+  }
 </script>
 
 <div class="mshell">
@@ -67,7 +73,7 @@
 
   <nav class="tabbar" class:hidden={playerOpen}>
     {#each tabs as t (t.href)}
-      <a href={t.href} class:active={tabActive(t.href)}>
+      <a href={t.href} class:active={tabActive(t.href)} on:click={() => onTab(t)}>
         <span class="ti"><Icon name={t.icon} size={20} /></span>
         <span class="tl">{t.label}</span>
       </a>
@@ -79,7 +85,10 @@
   .mshell {
     display: flex;
     flex-direction: column;
+    /* 100vh на мобильных выше видимой области (адресная строка браузера) —
+       нижнее меню «уплывало». dvh следует за реальной высотой. */
     height: 100vh;
+    height: 100dvh;
   }
   .mheader {
     display: flex;
@@ -172,6 +181,8 @@
     display: flex;
     border-top: 1px solid var(--border);
     background: var(--bg-secondary);
+    /* жестовая панель Android/iOS не должна перекрывать кнопки */
+    padding-bottom: env(safe-area-inset-bottom, 0);
   }
   .tabbar a {
     flex: 1;
