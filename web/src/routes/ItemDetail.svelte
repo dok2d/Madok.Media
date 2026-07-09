@@ -6,6 +6,7 @@
   import VideoPlayer from '../video/VideoPlayer.svelte';
   import EditModal from '../lib/EditModal.svelte';
   import Crumbs from '../lib/Crumbs.svelte';
+  import Icon from '../lib/Icon.svelte';
   import { coverFallback } from '../lib/coverFallback';
   import FileInfoModal from '../lib/FileInfoModal.svelte';
   import { confirmModal } from '../lib/modal';
@@ -22,6 +23,15 @@
   let error = '';
   $: isAdmin = $user?.role === 'admin';
   let editing = false;
+  // Шапка сжимает окно плеера, поэтому сворачивается; на мобильном —
+  // свёрнута изначально. Выбор запоминается.
+  const heroStored = localStorage.getItem('videoHeroOpen');
+  let heroOpen =
+    heroStored != null ? heroStored === '1' : !window.matchMedia('(max-width: 700px)').matches;
+  function toggleHero() {
+    heroOpen = !heroOpen;
+    localStorage.setItem('videoHeroOpen', heroOpen ? '1' : '0');
+  }
   function fmtLen(sec: number): string {
     const h = Math.floor(sec / 3600);
     const m = Math.round((sec % 3600) / 60);
@@ -86,29 +96,35 @@
 
 {#if error}<p class="err">{error}</p>{/if}
 {#if item && params.id}
-  <Crumbs
-    items={crumbs.map((c) => ({ title: c.title, href: '#/video/containers/' + c.id }))}
-    current={item.title + (item.year ? ` (${item.year})` : '')}
-  />
-
-  <div class="hero">
-    <div class="heroinner">
-      <img class="art wide" src={`/api/v1/covers/${params.id}?size=512`} alt="" use:coverFallback={'film'} />
-      <div class="meta">
-        <h1>{item.title}{#if item.year}&nbsp;<span class="year">({item.year})</span>{/if}</h1>
-        {#if item.duration_seconds}
-          <p class="stats muted">{fmtLen(item.duration_seconds)}</p>
-        {/if}
-        {#if item.description}<p class="bio muted">{item.description}</p>{/if}
-        {#if isAdmin}
-          <div class="heroactions">
-            <button on:click={showInfo}>О файле</button>
-            <button on:click={() => (editing = true)}>Редактировать</button>
-            <button class="danger" on:click={remove}>Удалить</button>
-          </div>
-        {/if}
-      </div>
+  <div class="hero" class:closed={!heroOpen}>
+    <div class="topline">
+      <Crumbs
+        items={crumbs.map((c) => ({ title: c.title, href: '#/video/containers/' + c.id }))}
+        current={heroOpen ? '' : item.title}
+      />
+      <button class="toggle" title={heroOpen ? 'Свернуть шапку' : 'Развернуть шапку'} on:click={toggleHero}>
+        <Icon name={heroOpen ? 'chevron-up' : 'chevron-down'} size={16} />
+      </button>
     </div>
+    {#if heroOpen}
+      <div class="heroinner">
+        <img class="art wide" src={`/api/v1/covers/${params.id}?size=512`} alt="" use:coverFallback={'film'} />
+        <div class="meta">
+          <h1>{item.title}{#if item.year}&nbsp;<span class="year">({item.year})</span>{/if}</h1>
+          {#if item.duration_seconds}
+            <p class="stats muted">{fmtLen(item.duration_seconds)}</p>
+          {/if}
+          {#if item.description}<p class="bio muted">{item.description}</p>{/if}
+          {#if isAdmin}
+            <div class="heroactions">
+              <button on:click={showInfo}>О файле</button>
+              <button on:click={() => (editing = true)}>Редактировать</button>
+              <button class="danger" on:click={remove}>Удалить</button>
+            </div>
+          {/if}
+        </div>
+      </div>
+    {/if}
   </div>
 
   {#if info}
@@ -152,7 +168,8 @@
     margin-top: 1rem;
   }
 
-  /* Hero-шапка в стиле страницы исполнителя. */
+  /* Hero-шапка в стиле страницы исполнителя — компактная, чтобы не
+     отъедать высоту у плеера; сворачивается до строки с крошками. */
   .hero {
     background: linear-gradient(
       145deg,
@@ -160,14 +177,37 @@
       var(--bg-elevated) 65%
     );
     border-radius: var(--radius-lg, 12px);
-    padding: var(--space-4) var(--space-5);
+    padding: var(--space-2) var(--space-4) var(--space-3);
     box-shadow: var(--shadow-1);
-    margin-bottom: var(--space-5);
+    margin-bottom: var(--space-3);
+  }
+  .hero.closed {
+    padding-bottom: var(--space-2);
+  }
+  .topline {
+    display: flex;
+    align-items: center;
+    gap: var(--space-2);
+  }
+  .topline :global(nav) {
+    flex: 1;
+    min-width: 0;
+  }
+  .toggle {
+    flex: 0 0 auto;
+    border: none;
+    background: none;
+    color: var(--text-secondary);
+    padding: 0.2rem 0.3rem;
+  }
+  .toggle:hover {
+    color: var(--accent);
   }
   .heroinner {
     display: flex;
     align-items: center;
-    gap: var(--space-5);
+    gap: var(--space-4);
+    margin-top: var(--space-2);
   }
   @media (max-width: 600px) {
     .heroinner {
@@ -182,6 +222,7 @@
   }
   .hero h1 {
     margin: 0 0 var(--space-1);
+    font-size: var(--fs-lg);
   }
   .hero .year {
     font-weight: 400;
@@ -192,12 +233,12 @@
     font-size: var(--fs-sm);
   }
   .bio {
-    margin: 0 0 var(--space-3);
+    margin: 0 0 var(--space-2);
     font-size: var(--fs-sm);
     max-width: 64ch;
     display: -webkit-box;
-    -webkit-line-clamp: 3;
-    line-clamp: 3;
+    -webkit-line-clamp: 2;
+    line-clamp: 2;
     -webkit-box-orient: vertical;
     overflow: hidden;
   }
@@ -207,7 +248,7 @@
     flex-wrap: wrap;
   }
   .art {
-    width: 214px;
+    width: 150px;
     aspect-ratio: 16 / 9;
     border-radius: var(--radius-md);
     object-fit: cover;

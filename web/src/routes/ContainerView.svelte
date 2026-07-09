@@ -10,6 +10,7 @@
   import { fmtDurationBlank } from '../lib/format';
   import { confirmModal, promptModal } from '../lib/modal';
   import { user } from '../stores/auth';
+  import { coverFallback } from '../lib/coverFallback';
 
   export let params: { id?: string } = {};
 
@@ -78,31 +79,41 @@
 
 {#if error}<p class="err">{error}</p>{/if}
 {#if container && content}
-  {#if crumbs.length}
-    <Crumbs
-      items={crumbs.map((c) => ({ title: c.title, href: '#/video/containers/' + c.id }))}
-      current={container.title}
-    />
-  {/if}
-  <div class="head">
-    <h1>{container.title}</h1>
-    {#if resume}
-      <a class="resume" href={'#/video/items/' + resume.item_id} title="Продолжить просмотр">
-        <Icon name="play" size={14} />
-        <span class="rtxt">
-          {resume.position_seconds > 5 ? 'Продолжить' : 'Следующая серия'}:
-          {#if resume.season}{resume.season} · {/if}{resume.title}
-          {#if resume.position_seconds > 5}<span class="rpos">с {fmtDurationBlank(resume.position_seconds)}</span>{/if}
-        </span>
-      </a>
+  <div class="hero">
+    {#if crumbs.length}
+      <Crumbs items={crumbs.map((c) => ({ title: c.title, href: '#/video/containers/' + c.id }))} />
     {/if}
-    {#if isAdmin}
-      <div class="adminbtns">
-        <button on:click={rename}>Переименовать</button>
-        <button on:click={() => (showPick = true)}>Обложка…</button>
-        <button class="danger" on:click={remove}>Удалить</button>
+    <div class="heroinner">
+      {#key coverBust}
+        <img
+          class="art"
+          src={`/api/v1/covers/${container.cover_id ?? container.id}?size=512&v=${coverBust}`}
+          alt=""
+          use:coverFallback={'film'}
+        />
+      {/key}
+      <div class="meta">
+        <h1>{container.title}</h1>
+        <p class="stats muted">элементов: {(content.groups?.length ?? 0) + (content.leaves?.length ?? 0)}</p>
+        <div class="heroactions">
+          {#if resume}
+            <a class="resume" href={'#/video/items/' + resume.item_id} title="Продолжить просмотр">
+              <Icon name="play" size={14} />
+              <span class="rtxt">
+                {resume.position_seconds > 5 ? 'Продолжить' : 'Следующая серия'}:
+                {#if resume.season}{resume.season} · {/if}{resume.title}
+                {#if resume.position_seconds > 5}<span class="rpos">с {fmtDurationBlank(resume.position_seconds)}</span>{/if}
+              </span>
+            </a>
+          {/if}
+          {#if isAdmin}
+            <button on:click={rename}>Переименовать</button>
+            <button on:click={() => (showPick = true)}>Обложка…</button>
+            <button class="danger" on:click={remove}>Удалить</button>
+          {/if}
+        </div>
       </div>
-    {/if}
+    </div>
   </div>
   {#key coverBust}
     <MediaGrid groups={content.groups} leaves={content.leaves} display={content.display} />
@@ -124,19 +135,56 @@
   .err {
     color: var(--danger);
   }
-  .head {
+  /* Hero-шапка в стиле страницы исполнителя (компактная). */
+  .hero {
+    background: linear-gradient(
+      145deg,
+      color-mix(in srgb, var(--accent) 22%, var(--bg-elevated)),
+      var(--bg-elevated) 65%
+    );
+    border-radius: var(--radius-lg, 12px);
+    padding: var(--space-2) var(--space-4) var(--space-3);
+    box-shadow: var(--shadow-1);
+    margin-bottom: var(--space-4);
+  }
+  .heroinner {
     display: flex;
     align-items: center;
-    gap: 1rem;
-    flex-wrap: wrap; /* телефон: админ-кнопки переносятся под заголовок */
+    gap: var(--space-4);
+    margin-top: var(--space-2);
   }
-  .head h1 {
-    margin: 0;
+  @media (max-width: 600px) {
+    .heroinner {
+      flex-direction: column;
+      align-items: flex-start;
+      gap: var(--space-3);
+    }
   }
-  .adminbtns {
-    margin-left: auto;
+  .hero .meta {
+    flex: 1;
+    min-width: 0;
+  }
+  .hero h1 {
+    margin: 0 0 var(--space-1);
+    font-size: var(--fs-lg);
+  }
+  .stats {
+    margin: 0 0 var(--space-2);
+    font-size: var(--fs-sm);
+  }
+  .heroactions {
     display: flex;
-    gap: 0.5rem;
+    gap: var(--space-2);
+    flex-wrap: wrap;
+    align-items: center;
+  }
+  .hero .art {
+    width: 110px;
+    height: 110px;
+    border-radius: var(--radius-md);
+    object-fit: cover;
+    flex: 0 0 auto;
+    box-shadow: var(--shadow-2);
   }
   .resume {
     display: inline-flex;
