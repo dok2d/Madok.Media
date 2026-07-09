@@ -35,23 +35,43 @@
     video_containers?: VideoContainerHit[];
     section_folders?: MediaNode[];
     section_tracks?: SectionTrackHit[];
+    // more[группа]=true — результатов больше лимита, есть полная страница
+    more?: Record<string, boolean>;
   }
   function sectionHref(h: SectionTrackHit): string {
     return '#/music/sections/' + h.section_id + (h.group ? '?g=' + encodeURIComponent(h.group) : '');
   }
 
   let q = '';
+  let typ = ''; // страница одной группы («показать все»)
   let results: Results = {};
   let error = '';
   let loading = false;
 
   // Re-run search whenever the query string changes.
   $: {
-    const next = new URLSearchParams($querystring).get('q') ?? '';
-    if (next !== q) {
+    const params = new URLSearchParams($querystring);
+    const next = params.get('q') ?? '';
+    const nextTyp = params.get('type') ?? '';
+    if (next !== q || nextTyp !== typ) {
       q = next;
+      typ = nextTyp;
       runSearch(q);
     }
+  }
+
+  // Группа результатов → значение type для страницы «все результаты».
+  const GROUP_TYPE: Record<string, string> = {
+    artists: 'artist',
+    albums: 'album',
+    tracks: 'track',
+    section_folders: 'section',
+    section_tracks: 'section',
+    video_containers: 'video',
+    video_items: 'video',
+  };
+  function allHref(group: string): string {
+    return '#/search?q=' + encodeURIComponent(q) + '&type=' + GROUP_TYPE[group];
   }
 
   let searchSeq = 0; // drop late responses for a superseded query
@@ -62,7 +82,12 @@
     if (!query) return;
     loading = true;
     try {
-      const res = await api.get<Results>('/search', { q: query });
+      const params: Record<string, string> = { q: query };
+      if (typ) {
+        params.type = typ;
+        params.limit = '500'; // страница группы — все результаты
+      }
+      const res = await api.get<Results>('/search', params);
       if (my !== searchSeq) return;
       results = res;
     } catch (e) {
@@ -114,7 +139,10 @@
     <button class:active={view === 'list'} on:click={() => setView('list')}><Icon name="list" size={14} /> Список</button>
   </div>
 </div>
-<input class="searchbox" type="search" placeholder="Треки, альбомы, исполнители, видео…" bind:this={searchEl} bind:value={input} on:input={onInput} />
+<input class="searchbox" type="search" placeholder="Треки, альбомы, исполнители, видео… (в «кавычках» — точное совпадение)" bind:this={searchEl} bind:value={input} on:input={onInput} />
+{#if typ}
+  <p class="alltip"><a href={'#/search?q=' + encodeURIComponent(q)}>← Все группы</a> · показаны все результаты группы</p>
+{/if}
 {#if error}<p class="err">{error}</p>{/if}
 {#if loading && !hasResults}
   <div class="skels">{#each Array(4) as _, i (i)}<div class="skeleton srow"></div>{/each}</div>
@@ -124,7 +152,7 @@
 {/if}
 
 {#if results.artists?.length}
-  <h2>Исполнители</h2>
+  <h2>Исполнители{#if results.more?.artists}<a class="alllink" href={allHref('artists')}>Все результаты →</a>{/if}</h2>
   {#if view === 'list'}
     <ul>
       {#each results.artists as a (a.id)}<li><a href={'#/music/artists/' + a.id}>{a.name}</a></li>{/each}
@@ -150,7 +178,7 @@
 {/if}
 
 {#if results.albums?.length}
-  <h2>Альбомы</h2>
+  <h2>Альбомы{#if results.more?.albums}<a class="alllink" href={allHref('albums')}>Все результаты →</a>{/if}</h2>
   {#if view === 'list'}
     <ul>
       {#each results.albums as a (a.id)}
@@ -172,12 +200,12 @@
 {/if}
 
 {#if results.tracks?.length}
-  <h2>Треки</h2>
+  <h2>Треки{#if results.more?.tracks}<a class="alllink" href={allHref('tracks')}>Все результаты →</a>{/if}</h2>
   <TrackList tracks={results.tracks} compact />
 {/if}
 
 {#if results.section_folders?.length}
-  <h2>Подкасты и аудиокниги</h2>
+  <h2>Подкасты и аудиокниги{#if results.more?.section_folders}<a class="alllink" href={allHref('section_folders')}>Все результаты →</a>{/if}</h2>
   {#if view === 'list'}
     <ul>
       {#each results.section_folders as f (f.section_id + f.title)}
@@ -207,7 +235,7 @@
 {/if}
 
 {#if results.section_tracks?.length}
-  <h2>Эпизоды</h2>
+  <h2>Эпизоды{#if results.more?.section_tracks}<a class="alllink" href={allHref('section_tracks')}>Все результаты →</a>{/if}</h2>
   <ul class="eplist">
     {#each results.section_tracks as h (h.id)}
       <li>
@@ -224,7 +252,7 @@
 {/if}
 
 {#if results.video_containers?.length}
-  <h2>Видео-разделы</h2>
+  <h2>Видео-разделы{#if results.more?.video_containers}<a class="alllink" href={allHref('video_containers')}>Все результаты →</a>{/if}</h2>
   {#if view === 'list'}
     <ul>
       {#each results.video_containers as c (c.id)}
@@ -251,7 +279,7 @@
 {/if}
 
 {#if results.video_items?.length}
-  <h2>Видео</h2>
+  <h2>Видео{#if results.more?.video_items}<a class="alllink" href={allHref('video_items')}>Все результаты →</a>{/if}</h2>
   {#if view === 'list'}
     <ul>
       {#each results.video_items as v (v.id)}
@@ -444,5 +472,15 @@
   }
   .skeleton.srow {
     height: 56px;
+  }
+  .alllink {
+    margin-left: 0.75rem;
+    font-size: 0.8rem;
+    font-weight: 400;
+  }
+  .alltip {
+    font-size: 0.85rem;
+    color: var(--text-secondary);
+    margin: 0.4rem 0 0;
   }
 </style>

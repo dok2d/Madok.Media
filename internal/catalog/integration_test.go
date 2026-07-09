@@ -6,9 +6,11 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"fmt"
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"os"
 	"strings"
 	"testing"
@@ -501,6 +503,42 @@ func TestPlaylistLikeFeedsTaste(t *testing.T) {
 	tops, _ := m2["top_playlists"].([]interface{})
 	if len(tops) != 1 || tops[0].(map[string]interface{})["id"] != plID {
 		t.Errorf("top_playlists = %v, want [%s]", tops, plID)
+	}
+}
+
+// TestSearchExactAndMore: запрос в кавычках ищет точную подстроку без
+// морфологии (с игнором регистра), а при переполнении группы приходит
+// more[группа]=true и type-страница отдаёт всё.
+func TestSearchExactAndMore(t *testing.T) {
+	e := setup(t)
+	_, _, ids := e.seedMusic(t)
+	ctx := context.Background()
+
+	// «окойная» — середина слова: морфология такое не находит, точный режим обязан.
+	_, plain := e.get(t, "/api/v1/search?q="+url.QueryEscape("окойная")+"&type=track", e.token)
+	if containsTrack(plain["tracks"], ids["Спокойная ночь"]) {
+		t.Skip("морфология неожиданно нашла подстроку — тест не показателен")
+	}
+	_, exact := e.get(t, "/api/v1/search?q="+url.QueryEscape(`"окойнАЯ"`)+"&type=track", e.token)
+	if !containsTrack(exact["tracks"], ids["Спокойная ночь"]) {
+		t.Errorf("точный поиск в кавычках не нашёл подстроку: %v", exact["tracks"])
+	}
+
+	// Переполнение группы: 25 треков «Дубль …» при лимите 20.
+	for i := 0; i < 25; i++ {
+		e.pool.Exec(ctx, `INSERT INTO tracks (path, title) VALUES ($1, $2)`,
+			fmt.Sprintf("/m/dup%d.flac", i), fmt.Sprintf("Дубль %02d", i))
+	}
+	_, m := e.get(t, "/api/v1/search?q="+url.QueryEscape("Дубль"), e.token)
+	if n := len(m["tracks"].([]interface{})); n != 20 {
+		t.Errorf("группа должна быть обрезана лимитом: %d", n)
+	}
+	if more, _ := m["more"].(map[string]interface{}); more["tracks"] != true {
+		t.Errorf("ожидался more.tracks=true: %v", m["more"])
+	}
+	_, all := e.get(t, "/api/v1/search?q="+url.QueryEscape("Дубль")+"&type=track&limit=500", e.token)
+	if n := len(all["tracks"].([]interface{})); n != 25 {
+		t.Errorf("type-страница должна отдать все 25, got %d", n)
 	}
 }
 

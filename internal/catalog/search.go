@@ -6,19 +6,41 @@ import (
 	"strings"
 )
 
+// exactQuery: запрос целиком в кавычках ("…" или «…») → точный поиск
+// подстроки без морфологии (регистр игнорируется, ILIKE).
+func exactQuery(q string) (string, bool) {
+	for _, p := range [][2]string{{`"`, `"`}, {"«", "»"}, {"„", "“"}} {
+		if strings.HasPrefix(q, p[0]) && strings.HasSuffix(q, p[1]) && len(q) > len(p[0])+len(p[1]) {
+			inner := strings.TrimSpace(strings.TrimSuffix(strings.TrimPrefix(q, p[0]), p[1]))
+			if inner != "" {
+				return inner, true
+			}
+		}
+	}
+	return q, false
+}
+
 // search performs a structured full-text search across resource types.
+// Запрос в кавычках ищется точно (подстрока, без морфологии). В ответе
+// more[группа]=true, когда результатов больше лимита — фронт показывает
+// «Все результаты» со страницей одной группы (type=…, limit до 500).
 func (s *Store) search(w http.ResponseWriter, r *http.Request) {
 	q := strings.TrimSpace(r.URL.Query().Get("q"))
 	if q == "" {
 		writeErr(w, http.StatusBadRequest, "missing_query", "q is required")
 		return
 	}
+	q, exact := exactQuery(q)
 	typ := r.URL.Query().Get("type")
 	if typ == "" {
 		typ = "all"
 	}
+	maxLimit := 50
+	if typ != "all" {
+		maxLimit = 500 // страница одной группы «показать все»
+	}
 	limit := atoiOr(r.URL.Query().Get("limit"), 20)
-	if limit <= 0 || limit > 50 {
+	if limit <= 0 || limit > maxLimit {
 		limit = 20
 	}
 	ctx := r.Context()
@@ -26,35 +48,74 @@ func (s *Store) search(w http.ResponseWriter, r *http.Request) {
 
 	want := func(t string) bool { return typ == "all" || typ == t }
 	out := map[string]interface{}{}
+	more := map[string]bool{}
+	// Запрашиваем limit+1: лишний элемент = признак «есть ещё», наружу не отдаётся.
+	trim := func(n int) (int, bool) {
+		if n > limit {
+			return limit, true
+		}
+		return n, false
+	}
 
 	if want("artist") {
-		out["artists"], _ = s.searchArtists(ctx, q, limit)
+		v, _ := s.searchArtists(ctx, q, limit+1, exact)
+		n, m := trim(len(v))
+		out["artists"], more["artists"] = v[:n], m
 	}
 	if want("album") {
-		out["albums"], _ = s.searchAlbums(ctx, q, limit)
+		v, _ := s.searchAlbums(ctx, q, limit+1, exact)
+		n, m := trim(len(v))
+		out["albums"], more["albums"] = v[:n], m
 	}
 	if want("track") {
-		out["tracks"], _ = s.searchTracks(ctx, q, uid, limit)
+		v, _ := s.searchTracks(ctx, q, uid, limit+1, exact)
+		n, m := trim(len(v))
+		out["tracks"], more["tracks"] = v[:n], m
 	}
 	if want("movie") {
-		out["movies"], _ = s.searchMovies(ctx, q, limit)
+		v, _ := s.searchMovies(ctx, q, limit+1, exact)
+		n, m := trim(len(v))
+		out["movies"], more["movies"] = v[:n], m
 	}
 	if want("series") {
-		out["series"], _ = s.searchSeries(ctx, q, limit)
+		v, _ := s.searchSeries(ctx, q, limit+1, exact)
+		n, m := trim(len(v))
+		out["series"], more["series"] = v[:n], m
 	}
 	if want("episode") {
-		out["episodes"], _ = s.searchEpisodes(ctx, q, limit)
+		v, _ := s.searchEpisodes(ctx, q, limit+1, exact)
+		n, m := trim(len(v))
+		out["episodes"], more["episodes"] = v[:n], m
 	}
 	if want("video") {
-		out["video_items"], _ = s.searchVideoItems(ctx, q, limit)
-		out["video_containers"], _ = s.searchVideoContainers(ctx, q, limit)
+		vi, _ := s.searchVideoItems(ctx, q, limit+1, exact)
+		n, m := trim(len(vi))
+		out["video_items"], more["video_items"] = vi[:n], m
+		vc, _ := s.searchVideoContainers(ctx, q, limit+1)
+		n, m = trim(len(vc))
+		out["video_containers"], more["video_containers"] = vc[:n], m
 	}
 	if want("section") {
-		folders, eps, _ := s.searchSectionAudio(ctx, q, uid, limit)
-		out["section_folders"] = folders
-		out["section_tracks"] = eps
+		folders, eps, _ := s.searchSectionAudio(ctx, q, uid, limit+1, exact)
+		n, m := trim(len(folders))
+		out["section_folders"], more["section_folders"] = folders[:n], m
+		n, m = trim(len(eps))
+		out["section_tracks"], more["section_tracks"] = eps[:n], m
 	}
+	out["more"] = more
 	writeJSON(w, http.StatusOK, out)
+}
+
+// ftsParts возвращает JOIN/WHERE/ORDER-фрагменты запроса: морфологический
+// FTS по умолчанию или точная подстрока (ILIKE, без регистра) для запроса
+// в кавычках.
+func ftsParts(exact bool, tsvCol, textCol string) (join, cond, order string) {
+	if exact {
+		return "", textCol + " ILIKE '%' || $1 || '%'", textCol
+	}
+	return ", plainto_tsquery('russian', $1) AS query",
+		tsvCol + " @@ query",
+		"ts_rank(" + tsvCol + ", query) DESC"
 }
 
 // SectionTrackHit is an episode from a custom audio section (podcast /
@@ -72,7 +133,7 @@ type SectionTrackHit struct {
 // folder CARDS whose name matches the query (a podcast/audiobook as a whole;
 // rendered like home-page section cards, target="section") plus matching
 // individual episodes.
-func (s *Store) searchSectionAudio(ctx context.Context, q, uid string, limit int) ([]MediaNode, []SectionTrackHit, error) {
+func (s *Store) searchSectionAudio(ctx context.Context, q, uid string, limit int, exact bool) ([]MediaNode, []SectionTrackHit, error) {
 	// Sections of interest + their dir assignments (a handful of rows).
 	secNames := map[string]string{}
 	secBases := map[string][]string{}
@@ -150,11 +211,17 @@ func (s *Store) searchSectionAudio(ctx context.Context, q, uid string, limit int
 
 	// Individual episodes by full-text (or title substring for terms the
 	// russian config stems away), same dislike filter as regular tracks.
-	trows, err := s.pool.Query(ctx, trackSelect+`, plainto_tsquery('russian', $1) AS query
+	epJoin := `, plainto_tsquery('russian', $1) AS query`
+	epCond := `(t.search_tsv @@ query OR t.title ILIKE '%' || $1 || '%')`
+	epOrder := `ts_rank(t.search_tsv, query) DESC`
+	if exact {
+		epJoin, epCond, epOrder = "", `t.title ILIKE '%' || $1 || '%'`, `t.title`
+	}
+	trows, err := s.pool.Query(ctx, trackSelect+epJoin+`
 		WHERE t.deleted_at IS NULL AND t.section_id IN (SELECT id FROM sections WHERE domain = 'music' AND content_type <> 'clips')
-		  AND (t.search_tsv @@ query OR t.title ILIKE '%' || $1 || '%')
+		  AND `+epCond+`
 		  AND NOT EXISTS (SELECT 1 FROM dislikes d WHERE d.track_id = t.id AND d.user_id = $2)
-		ORDER BY ts_rank(t.search_tsv, query) DESC LIMIT $3`, q, uid, limit)
+		ORDER BY `+epOrder+` LIMIT $3`, q, uid, limit)
 	if err != nil {
 		return folders, nil, err
 	}
@@ -198,12 +265,13 @@ func (s *Store) searchSectionAudio(ctx context.Context, q, uid string, limit int
 }
 
 // searchVideoItems / searchVideoContainers query the new unified video model.
-func (s *Store) searchVideoItems(ctx context.Context, q string, limit int) ([]VideoItem, error) {
+func (s *Store) searchVideoItems(ctx context.Context, q string, limit int, exact bool) ([]VideoItem, error) {
+	join, cond, order := ftsParts(exact, "search_tsv", "title")
 	rows, err := s.pool.Query(ctx, `
 		SELECT id, container_id, title, ordinal, year, duration_seconds, poster_path, description
-		FROM video_item, plainto_tsquery('russian', $1) AS query
-		WHERE deleted_at IS NULL AND search_tsv @@ query
-		ORDER BY ts_rank(search_tsv, query) DESC LIMIT $2`, q, limit)
+		FROM video_item`+join+`
+		WHERE deleted_at IS NULL AND `+cond+`
+		ORDER BY `+order+` LIMIT $2`, q, limit)
 	if err != nil {
 		return nil, err
 	}
@@ -238,7 +306,8 @@ func (s *Store) searchVideoContainers(ctx context.Context, q string, limit int) 
 	return out, nil
 }
 
-func (s *Store) searchArtists(ctx context.Context, q string, limit int) ([]Artist, error) {
+func (s *Store) searchArtists(ctx context.Context, q string, limit int, exact bool) ([]Artist, error) {
+	join, cond, order := ftsParts(exact, "search_tsv", "name")
 	// has_image + a cover fallback ride along — without them the search page
 	// rendered every artist as a letter circle even when a portrait existed.
 	rows, err := s.pool.Query(ctx, `
@@ -247,8 +316,8 @@ func (s *Store) searchArtists(ctx context.Context, q string, limit int) ([]Artis
 				(SELECT al.id FROM albums al WHERE al.artist_id = artists.id ORDER BY al.year DESC NULLS LAST LIMIT 1),
 				(SELECT aa.album_id FROM album_artists aa WHERE aa.artist_id = artists.id LIMIT 1)
 			)
-		FROM artists, plainto_tsquery('russian', $1) AS query
-		WHERE search_tsv @@ query`+catalogArtistFilter+` ORDER BY ts_rank(search_tsv, query) DESC LIMIT $2`, q, limit)
+		FROM artists`+join+`
+		WHERE `+cond+catalogArtistFilter+` ORDER BY `+order+` LIMIT $2`, q, limit)
 	if err != nil {
 		return nil, err
 	}
@@ -264,12 +333,13 @@ func (s *Store) searchArtists(ctx context.Context, q string, limit int) ([]Artis
 	return out, nil
 }
 
-func (s *Store) searchAlbums(ctx context.Context, q string, limit int) ([]Album, error) {
+func (s *Store) searchAlbums(ctx context.Context, q string, limit int, exact bool) ([]Album, error) {
+	join, cond, order := ftsParts(exact, "al.search_tsv", "al.title")
 	rows, err := s.pool.Query(ctx, `
 		SELECT al.id, al.title, al.artist_id, ar.name, al.year, al.genre_id, al.cover_path, al.description, al.created_at,
 			(SELECT COALESCE(json_agg(json_build_object('id', ar3.id, 'name', ar3.name) ORDER BY aa.position), '[]') FROM album_artists aa JOIN artists ar3 ON ar3.id = aa.artist_id WHERE aa.album_id = al.id)
-		FROM albums al LEFT JOIN artists ar ON ar.id = al.artist_id, plainto_tsquery('russian', $1) AS query
-		WHERE al.search_tsv @@ query AND EXISTS (SELECT 1 FROM tracks t WHERE t.album_id = al.id AND t.section_id IS NULL AND t.deleted_at IS NULL) ORDER BY ts_rank(al.search_tsv, query) DESC LIMIT $2`, q, limit)
+		FROM albums al LEFT JOIN artists ar ON ar.id = al.artist_id`+join+`
+		WHERE `+cond+` AND EXISTS (SELECT 1 FROM tracks t WHERE t.album_id = al.id AND t.section_id IS NULL AND t.deleted_at IS NULL) ORDER BY `+order+` LIMIT $2`, q, limit)
 	if err != nil {
 		return nil, err
 	}
@@ -277,11 +347,12 @@ func (s *Store) searchAlbums(ctx context.Context, q string, limit int) ([]Album,
 	return scanAlbums(rows)
 }
 
-func (s *Store) searchTracks(ctx context.Context, q, uid string, limit int) ([]Track, error) {
-	rows, err := s.pool.Query(ctx, trackSelect+`, plainto_tsquery('russian', $1) AS query
-		WHERE t.deleted_at IS NULL AND t.section_id IS NULL AND t.search_tsv @@ query
+func (s *Store) searchTracks(ctx context.Context, q, uid string, limit int, exact bool) ([]Track, error) {
+	join, cond, order := ftsParts(exact, "t.search_tsv", "t.title")
+	rows, err := s.pool.Query(ctx, trackSelect+join+`
+		WHERE t.deleted_at IS NULL AND t.section_id IS NULL AND `+cond+`
 		  AND NOT EXISTS (SELECT 1 FROM dislikes d WHERE d.track_id = t.id AND d.user_id = $2)
-		ORDER BY ts_rank(t.search_tsv, query) DESC LIMIT $3`, q, uid, limit)
+		ORDER BY `+order+` LIMIT $3`, q, uid, limit)
 	if err != nil {
 		return nil, err
 	}
@@ -289,11 +360,12 @@ func (s *Store) searchTracks(ctx context.Context, q, uid string, limit int) ([]T
 	return scanTracks(rows)
 }
 
-func (s *Store) searchMovies(ctx context.Context, q string, limit int) ([]Movie, error) {
+func (s *Store) searchMovies(ctx context.Context, q string, limit int, exact bool) ([]Movie, error) {
+	join, cond, order := ftsParts(exact, "search_tsv", "title")
 	rows, err := s.pool.Query(ctx, `
 		SELECT id, title, year, genre_id, duration_seconds, description, poster_path, created_at
-		FROM movies, plainto_tsquery('russian', $1) AS query
-		WHERE deleted_at IS NULL AND search_tsv @@ query ORDER BY ts_rank(search_tsv, query) DESC LIMIT $2`, q, limit)
+		FROM movies`+join+`
+		WHERE deleted_at IS NULL AND `+cond+` ORDER BY `+order+` LIMIT $2`, q, limit)
 	if err != nil {
 		return nil, err
 	}
@@ -301,11 +373,12 @@ func (s *Store) searchMovies(ctx context.Context, q string, limit int) ([]Movie,
 	return scanMovies(rows)
 }
 
-func (s *Store) searchSeries(ctx context.Context, q string, limit int) ([]Series, error) {
+func (s *Store) searchSeries(ctx context.Context, q string, limit int, exact bool) ([]Series, error) {
+	join, cond, order := ftsParts(exact, "search_tsv", "title")
 	rows, err := s.pool.Query(ctx, `
 		SELECT id, title, description, poster_path, created_at
-		FROM series, plainto_tsquery('russian', $1) AS query
-		WHERE search_tsv @@ query ORDER BY ts_rank(search_tsv, query) DESC LIMIT $2`, q, limit)
+		FROM series`+join+`
+		WHERE `+cond+` ORDER BY `+order+` LIMIT $2`, q, limit)
 	if err != nil {
 		return nil, err
 	}
@@ -332,15 +405,15 @@ type EpisodeHit struct {
 	Number   int    `json:"number"`
 }
 
-func (s *Store) searchEpisodes(ctx context.Context, q string, limit int) ([]EpisodeHit, error) {
+func (s *Store) searchEpisodes(ctx context.Context, q string, limit int, exact bool) ([]EpisodeHit, error) {
+	join, cond, order := ftsParts(exact, "e.search_tsv", "e.title")
 	rows, err := s.pool.Query(ctx, `
 		SELECT e.id, e.title, se.series_id, sr.title, se.number, e.number
 		FROM episodes e
 		JOIN seasons se ON se.id = e.season_id
-		JOIN series sr ON sr.id = se.series_id,
-		plainto_tsquery('russian', $1) AS query
-		WHERE e.deleted_at IS NULL AND e.search_tsv @@ query
-		ORDER BY ts_rank(e.search_tsv, query) DESC LIMIT $2`, q, limit)
+		JOIN series sr ON sr.id = se.series_id`+join+`
+		WHERE e.deleted_at IS NULL AND `+cond+`
+		ORDER BY `+order+` LIMIT $2`, q, limit)
 	if err != nil {
 		return nil, err
 	}
