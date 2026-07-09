@@ -293,7 +293,7 @@
         <span class="vthumb">
           <img src={`/api/v1/covers/${v.id}?size=512`} alt="" loading="lazy" use:coverFallback={'film'} />
         </span>
-        <span class="vtitle">{v.title}{#if v.year} <span class="muted">({v.year})</span>{/if}</span>
+        <span class="vtitle">{v.title}{#if v.year}<span class="muted"> ({v.year})</span>{/if}</span>
       </a>
     {/each}
   </div>
