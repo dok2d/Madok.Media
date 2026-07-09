@@ -212,7 +212,7 @@ func main() {
 	}
 
 	// Admin panel endpoints (stage 15) — require admin role.
-	adminStore := admin.NewStore(appDB.Pool(), log, cfg.TagBackupDir, cfg.DBBackupDir, cfg.DatabaseURL,
+	adminStore := admin.NewStore(appDB.Pool(), log, cfg.TagBackupDir, cfg.DBBackupDir, cfg.DatabaseURL, cfg.CoversDir,
 		[]admin.DiskPath{
 			{Label: "Бэкапы", Path: cfg.DBBackupDir},
 			{Label: "Обложки", Path: cfg.CoversDir},

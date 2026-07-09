@@ -19,6 +19,7 @@ type Store struct {
 	backupDir   string // tag-write backups
 	dbBackupDir string // pg_dump sidecar output, for the backups UI
 	databaseURL string // for on-demand pg_dump (manual backups)
+	coversDir   string // кэш обложек — включается в ручной бэкап-архив
 	disks       []DiskPath
 	backingUp   atomic.Bool // single-flight for manual pg_dump
 	// lastBackupErr keeps the last manual-dump failure so the UI can show it
@@ -44,9 +45,9 @@ type DiskPath struct {
 	Path  string `json:"path"`
 }
 
-func NewStore(pool *pgxpool.Pool, log *slog.Logger, backupDir, dbBackupDir, databaseURL string, disks []DiskPath) *Store {
+func NewStore(pool *pgxpool.Pool, log *slog.Logger, backupDir, dbBackupDir, databaseURL, coversDir string, disks []DiskPath) *Store {
 	return &Store{pool: pool, log: log, backupDir: backupDir, dbBackupDir: dbBackupDir,
-		databaseURL: databaseURL, disks: disks}
+		databaseURL: databaseURL, coversDir: coversDir, disks: disks}
 }
 
 type Dashboard struct {

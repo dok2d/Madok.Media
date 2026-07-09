@@ -1,6 +1,8 @@
 package admin
 
 import (
+	"archive/tar"
+	"compress/gzip"
 	"context"
 	"fmt"
 	"io"
@@ -117,12 +119,13 @@ func (s *Store) handleBackupCreate(w http.ResponseWriter, r *http.Request) {
 		defer s.backingUp.Store(false)
 		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Minute)
 		defer cancel()
-		name := "manual_" + time.Now().UTC().Format("20060102T150405Z") + ".dump"
-		out := filepath.Join(s.dbBackupDir, name)
-		tmp := out + ".part"
-		cmd := exec.CommandContext(ctx, "pg_dump", "-Fc", "-d", s.databaseURL, "-f", tmp)
+		ts := time.Now().UTC().Format("20060102T150405Z")
+
+		// pg_dump во временный файл всегда.
+		dumpTmp := filepath.Join(s.dbBackupDir, ".dump-"+ts+".part")
+		cmd := exec.CommandContext(ctx, "pg_dump", "-Fc", "-d", s.databaseURL, "-f", dumpTmp)
 		if combined, err := cmd.CombinedOutput(); err != nil {
-			_ = os.Remove(tmp)
+			_ = os.Remove(dumpTmp)
 			msg := strings.TrimSpace(string(combined))
 			if len(msg) > 300 {
 				msg = msg[:300] + "…"
@@ -131,9 +134,35 @@ func (s *Store) handleBackupCreate(w http.ResponseWriter, r *http.Request) {
 			s.log.Error("manual pg_dump failed", "error", err, "output", msg)
 			return
 		}
+		defer os.Remove(dumpTmp)
+
+		// Есть обложки → архив .tar.gz (database.dump + covers/…); иначе —
+		// простой .dump, как раньше (совместимо с восстановлением напрямую).
+		var name, out, tmp string
+		if s.hasCovers() {
+			name = "manual_" + ts + ".tar.gz"
+			out = filepath.Join(s.dbBackupDir, name)
+			tmp = out + ".part"
+			if err := s.writeBackupArchive(tmp, dumpTmp); err != nil {
+				_ = os.Remove(tmp)
+				s.lastBackupErr.Store("archive: " + err.Error())
+				s.log.Error("manual backup archive failed", "error", err)
+				return
+			}
+		} else {
+			name = "manual_" + ts + ".dump"
+			out = filepath.Join(s.dbBackupDir, name)
+			tmp = out + ".part"
+			if err := os.Rename(dumpTmp, tmp); err != nil {
+				s.lastBackupErr.Store("rename: " + err.Error())
+				s.log.Error("manual pg_dump rename failed", "error", err)
+				return
+			}
+		}
 		if err := os.Rename(tmp, out); err != nil {
+			_ = os.Remove(tmp)
 			s.lastBackupErr.Store("rename: " + err.Error())
-			s.log.Error("manual pg_dump rename failed", "error", err)
+			s.log.Error("manual backup rename failed", "error", err)
 			return
 		}
 		s.lastBackupErr.Store("")
@@ -177,13 +206,91 @@ func (s *Store) handleBackupDownload(w http.ResponseWriter, r *http.Request) {
 	http.ServeContent(w, r, name, fi.ModTime(), f)
 }
 
-// isBackupName accepts only a plain "<db>_<timestamp>.dump" filename — no path
+// hasCovers сообщает, есть ли в кэше обложек хотя бы один файл — только тогда
+// ручной бэкап оборачивается в архив (иначе смысла в .tar.gz нет).
+func (s *Store) hasCovers() bool {
+	if s.coversDir == "" {
+		return false
+	}
+	entries, err := os.ReadDir(s.coversDir)
+	if err != nil {
+		return false
+	}
+	for _, e := range entries {
+		if !e.IsDir() && !strings.HasPrefix(e.Name(), ".") {
+			return true
+		}
+	}
+	return false
+}
+
+// writeBackupArchive пишет gzip-tar: database.dump (pg_dump -Fc) + все файлы
+// covers/. Восстановление: распаковать, pg_restore database.dump, разложить
+// covers/ обратно в кэш обложек. Тела больших файлов стримятся — в память
+// целиком ничего не читается.
+func (s *Store) writeBackupArchive(dst, dumpPath string) error {
+	f, err := os.Create(dst)
+	if err != nil {
+		return err
+	}
+	defer f.Close()
+	gz := gzip.NewWriter(f)
+	defer gz.Close()
+	tw := tar.NewWriter(gz)
+	defer tw.Close()
+
+	addFile := func(src, nameInTar string) error {
+		in, err := os.Open(src)
+		if err != nil {
+			return err
+		}
+		defer in.Close()
+		fi, err := in.Stat()
+		if err != nil {
+			return err
+		}
+		hdr := &tar.Header{Name: nameInTar, Mode: 0o644, Size: fi.Size(), ModTime: fi.ModTime()}
+		if err := tw.WriteHeader(hdr); err != nil {
+			return err
+		}
+		_, err = io.Copy(tw, in)
+		return err
+	}
+
+	if err := addFile(dumpPath, "database.dump"); err != nil {
+		return fmt.Errorf("dump into archive: %w", err)
+	}
+	entries, err := os.ReadDir(s.coversDir)
+	if err != nil {
+		return fmt.Errorf("read covers dir: %w", err)
+	}
+	for _, e := range entries {
+		if e.IsDir() || strings.HasPrefix(e.Name(), ".") {
+			continue
+		}
+		if err := addFile(filepath.Join(s.coversDir, e.Name()), "covers/"+e.Name()); err != nil {
+			return fmt.Errorf("cover %s: %w", e.Name(), err)
+		}
+	}
+	// Порядок закрытия важен: явно закрываем tar→gzip до возврата, чтобы
+	// дефер os.Rename видел полностью записанный файл.
+	if err := tw.Close(); err != nil {
+		return err
+	}
+	if err := gz.Close(); err != nil {
+		return err
+	}
+	return f.Close()
+}
+
+// isBackupName accepts a "<db>_<timestamp>.dump" (БД) or "manual_<ts>.tar.gz"
+// (БД + обложки) filename — no path
 // separators, no dot-dot, matching what the sidecar writes.
 func isBackupName(name string) bool {
 	if name == "" || strings.ContainsAny(name, `/\`) || strings.Contains(name, "..") {
 		return false
 	}
-	return strings.HasSuffix(name, ".dump")
+	return strings.HasSuffix(name, ".dump") || strings.HasSuffix(name, ".tar.gz")
 }
 
 // uploadedBackupLimit bounds a single uploaded dump (the global body cap
@@ -270,7 +377,8 @@ func sanitizeUploadName(raw string) string {
 			return '_'
 		}
 	}, base)
-	if !strings.HasSuffix(base, ".dump") || len(base) <= len(".dump") || strings.Contains(base, "..") {
+	okExt := strings.HasSuffix(base, ".dump") || strings.HasSuffix(base, ".tar.gz")
+	if !okExt || strings.Contains(base, "..") {
 		return ""
 	}
 	if !strings.HasPrefix(base, "uploaded_") {

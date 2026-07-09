@@ -88,8 +88,8 @@
   async function uploadBackup(e: Event) {
     const file = (e.target as HTMLInputElement).files?.[0];
     if (!file) return;
-    if (!file.name.endsWith('.dump')) {
-      uploadMsg = 'Ожидается файл pg_dump с расширением .dump';
+    if (!file.name.endsWith('.dump') && !file.name.endsWith('.tar.gz')) {
+      uploadMsg = 'Ожидается .dump (только БД) или .tar.gz (БД + обложки)';
       return;
     }
     uploading = true;
@@ -123,13 +123,13 @@
 <div class="head">
   <h1>Бэкапы {#if backups.length}<span class="count">{backups.length}</span>{/if}</h1>
   <div class="tools">
-    <input type="file" accept=".dump" bind:this={backupInput} on:change={uploadBackup} style="display:none" />
+    <input type="file" accept=".dump,.tar.gz,.gz" bind:this={backupInput} on:change={uploadBackup} style="display:none" />
     <button on:click={() => backupInput.click()} disabled={uploading || !configured}>
-      {uploading ? 'Загрузка…' : 'Загрузить .dump'}
+      {uploading ? 'Загрузка…' : 'Загрузить .dump / .tar.gz'}
     </button>
     <button class="primary" on:click={createNow} disabled={creating || !configured}>
       <Icon name="download" size={14} />
-      {creating ? 'Создаётся…' : 'Создать бэкап сейчас'}
+      {creating ? 'Создаётся…' : 'Создать бэкап (БД + обложки)'}
     </button>
   </div>
 </div>
@@ -173,7 +173,7 @@
     <tbody>
       {#each backups as b (b.name)}
         <tr>
-          <td class="name">{b.name}</td>
+          <td class="name">{b.name}{#if b.name.endsWith('.tar.gz')}<span class="kind">БД + обложки</span>{/if}</td>
           <td class="r muted">{fmtSize(b.size_bytes)}</td>
           <td class="muted">{fmtDate(b.mod_time)}</td>
           <td class="r">
@@ -195,16 +195,23 @@
       <code>podman stop madok-media_app_1</code>
     </li>
     <li>
-      Восстановите базу из выбранного дампа (файлы лежат на томе <code>pg_backups</code>,
-      внутри контейнера базы он же виден бэкап-сервису как <code>/backups</code>):
-      <code>podman exec -i madok-media_backup_1 pg_restore --clean --if-exists -d "$PGDATABASE" -h db -U "$PGUSER" /backups/&lt;файл&gt;.dump</code>
+      Если бэкап — архив <code>.tar.gz</code> (БД + обложки), сначала распакуйте его:
+      <code>tar -xzf &lt;файл&gt;.tar.gz</code> — внутри <code>database.dump</code> и папка <code>covers/</code>.
+      Для простого <code>.dump</code> этот шаг не нужен.
     </li>
     <li>
-      Графика: обложки и спрайты зеркалируются в <code>/backups/covers</code> и
-      <code>/backups/thumbnails</code>. При потере томов скопируйте зеркала обратно:
-      <code>podman exec madok-media_backup_1 sh -c 'cp -au /backups/covers/. /covers/'</code>
-      (для этого временно смонтируйте тома rw) — либо просто дождитесь: обложки альбомов
-      вытащит рескан, портреты/постеры — фоновые фетчеры, спрайты пересчитаются при просмотре.
+      Восстановите базу из дампа (файлы лежат на томе <code>pg_backups</code>,
+      внутри контейнера базы он же виден бэкап-сервису как <code>/backups</code>):
+      <code>podman exec -i madok-media_backup_1 pg_restore --clean --if-exists -d "$PGDATABASE" -h db -U "$PGUSER" /backups/database.dump</code>
+      (для простого бэкапа — <code>/backups/&lt;файл&gt;.dump</code>).
+    </li>
+    <li>
+      Обложки: из архива <code>.tar.gz</code> разложите папку <code>covers/</code> обратно в кэш обложек
+      (<code>cp -au covers/. /covers/</code>, том смонтировать rw). Кроме архива их также
+      зеркалирует бэкап-сервис в <code>/backups/covers</code>. Что не восстановили руками — со временем
+      добьётся система: обложки альбомов вытащит рескан, портреты/постеры — фоновые фетчеры,
+      спрайты пересчитаются при просмотре. Кастомные обложки (загруженные, выбранные кадры)
+      восстанавливаются ТОЛЬКО из бэкапа — рескан их не вернёт.
     </li>
     <li>Запустите приложение снова: <code>podman start madok-media_app_1</code></li>
   </ol>
@@ -351,5 +358,13 @@
   .restore p {
     font-size: var(--fs-xs);
     margin: 0;
+  }
+  .kind {
+    margin-left: 0.5rem;
+    font-size: 0.72rem;
+    padding: 0.05rem 0.4rem;
+    border-radius: var(--radius-pill);
+    background: var(--bg-secondary);
+    color: var(--text-secondary);
   }
 </style>
