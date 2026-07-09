@@ -618,6 +618,80 @@ func TestTrackFavoriteFlag(t *testing.T) {
 	}
 }
 
+// TestWaveConnectivity: волна уважает BPM-окно настроения, не повторяет
+// исключённое и тяготеет к жанру предыдущего трека (связность). Проверяем
+// статистически: из смеси «рок 120bpm» и «эмбиент 70bpm» при last=рок волна
+// в большинстве бросков остаётся в роке.
+func TestWaveConnectivity(t *testing.T) {
+	e := setup(t)
+	ctx := context.Background()
+	var rockG, ambG, aRock, aAmb string
+	e.pool.QueryRow(ctx, `INSERT INTO genres (name) VALUES ('РокВолна') RETURNING id`).Scan(&rockG)
+	e.pool.QueryRow(ctx, `INSERT INTO genres (name) VALUES ('ЭмбиентВолна') RETURNING id`).Scan(&ambG)
+	e.pool.QueryRow(ctx, `INSERT INTO artists (name) VALUES ('РокГруппа') RETURNING id`).Scan(&aRock)
+	e.pool.QueryRow(ctx, `INSERT INTO artists (name) VALUES ('ЭмбиентГруппа') RETURNING id`).Scan(&aAmb)
+	mk := func(title, artist, genre string, bpm int) string {
+		var id string
+		e.pool.QueryRow(ctx, `INSERT INTO tracks (path, title, artist_id, genre_id, bpm, duration_seconds)
+			VALUES ($1,$2,$3,$4,$5,200) RETURNING id`,
+			"/m/"+title+".flac", title, artist, genre, bpm).Scan(&id)
+		return id
+	}
+	var rockIDs []string
+	for i := 0; i < 8; i++ {
+		rockIDs = append(rockIDs, mk(fmt.Sprintf("rock%d", i), aRock, rockG, 118+i))
+	}
+	for i := 0; i < 8; i++ {
+		mk(fmt.Sprintf("amb%d", i), aAmb, ambG, 68+i)
+	}
+	seed := rockIDs[0]
+
+	genreOf := func(id string) string {
+		var g string
+		e.pool.QueryRow(ctx, `SELECT genre_id FROM tracks WHERE id=$1`, id).Scan(&g)
+		return g
+	}
+
+	// mood=work (85..140) — оба BPM-кластера проходят окно, выбор решает
+	// связность жанра (genreShift к last-треку).
+	sameGenre := 0
+	const N = 12
+	for i := 0; i < N; i++ {
+		body := map[string]interface{}{
+			"mood":            "work",
+			"last_track_id":   seed,
+			"last_completion": 0.7, // частичное → default shifts (держим жанр)
+			"exclude":         []string{seed},
+		}
+		b, _ := json.Marshal(body)
+		req, _ := http.NewRequest("POST", e.srv.URL+"/api/v1/wave/next", bytes.NewReader(b))
+		req.Header.Set("Authorization", "Bearer "+e.token)
+		req.Header.Set("Content-Type", "application/json")
+		resp, err := http.DefaultClient.Do(req)
+		if err != nil {
+			t.Fatalf("wave: %v", err)
+		}
+		var m map[string]interface{}
+		json.NewDecoder(resp.Body).Decode(&m)
+		resp.Body.Close()
+		tr, _ := m["track"].(map[string]interface{})
+		if tr == nil {
+			t.Fatalf("волна не вернула трек: %v", m)
+		}
+		id := tr["id"].(string)
+		if id == seed {
+			t.Fatalf("волна вернула исключённый трек")
+		}
+		if genreOf(id) == rockG {
+			sameGenre++
+		}
+	}
+	// Связность: подавляющее большинство должно остаться в жанре предыдущего.
+	if sameGenre < 8 {
+		t.Errorf("слабая связность жанра: только %d/%d в жанре предыдущего трека", sameGenre, N)
+	}
+}
+
 func containsTrack(data interface{}, id string) bool {
 	arr, ok := data.([]interface{})
 	if !ok {

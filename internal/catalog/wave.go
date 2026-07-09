@@ -60,16 +60,18 @@ func (s *Store) waveNext(w http.ResponseWriter, r *http.Request) {
 		req.Exclude = req.Exclude[len(req.Exclude)-500:]
 	}
 
-	// Skip → steer away from the last track's artist/genre; a full listen →
-	// lean in; otherwise a mild same-artist penalty keeps the wave varied.
-	artistShift, genreShift := -1.0, 0.0
+	// Связность радио: по умолчанию МЕНЯЕМ артиста (−1.0), но ДЕРЖИМ жанр
+	// предыдущего трека (+1.2) — так волна идёт связными блоками одного вайба,
+	// не зацикливаясь на артисте. Скип → уходим и от артиста, и от жанра
+	// (не зашло). Полное прослушивание → держим жанр крепче.
+	artistShift, genreShift := -1.0, 1.2
 	switch {
 	case req.LastTrackID == "":
 		artistShift, genreShift = 0, 0
 	case req.LastCompletion < 0.4:
-		artistShift, genreShift = -3.0, -1.5
+		artistShift, genreShift = -3.0, -1.0
 	case req.LastCompletion >= 0.85:
-		artistShift, genreShift = 0.75, 0.5
+		artistShift, genreShift = 0.5, 1.8
 	}
 
 	var lastID interface{}
@@ -127,7 +129,7 @@ func (s *Store) pickWaveTrack(
 	// not a hard argmax.
 	rows, err := s.pool.Query(r.Context(), `
 		WITH last_track AS (
-			SELECT artist_id, genre_id FROM tracks WHERE id = $6::uuid
+			SELECT artist_id, genre_id, bpm FROM tracks WHERE id = $6::uuid
 		), ev AS (
 			SELECT t.artist_id, t.genre_id, t.year, le.completed
 			FROM listening_events le JOIN tracks t ON t.id = le.track_id
@@ -215,17 +217,23 @@ func (s *Store) pickWaveTrack(
 			+ COALESCE(da.score / NULLIF(dm.m, 0), 0) * 0.8
 			+ COALESCE(pp.score / NULLIF(pm.m, 0), 0) * 0.8
 			- COALESCE(ba.score / NULLIF(bm.m, 0), 0) * 1.5
-			+ CASE WHEN f.track_id IS NOT NULL THEN 1.2 ELSE 0 END
+			+ CASE WHEN f.track_id IS NOT NULL THEN 0.35 ELSE 0 END
+			-- Настроение: окно [lo,hi] уже гарантирует общий диапазон, поэтому
+			-- тяга к центру мягкая…
 			+ CASE WHEN t.bpm IS NULL THEN -0.5
-			       ELSE -abs(t.bpm - $4)::float / 30.0 END
+			       ELSE -abs(t.bpm - $4)::float / 40.0 END
+			-- …а гладкость темпа даёт связность с BPM предыдущего трека:
+			-- энергичный не сменится спокойным рывком.
+			+ CASE WHEN t.bpm IS NOT NULL AND (SELECT bpm FROM last_track) IS NOT NULL
+			       THEN -abs(t.bpm - (SELECT bpm FROM last_track))::float / 45.0 ELSE 0 END
 			+ CASE WHEN t.artist_id IN (SELECT artist_id FROM recent_artists) THEN -2.0 ELSE 0 END
 			- COALESCE(ln(1 + sa.n), 0) * 1.2
-			- COALESCE(rg.n, 0) * 0.5
+			- COALESCE(rg.n, 0) * 0.3
 			+ CASE WHEN t.artist_id IS NOT NULL
 			        AND t.artist_id = (SELECT artist_id FROM last_track) THEN $7::float ELSE 0 END
 			+ CASE WHEN t.genre_id IS NOT NULL
 			        AND t.genre_id = (SELECT genre_id FROM last_track) THEN $8::float ELSE 0 END
-			+ random()
+			+ random() * 0.5
 		) DESC
 		LIMIT 12`,
 		uid, mood.lo, mood.hi, mood.center, req.Exclude, lastID, artistShift, genreShift,
@@ -348,16 +356,16 @@ func (s *Store) pickSeededTrack(
 			       ELSE -abs(t.bpm - (SELECT bpm FROM seed))::float / 40.0 END
 			+ COALESCE(aa.score / NULLIF(am.m, 0), 0) * 0.8
 			+ COALESCE(ga.score / NULLIF(gm.m, 0), 0) * 0.5
-			+ CASE WHEN f.track_id IS NOT NULL THEN 0.8 ELSE 0 END
+			+ CASE WHEN f.track_id IS NOT NULL THEN 0.3 ELSE 0 END
 			- COALESCE(ba.score / NULLIF(bm.m, 0), 0) * 1.5
 			- COALESCE(ln(1 + sa.n), 0) * 1.2
-			- COALESCE(rg.n, 0) * 0.5
+			- COALESCE(rg.n, 0) * 0.3
 			+ CASE WHEN t.artist_id IN (SELECT artist_id FROM recent_artists) THEN -2.0 ELSE 0 END
 			+ CASE WHEN t.artist_id IS NOT NULL
 			        AND t.artist_id = (SELECT artist_id FROM last_track) THEN $4::float ELSE 0 END
 			+ CASE WHEN t.genre_id IS NOT NULL
 			        AND t.genre_id = (SELECT genre_id FROM last_track) THEN $5::float ELSE 0 END
-			+ random()
+			+ random() * 0.5
 		) DESC
 		LIMIT 12`,
 		uid, req.SeedTrackID, req.Exclude, artistShift, genreShift, lastID, lastFew, noRepeatHours)
