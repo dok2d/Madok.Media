@@ -12,6 +12,7 @@
     is_smart: boolean;
     track_count: number;
     cover_path?: string;
+    liked: boolean;
   }
 
   let playlists: Playlist[] = [];
@@ -26,6 +27,18 @@
   let importFormat: 'txt' | 'm3u' = 'txt';
   let importResult: { matched: number; unmatched: string[] } | null = null;
 
+  async function toggleLike(p: Playlist) {
+    // Оптимистично: сердечко мгновенно, откат при ошибке.
+    p.liked = !p.liked;
+    playlists = playlists;
+    try {
+      if (p.liked) await api.post(`/playlists/${p.id}/like`);
+      else await api.del(`/playlists/${p.id}/like`);
+    } catch {
+      p.liked = !p.liked;
+      playlists = playlists;
+    }
+  }
   let openMenu: string | null = null;
   let view: 'grid' | 'list' = (localStorage.getItem('playlistsView') as 'grid' | 'list') || 'grid';
   function setView(v: 'grid' | 'list') {
@@ -166,6 +179,13 @@
           {/if}
         </a>
         <span class="actions">
+          <button
+            class="link like"
+            class:on={p.liked}
+            title={p.liked ? 'Убрать лайк' : 'Лайк — треки плейлиста участвуют в подборках'}
+            on:click={() => toggleLike(p)}
+            aria-label="Лайк"><Icon name="heart" size={16} /></button
+          >
           <button class="link" on:click={() => (openMenu = openMenu === p.id ? null : p.id)}
             aria-label="Действия"><Icon name="more" size={18} /></button
           >
@@ -308,5 +328,11 @@
     color: var(--accent-text);
     padding: 0.1rem 0.4rem;
     border-radius: 999px;
+  }
+  .like.on {
+    color: var(--accent);
+  }
+  .like.on :global(svg) {
+    fill: currentColor;
   }
 </style>

@@ -65,15 +65,17 @@
   }
   // Wave mood: persisted so the tile plays the last chosen mood with one tap.
   type Mood = WaveMood;
+  // Короткие ярлыки: настроения живут ВНУТРИ тайла волны (3×2 сетка).
   const MOODS: { key: Mood; label: string }[] = [
-    { key: 'relax', label: 'Расслабление' },
-    { key: 'calm', label: 'Спокойное' },
-    { key: 'work', label: 'Рабочее' },
+    { key: 'relax', label: 'Релакс' },
+    { key: 'calm', label: 'Спокойно' },
+    { key: 'work', label: 'Работа' },
     { key: 'party', label: 'Вечеринка' },
     { key: 'drive', label: 'Драйв' },
     { key: 'sport', label: 'Спорт' },
   ];
   let mood: Mood = (localStorage.getItem('waveMood') as Mood) || 'work';
+  let topPlaylists: { id: string; name: string; cover_path?: string; plays: number }[] = [];
   function setMood(m: Mood) {
     mood = m;
     localStorage.setItem('waveMood', m);
@@ -92,12 +94,14 @@
         genres: GenreBlock[];
         home_sections: HomeBlock[];
         wrapped?: Record<string, string>;
+        top_playlists?: { id: string; name: string; cover_path?: string; plays: number }[];
       }>('/music/home')
       .then((home) => {
         playlistOfDay = home.playlist_of_day ?? [];
         genres = home.genres ?? [];
         homeSections = home.home_sections ?? [];
         wrapped = home.wrapped ?? {};
+        topPlaylists = home.top_playlists ?? [];
       })
       .catch(() => {
         playlistOfDay = [];
@@ -164,18 +168,21 @@
   </a>
 {/if}
 
-<!-- "Моя волна" + "Плейлист дня" — featured tiles. -->
+<!-- «Моя волна» (с настроениями внутри) + «Плейлист дня» + топ-плейлисты. -->
 <div class="featured">
   <div class="wavetile" class:playing={!!$player.wave}>
-    <button class="waveart" on:click={toggleWave} aria-label="Моя волна">
-      <span class="badge"><Icon name="wave" size={14} /> Моя волна</span>
-      <span class="playbtn"><Icon name={$player.wave && $player.isPlaying ? 'pause' : 'play'} size={22} /></span>
-    </button>
-    <div class="moods">
-      {#each MOODS as m (m.key)}
-        <button class="mood" class:on={mood === m.key} on:click={() => setMood(m.key)}>{m.label}</button>
-      {/each}
+    <div class="waveart">
+      <button class="wavemain" on:click={toggleWave} aria-label="Моя волна">
+        <span class="badge"><Icon name="wave" size={14} /> Моя волна</span>
+        <span class="playbtn"><Icon name={$player.wave && $player.isPlaying ? 'pause' : 'play'} size={22} /></span>
+      </button>
+      <div class="moods">
+        {#each MOODS as m (m.key)}
+          <button class="mood" class:on={mood === m.key} on:click={() => setMood(m.key)}>{m.label}</button>
+        {/each}
+      </div>
     </div>
+    <span class="cap">Моя волна · {MOODS.find((m) => m.key === mood)?.label ?? ''}</span>
   </div>
   {#if playlistOfDay.length}
     <a class="pod" href="#/music/playlist-of-day">
@@ -189,6 +196,18 @@
       <span class="cap">Плейлист дня</span>
     </a>
   {/if}
+  {#each topPlaylists as tp (tp.id)}
+    <a class="pod" href={'#/playlists/' + tp.id}>
+      <div
+        class="art"
+        style={tp.cover_path ? `background-image:url('/api/v1/covers/${tp.cover_path}?size=512'), url('${coverPlaceholder('playlist')}')` : ''}
+        class:gradient2={!tp.cover_path}
+      >
+        <span class="badge"><Icon name="list-music" size={14} /> Часто слушаю</span>
+      </div>
+      <span class="cap">{tp.name}</span>
+    </a>
+  {/each}
 </div>
 
 {#if recentPlayedAlbums.length}
@@ -312,7 +331,8 @@
     display: flex;
     gap: 1rem;
     align-items: flex-start;
-    flex-wrap: wrap;
+    overflow-x: auto;
+    padding-bottom: 0.3rem;
   }
   .wrapbanner {
     display: flex;
@@ -342,25 +362,40 @@
     opacity: 0.85;
   }
   .wavetile {
-    display: flex;
-    align-items: center;
-    gap: var(--space-3);
+    flex: 0 0 auto;
+    width: 180px;
   }
+  /* Настроения — часть тайла: сетка 3×2 внутри того же градиентного квадрата. */
   .waveart {
     display: flex;
+    flex-direction: column;
     width: 180px;
     aspect-ratio: 1 / 1;
-    border: none;
     border-radius: var(--radius-md);
     background-image: linear-gradient(160deg, #7c3aed, var(--accent));
+    overflow: hidden;
+  }
+  .wavemain {
+    flex: 1;
     position: relative;
-    align-items: flex-end;
+    border: none;
+    background: none;
     padding: 0.5rem;
+    display: flex;
+    align-items: flex-start;
     cursor: pointer;
   }
   .wavetile.playing .waveart {
     outline: 2px solid var(--accent);
     outline-offset: 2px;
+  }
+  .wavetile .cap {
+    display: block;
+    margin-top: 0.35rem;
+    font-weight: 600;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
   }
   .waveart .badge {
     font-size: 0.8rem;
@@ -386,33 +421,31 @@
   .waveart:hover .playbtn {
     background: rgba(0, 0, 0, 0.6);
   }
-  /* Moods: a tidy 2×3 pill grid BESIDE the art (vertically centered) — not
-     under the tile, so the featured row keeps its height. */
   .moods {
     display: grid;
-    grid-template-columns: repeat(2, minmax(96px, 1fr));
-    gap: 0.3rem;
-    align-self: center;
+    grid-template-columns: repeat(3, 1fr);
+    gap: 4px;
+    padding: 6px;
   }
   .mood {
-    font-size: var(--fs-xs);
-    padding: 0.25rem 0.5rem;
+    font-size: 0.64rem;
+    padding: 3px 2px;
+    border: none;
     border-radius: var(--radius-pill);
     white-space: nowrap;
     overflow: hidden;
     text-overflow: ellipsis;
     text-align: center;
-    background: var(--bg-secondary);
-    border: 1px solid var(--border);
+    background: rgba(0, 0, 0, 0.35);
+    color: #fff;
   }
   .mood:hover {
-    border-color: var(--accent);
-    color: var(--accent);
+    background: rgba(0, 0, 0, 0.55);
   }
   .mood.on {
-    background: var(--accent);
-    color: var(--accent-text);
-    border-color: var(--accent);
+    background: #fff;
+    color: #6d28d9;
+    font-weight: 700;
   }
   .pod {
     display: inline-block;
@@ -433,6 +466,18 @@
   }
   .pod .art.gradient {
     background-image: linear-gradient(135deg, var(--accent-active), var(--accent));
+  }
+  .pod .art.gradient2 {
+    background-image: linear-gradient(135deg, #0f766e, #22c55e);
+  }
+  .pod {
+    flex: 0 0 auto;
+  }
+  .pod .cap {
+    max-width: 180px;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
   }
   .pod .badge {
     font-size: 0.8rem;

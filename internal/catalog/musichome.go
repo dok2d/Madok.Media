@@ -37,11 +37,37 @@ func (s *Store) musicHome(w http.ResponseWriter, r *http.Request) {
 		wrapped[wnd.kind] = wnd.label
 	}
 
+	// Четыре самых прослушиваемых плейлиста — тайлы в ряду «Моя волна» /
+	// «Плейлист дня» (по listening_events с context_type=playlist).
+	type topPl struct {
+		ID        string  `json:"id"`
+		Name      string  `json:"name"`
+		CoverPath *string `json:"cover_path,omitempty"`
+		Plays     int     `json:"plays"`
+	}
+	topPls := []topPl{}
+	if rows, err := s.pool.Query(ctx, `
+		SELECT p.id, p.name, p.cover_path, count(*) AS plays
+		FROM listening_events le
+		JOIN playlists p ON p.id = le.context_id
+		WHERE le.user_id = $1 AND le.context_type = 'playlist'
+		GROUP BY p.id, p.name, p.cover_path
+		ORDER BY plays DESC LIMIT 4`, uid); err == nil {
+		for rows.Next() {
+			var t topPl
+			if rows.Scan(&t.ID, &t.Name, &t.CoverPath, &t.Plays) == nil {
+				topPls = append(topPls, t)
+			}
+		}
+		rows.Close()
+	}
+
 	writeJSON(w, http.StatusOK, map[string]interface{}{
 		"playlist_of_day": pod,
 		"genres":          blocks,
 		"home_sections":   s.homeSections(ctx, "music"),
 		"wrapped":         wrapped,
+		"top_playlists":   topPls,
 	})
 }
 
@@ -173,12 +199,18 @@ func (s *Store) musicDiscover(w http.ResponseWriter, r *http.Request) {
 	limit := clampLimit(atoiOr(r.URL.Query().Get("limit"), 18))
 	uid := userID(r)
 	rows, err := s.pool.Query(r.Context(), `
-		WITH gen_taste AS (
+		WITH liked_tracks AS (
+			SELECT track_id FROM favorites WHERE user_id = $1
+			UNION
+			SELECT pt.track_id FROM playlist_likes pl
+			JOIN playlist_tracks pt ON pt.playlist_id = pl.playlist_id
+			WHERE pl.user_id = $1
+		), gen_taste AS (
 			SELECT t.genre_id AS gid,
-			       (count(*) + 3 * count(*) FILTER (WHERE f.track_id IS NOT NULL))::float AS score
+			       (count(*) + 3 * count(*) FILTER (WHERE lt.track_id IS NOT NULL))::float AS score
 			FROM listening_events le
 			JOIN tracks t ON t.id = le.track_id
-			LEFT JOIN favorites f ON f.user_id = le.user_id AND f.track_id = t.id
+			LEFT JOIN liked_tracks lt ON lt.track_id = t.id
 			WHERE le.user_id = $1 AND t.genre_id IS NOT NULL AND t.section_id IS NULL
 			GROUP BY t.genre_id
 		), gen_max AS (SELECT COALESCE(max(score), 0) AS m FROM gen_taste
@@ -226,9 +258,16 @@ func (s *Store) topGenres(ctx context.Context, uid string) ([]string, []genreHom
 			GROUP BY t.genre_id
 		),
 		likes AS (
+			-- избранные треки + треки лайкнутых плейлистов — один сигнал
 			SELECT t.genre_id gid, count(*) n
-			FROM favorites f JOIN tracks t ON t.id = f.track_id
-			WHERE f.user_id = $1 AND t.genre_id IS NOT NULL AND t.section_id IS NULL
+			FROM (
+				SELECT track_id FROM favorites WHERE user_id = $1
+				UNION
+				SELECT pt.track_id FROM playlist_likes pl
+				JOIN playlist_tracks pt ON pt.playlist_id = pl.playlist_id
+				WHERE pl.user_id = $1
+			) f JOIN tracks t ON t.id = f.track_id
+			WHERE t.genre_id IS NOT NULL AND t.section_id IS NULL
 			GROUP BY t.genre_id
 		)
 		SELECT g.id, g.name
@@ -287,19 +326,25 @@ func (s *Store) topGenres(ctx context.Context, uid string) ([]string, []genreHom
 	// against random()'s [0,1): taste dominates but never pins the order. New
 	// users (empty taste CTEs) get a pure random rotation.
 	albRows, err := s.pool.Query(ctx, `
-		WITH artist_taste AS (
+		WITH liked_tracks AS (
+			SELECT track_id FROM favorites WHERE user_id = $3
+			UNION
+			SELECT pt.track_id FROM playlist_likes pl
+			JOIN playlist_tracks pt ON pt.playlist_id = pl.playlist_id
+			WHERE pl.user_id = $3
+		), artist_taste AS (
 			SELECT t.artist_id AS aid,
-			       (count(*) + 3 * count(*) FILTER (WHERE f.track_id IS NOT NULL))::float AS score
+			       (count(*) + 3 * count(*) FILTER (WHERE lt.track_id IS NOT NULL))::float AS score
 			FROM listening_events le
 			JOIN tracks t ON t.id = le.track_id
-			LEFT JOIN favorites f ON f.user_id = le.user_id AND f.track_id = t.id
+			LEFT JOIN liked_tracks lt ON lt.track_id = t.id
 			WHERE le.user_id = $3 AND t.artist_id IS NOT NULL AND t.section_id IS NULL
 			GROUP BY t.artist_id
 		), artist_max AS (SELECT COALESCE(max(score), 0) AS m FROM artist_taste
 		), album_likes AS (
 			SELECT t.album_id AS bid, count(*)::float AS n
-			FROM favorites f JOIN tracks t ON t.id = f.track_id
-			WHERE f.user_id = $3 AND t.album_id IS NOT NULL AND t.section_id IS NULL
+			FROM liked_tracks f JOIN tracks t ON t.id = f.track_id
+			WHERE t.album_id IS NOT NULL AND t.section_id IS NULL
 			GROUP BY t.album_id
 		), album_max AS (SELECT COALESCE(max(n), 0) AS m FROM album_likes)
 		SELECT id, title, artist_id, artist_name, year, genre_id, cover_path, description, created_at, aj FROM (
@@ -358,7 +403,8 @@ func (s *Store) playlistOfDay(ctx context.Context, uid string, genreIDs []string
 		return nil, err
 	}
 	var likes int
-	if err := s.pool.QueryRow(ctx, `SELECT count(*) FROM favorites WHERE user_id = $1`, uid).Scan(&likes); err != nil {
+	if err := s.pool.QueryRow(ctx, `SELECT (SELECT count(*) FROM favorites WHERE user_id = $1)
+		+ (SELECT count(*) FROM playlist_likes WHERE user_id = $1)`, uid).Scan(&likes); err != nil {
 		return nil, err
 	}
 
@@ -398,6 +444,9 @@ func (s *Store) generatePlaylistOfDay(ctx context.Context, uid string, genreIDs 
 		      cardinality($2::uuid[]) = 0
 		      OR t.genre_id = ANY($2::uuid[])
 		      OR t.id IN (SELECT track_id FROM favorites WHERE user_id = $1)
+		      OR t.id IN (SELECT pt.track_id FROM playlist_likes pl
+		                  JOIN playlist_tracks pt ON pt.playlist_id = pl.playlist_id
+		                  WHERE pl.user_id = $1)
 		  )
 		ORDER BY random()
 		LIMIT $3`, uid, genreIDs, size)

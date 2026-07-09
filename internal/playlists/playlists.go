@@ -35,6 +35,8 @@ type Playlist struct {
 	// HasTrack is filled only when the list is requested with ?has_track=<id>
 	// (the "add to playlist" picker marks playlists already containing it).
 	HasTrack *bool `json:"has_track,omitempty"`
+	// Liked: треки лайкнутого плейлиста участвуют во вкусовых подсчётах.
+	Liked bool `json:"liked"`
 }
 
 // ── Access control ─────────────────────────────────────────────────
@@ -72,7 +74,8 @@ func (s *Store) list(ctx context.Context, uid, hasTrack string) ([]Playlist, err
 			(SELECT count(*) FROM playlist_tracks pt WHERE pt.playlist_id = p.id) AS cnt,
 			CASE WHEN $2 = '' THEN NULL
 			     ELSE EXISTS (SELECT 1 FROM playlist_tracks pt2 WHERE pt2.playlist_id = p.id AND pt2.track_id = $2::uuid)
-			END AS has_track
+			END AS has_track,
+			EXISTS (SELECT 1 FROM playlist_likes plk WHERE plk.playlist_id = p.id AND plk.user_id = $1) AS liked
 		FROM playlists p
 		LEFT JOIN playlist_shares sh ON sh.playlist_id = p.id AND sh.shared_with_user_id = $1
 		WHERE p.owner_id = $1 OR sh.shared_with_user_id IS NOT NULL
@@ -84,7 +87,7 @@ func (s *Store) list(ctx context.Context, uid, hasTrack string) ([]Playlist, err
 	out := []Playlist{}
 	for rows.Next() {
 		var p Playlist
-		if err := rows.Scan(&p.ID, &p.OwnerID, &p.Name, &p.CoverPath, &p.Position, &p.IsSmart, &p.Shared, &p.TrackCount, &p.HasTrack); err != nil {
+		if err := rows.Scan(&p.ID, &p.OwnerID, &p.Name, &p.CoverPath, &p.Position, &p.IsSmart, &p.Shared, &p.TrackCount, &p.HasTrack, &p.Liked); err != nil {
 			return nil, err
 		}
 		out = append(out, p)

@@ -29,7 +29,6 @@
       items: [
         { href: '#/queue', label: 'Очередь' },
         { href: '#/favorites/tracks', label: 'Избранное' },
-        { href: '#/history', label: 'История' },
         { href: '#/playlists', label: 'Плейлисты' },
       ],
     },

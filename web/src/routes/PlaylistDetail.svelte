@@ -24,18 +24,20 @@
   let pl: PL | null = null;
   let tracks: Track[] = [];
   let editable = false;
+  let liked = false;
   let error = '';
   let editingName = false;
   let nameDraft = '';
 
   async function load() {
     try {
-      const res = await api.get<{ playlist: PL; tracks: Track[]; editable: boolean }>(
+      const res = await api.get<{ playlist: PL; tracks: Track[]; editable: boolean; liked?: boolean }>(
         '/playlists/' + params.id,
       );
       pl = res.playlist;
       tracks = res.tracks ?? [];
       editable = res.editable;
+      liked = res.liked ?? false;
       nameDraft = pl.name;
     } catch (e) {
       error = (e as Error).message;
@@ -89,6 +91,16 @@
     return `/api/v1/playlists/${params.id}/export?format=txt`;
   }
 
+  async function toggleLike() {
+    if (!pl) return;
+    liked = !liked;
+    try {
+      if (liked) await api.post(`/playlists/${pl.id}/like`);
+      else await api.del(`/playlists/${pl.id}/like`);
+    } catch {
+      liked = !liked;
+    }
+  }
   function playAll() {
     engine.playQueue(tracks, 0);
   }
@@ -142,6 +154,12 @@
       <div class="actions">
         <button class="primary" on:click={playAll} disabled={!tracks.length}><Icon name="play" size={14} /> Воспроизвести</button>
         <button on:click={shuffleAll} disabled={!tracks.length}><Icon name="shuffle" size={14} /> Перемешать</button>
+        <button
+          class="likebtn"
+          class:on={liked}
+          title="Треки лайкнутого плейлиста участвуют в подборках (волна, топ жанров, плейлист дня)"
+          on:click={toggleLike}><Icon name="heart" size={14} /> {liked ? 'В любимых' : 'Лайк'}</button
+        >
         <div class="menuwrap">
           <button on:click={() => (showMenu = !showMenu)}>Ещё <Icon name="chevron-down" size={14} /></button>
           {#if showMenu}
@@ -213,5 +231,12 @@
   }
   .menuwrap {
     position: relative;
+  }
+  .likebtn.on {
+    color: var(--accent);
+    border-color: var(--accent);
+  }
+  .likebtn.on :global(svg) {
+    fill: currentColor;
   }
 </style>

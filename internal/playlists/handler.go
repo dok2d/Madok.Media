@@ -44,6 +44,8 @@ func (s *Store) Routes(r chi.Router) {
 	r.Delete("/api/v1/playlists/{id}/tracks/{track_id}", s.handleRemoveTrack)
 	r.Put("/api/v1/playlists/{id}/tracks/order", s.handleReorder)
 	r.Post("/api/v1/playlists/{id}/cover", s.handleCover)
+	r.Post("/api/v1/playlists/{id}/like", s.handleLike)
+	r.Delete("/api/v1/playlists/{id}/like", s.handleUnlike)
 	r.Post("/api/v1/playlists/{id}/share", s.handleShare)
 	r.Delete("/api/v1/playlists/{id}/share/{user_id}", s.handleUnshare)
 	r.Get("/api/v1/playlists/{id}/export", s.handleExport)
@@ -183,7 +185,36 @@ func (s *Store) handleGet(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	editable, _ := s.isOwner(r.Context(), id, uid(r))
-	writeJSON(w, http.StatusOK, map[string]interface{}{"playlist": pl, "tracks": tracks, "editable": editable})
+	var liked bool
+	_ = s.pool.QueryRow(r.Context(),
+		`SELECT EXISTS (SELECT 1 FROM playlist_likes WHERE playlist_id=$1 AND user_id=$2)`,
+		id, uid(r)).Scan(&liked)
+	writeJSON(w, http.StatusOK, map[string]interface{}{"playlist": pl, "tracks": tracks, "editable": editable, "liked": liked})
+}
+
+// handleLike/-Unlike: лайк доступен всем, кто видит плейлист (свой или
+// расшаренный); лайкнутые треки подмешиваются во вкусовые подсчёты.
+func (s *Store) handleLike(w http.ResponseWriter, r *http.Request) {
+	id := chi.URLParam(r, "id")
+	if ok, err := s.canView(r.Context(), id, uid(r)); err != nil || !ok {
+		writeErr(w, http.StatusNotFound, "not_found", "playlist not found")
+		return
+	}
+	if _, err := s.pool.Exec(r.Context(), `INSERT INTO playlist_likes (user_id, playlist_id)
+		VALUES ($1, $2) ON CONFLICT DO NOTHING`, uid(r), id); err != nil {
+		writeErr(w, http.StatusInternalServerError, "db_error", err.Error())
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
+}
+
+func (s *Store) handleUnlike(w http.ResponseWriter, r *http.Request) {
+	if _, err := s.pool.Exec(r.Context(), `DELETE FROM playlist_likes WHERE user_id=$1 AND playlist_id=$2`,
+		uid(r), chi.URLParam(r, "id")); err != nil {
+		writeErr(w, http.StatusInternalServerError, "db_error", err.Error())
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
 }
 
 func (s *Store) handlePatch(w http.ResponseWriter, r *http.Request) {

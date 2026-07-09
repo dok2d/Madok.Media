@@ -455,6 +455,55 @@ func TestVideoContinueRow(t *testing.T) {
 	}
 }
 
+// TestPlaylistLikeFeedsTaste: лайк плейлиста подмешивает его треки во
+// вкусовые подсчёты (жанровые блоки главной без единого прослушивания и
+// избранного), а прослушивания с контекстом плейлиста дают top_playlists.
+func TestPlaylistLikeFeedsTaste(t *testing.T) {
+	e := setup(t)
+	ctx := context.Background()
+
+	var genreID, artistID, trackID, plID string
+	if err := e.pool.QueryRow(ctx, `INSERT INTO genres (name) VALUES ('Эмбиент') RETURNING id`).Scan(&genreID); err != nil {
+		t.Fatal(err)
+	}
+	e.pool.QueryRow(ctx, `INSERT INTO artists (name) VALUES ('Тишина') RETURNING id`).Scan(&artistID)
+	var albumID string
+	if err := e.pool.QueryRow(ctx, `INSERT INTO albums (title, artist_id, genre_id)
+		VALUES ('Шёпот', $1, $2) RETURNING id`, artistID, genreID).Scan(&albumID); err != nil {
+		t.Fatal(err)
+	}
+	if err := e.pool.QueryRow(ctx, `INSERT INTO tracks (path, title, artist_id, album_id, genre_id)
+		VALUES ('/m/amb.flac','Тихо',$1,$2,$3) RETURNING id`, artistID, albumID, genreID).Scan(&trackID); err != nil {
+		t.Fatal(err)
+	}
+	if err := e.pool.QueryRow(ctx, `INSERT INTO playlists (owner_id, name) VALUES ($1,'Лайкнутый') RETURNING id`,
+		e.uid).Scan(&plID); err != nil {
+		t.Fatal(err)
+	}
+	e.pool.Exec(ctx, `INSERT INTO playlist_tracks (playlist_id, track_id, position) VALUES ($1,$2,0)`, plID, trackID)
+	e.pool.Exec(ctx, `INSERT INTO playlist_likes (user_id, playlist_id) VALUES ($1,$2)`, e.uid, plID)
+
+	_, m := e.get(t, "/api/v1/music/home", e.token)
+	found := false
+	for _, raw := range m["genres"].([]interface{}) {
+		if raw.(map[string]interface{})["name"] == "Эмбиент" {
+			found = true
+		}
+	}
+	if !found {
+		t.Errorf("жанр лайкнутого плейлиста не попал в блоки главной: %v", m["genres"])
+	}
+
+	// Прослушивание в контексте плейлиста → top_playlists.
+	e.pool.Exec(ctx, `INSERT INTO listening_events (user_id, track_id, context_type, context_id, played_seconds)
+		VALUES ($1,$2,'playlist',$3,60)`, e.uid, trackID, plID)
+	_, m2 := e.get(t, "/api/v1/music/home", e.token)
+	tops, _ := m2["top_playlists"].([]interface{})
+	if len(tops) != 1 || tops[0].(map[string]interface{})["id"] != plID {
+		t.Errorf("top_playlists = %v, want [%s]", tops, plID)
+	}
+}
+
 func containsTrack(data interface{}, id string) bool {
 	arr, ok := data.([]interface{})
 	if !ok {

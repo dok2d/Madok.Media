@@ -139,6 +139,11 @@ func (s *Store) pickWaveTrack(
 				UNION ALL
 				SELECT pt.track_id FROM playlist_tracks pt
 				JOIN playlists p ON p.id = pt.playlist_id AND p.owner_id = $1 AND p.is_smart = false
+				UNION ALL
+				-- лайкнутые плейлисты: явный вкус, даже если плейлист чужой
+				SELECT pt.track_id FROM playlist_likes pl
+				JOIN playlist_tracks pt ON pt.playlist_id = pl.playlist_id
+				WHERE pl.user_id = $1
 			) x JOIN tracks t ON t.id = x.track_id
 		), art_aff AS (
 			SELECT id, ln(1 + sum(w))::float AS score FROM (
