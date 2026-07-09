@@ -26,6 +26,14 @@
   let loading = true;
   $: isAdmin = $user?.role === 'admin';
   $: addHref = '#/video/sections/' + sectionId + '?group=' + encodeURIComponent(title);
+  // Диапазон годов участников — строкой статистики в hero.
+  $: yearsRange = (() => {
+    const ys = items.map((m) => m.year).filter((y): y is number => !!y);
+    if (!ys.length) return '';
+    const lo = Math.min(...ys);
+    const hi = Math.max(...ys);
+    return lo === hi ? String(lo) : `${lo}–${hi}`;
+  })();
 
   let loadedId = '';
   $: if (params.id && params.id !== loadedId) {
@@ -93,24 +101,31 @@
 </script>
 
 <Crumbs items={[{ title: 'Видео', href: '#/video' }]} current={title || 'Франшиза'} />
-<div class="head">
-  <div class="titlewrap">
+<div class="hero">
+  <div class="heroinner">
     {#if hasPoster}
-      <img class="poster" src={`/api/v1/covers/${loadedId}?size=128${posterVer ? '&v=' + posterVer : ''}`} alt="" use:coverFallback={'film'} />
+      <img class="art" src={`/api/v1/covers/${loadedId}?size=512${posterVer ? '&v=' + posterVer : ''}`} alt="" use:coverFallback={'film'} />
+    {:else}
+      <span class="art letterart">{(title || '?').charAt(0).toUpperCase()}</span>
     {/if}
-    <h1>{title} {#if items.length}<span class="count">{items.length}</span>{/if}</h1>
-  </div>
-  {#if isAdmin}
-    <div class="adminbtns">
-      <button on:click={() => (showPick = true)} disabled={posterBusy}>
-        {posterBusy ? 'Загрузка…' : hasPoster ? 'Сменить постер' : 'Загрузить постер'}
-      </button>
-      {#if sectionId}
-        <a class="btnlike" href={addHref}>Добавить фильмы…</a>
+    <div class="meta">
+      <h1>{title}</h1>
+      <p class="stats muted">
+        фильмов: {items.length}{#if yearsRange} · {yearsRange}{/if}
+      </p>
+      {#if isAdmin}
+        <div class="heroactions adminbtns">
+          <button on:click={() => (showPick = true)} disabled={posterBusy}>
+            {posterBusy ? 'Загрузка…' : hasPoster ? 'Сменить постер' : 'Загрузить постер'}
+          </button>
+          {#if sectionId}
+            <a class="btnlike" href={addHref}>Добавить фильмы…</a>
+          {/if}
+          <button class="danger" on:click={dissolve}>Расформировать</button>
+        </div>
       {/if}
-      <button class="danger" on:click={dissolve}>Расформировать</button>
     </div>
-  {/if}
+  </div>
 </div>
 {#if error}<p class="err">{error}</p>{/if}
 
@@ -149,19 +164,6 @@
 {/if}
 
 <style>
-  .head {
-    display: flex;
-    justify-content: space-between;
-    align-items: center;
-    flex-wrap: wrap;
-    gap: var(--space-2);
-  }
-  .count {
-    font-size: var(--fs-sm);
-    font-weight: 400;
-    color: var(--text-secondary);
-    margin-left: 0.35rem;
-  }
   .danger {
     color: var(--danger);
   }
@@ -236,23 +238,6 @@
   .unlink:hover {
     background: var(--danger);
   }
-  .titlewrap {
-    display: flex;
-    align-items: center;
-    gap: var(--space-3);
-    min-width: 0;
-  }
-  .titlewrap h1 {
-    margin: 0;
-  }
-  .poster {
-    width: 56px;
-    height: 56px;
-    border-radius: var(--radius-sm);
-    object-fit: cover;
-    flex: 0 0 auto;
-    box-shadow: var(--shadow-1);
-  }
   .adminbtns {
     display: flex;
     gap: var(--space-2);
@@ -272,5 +257,62 @@
   .btnlike:hover {
     border-color: var(--accent);
     color: var(--accent);
+  }
+
+  /* Hero-шапка в стиле страницы исполнителя. */
+  .hero {
+    background: linear-gradient(
+      145deg,
+      color-mix(in srgb, var(--accent) 22%, var(--bg-elevated)),
+      var(--bg-elevated) 65%
+    );
+    border-radius: var(--radius-lg, 12px);
+    padding: var(--space-4) var(--space-5);
+    box-shadow: var(--shadow-1);
+    margin-bottom: var(--space-5);
+  }
+  .heroinner {
+    display: flex;
+    align-items: center;
+    gap: var(--space-5);
+  }
+  @media (max-width: 600px) {
+    .heroinner {
+      flex-direction: column;
+      align-items: flex-start;
+      gap: var(--space-3);
+    }
+  }
+  .hero .meta {
+    flex: 1;
+    min-width: 0;
+  }
+  .hero h1 {
+    margin: 0 0 var(--space-1);
+  }
+  .stats {
+    margin: 0 0 var(--space-2);
+    font-size: var(--fs-sm);
+  }
+  .heroactions {
+    display: flex;
+    gap: var(--space-2);
+    flex-wrap: wrap;
+  }
+  .hero .art {
+    width: 140px;
+    height: 140px;
+    border-radius: var(--radius-md);
+    object-fit: cover;
+    flex: 0 0 auto;
+    box-shadow: var(--shadow-2);
+  }
+  .letterart {
+    display: grid;
+    place-items: center;
+    background: var(--bg-secondary);
+    color: var(--text-secondary);
+    font-size: 3rem;
+    font-weight: var(--weight-bold);
   }
 </style>

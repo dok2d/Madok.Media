@@ -168,13 +168,30 @@
   .err {
     color: var(--danger);
   }
+  /* Hero-шапка в стиле страницы исполнителя. */
   .titlebar {
     display: flex;
-    align-items: flex-start;
-    gap: 1rem;
+    align-items: center;
+    gap: var(--space-5);
+    background: linear-gradient(
+      145deg,
+      color-mix(in srgb, var(--accent) 22%, var(--bg-elevated)),
+      var(--bg-elevated) 65%
+    );
+    border-radius: var(--radius-lg, 12px);
+    padding: var(--space-4) var(--space-5);
+    box-shadow: var(--shadow-1);
+    margin-bottom: var(--space-5);
+  }
+  @media (max-width: 600px) {
+    .titlebar {
+      flex-direction: column;
+      align-items: flex-start;
+      gap: var(--space-3);
+    }
   }
   .titlebar h1 {
-    margin: 0;
+    margin: 0 0 var(--space-1);
   }
   .titlebar .meta {
     flex: 1;
@@ -183,9 +200,20 @@
   .poster {
     width: 140px;
     height: 200px;
-    border-radius: 8px;
+    border-radius: var(--radius-md);
     object-fit: cover;
     flex: 0 0 auto;
+    box-shadow: var(--shadow-2);
+  }
+  .titlebar .muted {
+    margin: 0 0 var(--space-3);
+    font-size: var(--fs-sm);
+    max-width: 64ch;
+    display: -webkit-box;
+    -webkit-line-clamp: 3;
+    line-clamp: 3;
+    -webkit-box-orient: vertical;
+    overflow: hidden;
   }
   .adminbtns {
     display: flex;
