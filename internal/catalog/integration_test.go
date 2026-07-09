@@ -542,6 +542,50 @@ func TestSearchExactAndMore(t *testing.T) {
 	}
 }
 
+// TestAltTitlesSearchable: альтернативные названия видеотайтла ищутся и
+// морфологией (tsv), и точным режимом в кавычках, но публично не отдаются —
+// поле видит только админ.
+func TestAltTitlesSearchable(t *testing.T) {
+	e := setup(t)
+	ctx := context.Background()
+	e.pool.Exec(ctx, `TRUNCATE video_item CASCADE`)
+	var secID, itemID string
+	if err := e.pool.QueryRow(ctx, `INSERT INTO sections (name, domain) VALUES ('Кино','video') RETURNING id`).Scan(&secID); err != nil {
+		t.Fatal(err)
+	}
+	if err := e.pool.QueryRow(ctx, `INSERT INTO video_item (section_id, path, title, alt_titles)
+		VALUES ($1,'/v/inception.mkv','Начало','Inception; Внедрение') RETURNING id`, secID).Scan(&itemID); err != nil {
+		t.Fatal(err)
+	}
+
+	hasItem := func(m map[string]interface{}) bool {
+		arr, _ := m["video_items"].([]interface{})
+		for _, raw := range arr {
+			if raw.(map[string]interface{})["id"] == itemID {
+				return true
+			}
+		}
+		return false
+	}
+	_, byTsv := e.get(t, "/api/v1/search?q=Inception", e.token)
+	if !hasItem(byTsv) {
+		t.Errorf("морфологический поиск по alt_titles не нашёл тайтл: %v", byTsv["video_items"])
+	}
+	_, byExact := e.get(t, "/api/v1/search?q="+url.QueryEscape(`"недрен"`), e.token)
+	if !hasItem(byExact) {
+		t.Errorf("точный поиск по alt_titles не нашёл тайтл: %v", byExact["video_items"])
+	}
+
+	_, pub := e.get(t, "/api/v1/items/"+itemID, e.token)
+	if _, ok := pub["alt_titles"]; ok {
+		t.Error("alt_titles не должны отдаваться обычному пользователю")
+	}
+	_, adm := e.get(t, "/api/v1/items/"+itemID, e.adminToken)
+	if adm["alt_titles"] != "Inception; Внедрение" {
+		t.Errorf("админ должен видеть alt_titles, got %v", adm["alt_titles"])
+	}
+}
+
 func containsTrack(data interface{}, id string) bool {
 	arr, ok := data.([]interface{})
 	if !ok {

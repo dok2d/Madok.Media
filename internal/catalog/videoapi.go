@@ -3,6 +3,7 @@ package catalog
 import (
 	"context"
 	"encoding/json"
+	"github.com/dok/madok-media/internal/auth"
 	"io"
 	"net/http"
 	"time"
@@ -316,9 +317,21 @@ func (s *Store) getItem(w http.ResponseWriter, r *http.Request) {
 	next := s.adjacentItem(ctx, id, true)
 	prev := s.adjacentItem(ctx, id, false)
 	crumbs := s.containerBreadcrumb(ctx, v.ContainerID)
-	writeJSON(w, http.StatusOK, map[string]interface{}{
+	out := map[string]interface{}{
 		"item": v, "audio_tracks": tracks, "next_id": next, "prev_id": prev, "breadcrumb": crumbs,
-	})
+	}
+	// Альтернативные названия — служебное поле поиска: отдаём только админу
+	// (для предзаполнения формы редактирования), публично не светим.
+	if u, ok := auth.UserObjFromContext(ctx); ok && u.Role == "admin" {
+		var alt *string
+		_ = s.pool.QueryRow(ctx, `SELECT alt_titles FROM video_item WHERE id=$1`, id).Scan(&alt)
+		if alt != nil {
+			out["alt_titles"] = *alt
+		} else {
+			out["alt_titles"] = ""
+		}
+	}
+	writeJSON(w, http.StatusOK, out)
 }
 
 // containerBreadcrumb returns the container chain top→leaf for a leaf container.
@@ -343,9 +356,10 @@ func (s *Store) containerBreadcrumb(ctx context.Context, leaf *string) []VideoCo
 func (s *Store) adminEditItem(w http.ResponseWriter, r *http.Request) {
 	id := chi.URLParam(r, "id")
 	var req struct {
-		Title       string `json:"title"`
-		Year        int    `json:"year"`
-		Description string `json:"description"`
+		Title       string  `json:"title"`
+		Year        int     `json:"year"`
+		Description string  `json:"description"`
+		AltTitles   *string `json:"alt_titles"` // nil = не менять
 	}
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
 		writeErr(w, http.StatusBadRequest, "invalid_request", "malformed body")
@@ -353,8 +367,10 @@ func (s *Store) adminEditItem(w http.ResponseWriter, r *http.Request) {
 	}
 	_, err := s.pool.Exec(r.Context(), `
 		UPDATE video_item SET title=COALESCE(NULLIF($2,''), title), year=NULLIF($3,0),
-			description=NULLIF($4,''), updated_at=now() WHERE id=$1`,
-		id, req.Title, req.Year, req.Description)
+			description=NULLIF($4,''),
+			alt_titles=CASE WHEN $5::text IS NULL THEN alt_titles ELSE NULLIF($5,'') END,
+			updated_at=now() WHERE id=$1`,
+		id, req.Title, req.Year, req.Description, req.AltTitles)
 	if err != nil {
 		writeErr(w, http.StatusInternalServerError, "db_error", err.Error())
 		return

@@ -267,6 +267,10 @@ func (s *Store) searchSectionAudio(ctx context.Context, q, uid string, limit int
 // searchVideoItems / searchVideoContainers query the new unified video model.
 func (s *Store) searchVideoItems(ctx context.Context, q string, limit int, exact bool) ([]VideoItem, error) {
 	join, cond, order := ftsParts(exact, "search_tsv", "title")
+	if exact {
+		// alt_titles ищутся и в точном режиме (морфологию покрывает tsv).
+		cond = `(title ILIKE '%' || $1 || '%' OR alt_titles ILIKE '%' || $1 || '%')`
+	}
 	rows, err := s.pool.Query(ctx, `
 		SELECT id, container_id, title, ordinal, year, duration_seconds, poster_path, description
 		FROM video_item`+join+`

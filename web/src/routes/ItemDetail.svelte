@@ -23,6 +23,7 @@
   let error = '';
   $: isAdmin = $user?.role === 'admin';
   let editing = false;
+  let altTitles = ''; // альтернативные названия (поиск; публично не видны)
   // Шапка сжимает окно плеера, поэтому сворачивается; на мобильном —
   // свёрнута изначально. Выбор запоминается.
   const heroStored = localStorage.getItem('videoHeroOpen');
@@ -31,6 +32,9 @@
   function toggleHero() {
     heroOpen = !heroOpen;
     localStorage.setItem('videoHeroOpen', heroOpen ? '1' : '0');
+    // Контейнер страницы фиксирован по высоте — ResizeObserver плеера не
+    // видит сжатие шапки. Пинаем пересчёт явно (после перерисовки DOM).
+    requestAnimationFrame(() => window.dispatchEvent(new Event('resize')));
   }
   function fmtLen(sec: number): string {
     const h = Math.floor(sec / 3600);
@@ -62,8 +66,10 @@
         next_id?: string;
         prev_id?: string;
         breadcrumb?: VideoContainer[];
+        alt_titles?: string; // только для админа — служебное поле поиска
       }>('/items/' + id);
       item = res.item;
+      altTitles = res.alt_titles ?? '';
       crumbs = res.breadcrumb ?? [];
       audioTracks = res.audio_tracks ?? [];
       nextHref = res.next_id ? '/video/items/' + res.next_id : '';
@@ -81,8 +87,10 @@
       title: String(v.title ?? ''),
       year: Number(v.year) || 0,
       description: String(v.description ?? ''),
+      alt_titles: String(v.alt_titles ?? ''),
     });
     item = { ...item, title: String(v.title ?? item.title), description: String(v.description ?? '') };
+    altTitles = String(v.alt_titles ?? '');
     editing = false;
   }
   async function remove() {
@@ -150,6 +158,12 @@
       { key: 'title', label: 'Название', value: item.title ?? '' },
       { key: 'year', label: 'Год', value: item.year ?? 0, type: 'year' },
       { key: 'description', label: 'Описание', value: item.description ?? '', type: 'textarea' },
+      {
+        key: 'alt_titles',
+        label: 'Альтернативные названия (для поиска, не отображаются)',
+        value: altTitles,
+        type: 'textarea',
+      },
     ]}
     on:save={save}
     on:close={() => (editing = false)}
@@ -189,10 +203,11 @@
     align-items: center;
     gap: var(--space-2);
   }
-  .topline :global(nav) {
+  .topline :global(nav.crumbs) {
     flex: 1;
     min-width: 0;
-    /* у Crumbs свой нижний отступ — внутри строки он сбивает центровку */
+    /* у Crumbs свой нижний отступ — внутри строки он сбивает центровку;
+       nav.crumbs — иначе проигрываем по специфичности scoped-стилю */
     margin-bottom: 0;
   }
   .toggle {
