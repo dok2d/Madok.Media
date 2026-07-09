@@ -4,6 +4,7 @@
   import { push } from 'svelte-spa-router';
   import type { UserSettings, VideoContainer, VideoItem } from '../api/types';
   import VideoPlayer from '../video/VideoPlayer.svelte';
+  import VideoCoverModal from '../lib/VideoCoverModal.svelte';
   import EditModal from '../lib/EditModal.svelte';
   import Crumbs from '../lib/Crumbs.svelte';
   import Icon from '../lib/Icon.svelte';
@@ -24,6 +25,8 @@
   $: isAdmin = $user?.role === 'admin';
   let editing = false;
   let altTitles = ''; // альтернативные названия (поиск; публично не видны)
+  let coverPick = false;
+  let coverBust = 0; // cache-bust обложки в hero после смены
   // Шапка сжимает окно плеера, поэтому сворачивается; на мобильном —
   // свёрнута изначально. Выбор запоминается.
   const heroStored = localStorage.getItem('videoHeroOpen');
@@ -116,7 +119,7 @@
     </div>
     {#if heroOpen}
       <div class="heroinner">
-        <img class="art wide" src={`/api/v1/covers/${params.id}?size=512`} alt="" use:coverFallback={'film'} />
+        <img class="art wide" src={`/api/v1/covers/${params.id}?size=512${coverBust ? '&v=' + coverBust : ''}`} alt="" use:coverFallback={'film'} />
         <div class="meta">
           <h1>{item.title}{#if item.year}&nbsp;<span class="year">({item.year})</span>{/if}</h1>
           {#if item.duration_seconds}
@@ -127,6 +130,7 @@
             <div class="heroactions">
               <button on:click={showInfo}>О файле</button>
               <button on:click={() => (editing = true)}>Редактировать</button>
+              <button on:click={() => (coverPick = true)}>Обложка…</button>
               <button class="danger" on:click={remove}>Удалить</button>
             </div>
           {/if}
@@ -137,6 +141,17 @@
 
   {#if info}
     <FileInfoModal title={info.title} fields={info.fields} on:close={() => (info = null)} />
+  {/if}
+
+  {#if coverPick}
+    <VideoCoverModal
+      itemId={params.id}
+      on:close={() => (coverPick = false)}
+      on:done={() => {
+        coverPick = false;
+        coverBust = Date.now();
+      }}
+    />
   {/if}
 
   <VideoPlayer

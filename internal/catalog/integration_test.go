@@ -7,11 +7,13 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"io"
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
 	"os"
+	"os/exec"
 	"strings"
 	"testing"
 	"time"
@@ -689,6 +691,56 @@ func TestWaveConnectivity(t *testing.T) {
 	// Связность: подавляющее большинство должно остаться в жанре предыдущего.
 	if sameGenre < 8 {
 		t.Errorf("слабая связность жанра: только %d/%d в жанре предыдущего трека", sameGenre, N)
+	}
+}
+
+// TestItemFramePreview: эндпоинт кадра-обложки извлекает JPEG из реального
+// видеофайла (ffmpeg) на заданной доле хронометража.
+func TestItemFramePreview(t *testing.T) {
+	if _, err := exec.LookPath("ffmpeg"); err != nil {
+		t.Skip("ffmpeg not installed")
+	}
+	e := setup(t)
+	ctx := context.Background()
+	dir := t.TempDir()
+	vid := dir + "/clip.mp4"
+	if out, err := exec.Command("ffmpeg", "-y", "-f", "lavfi",
+		"-i", "testsrc2=s=320x180:d=4", "-c:v", "libx264", "-preset", "ultrafast", vid).CombinedOutput(); err != nil {
+		t.Fatalf("make video: %v\n%s", err, out)
+	}
+	var secID, itemID string
+	e.pool.QueryRow(ctx, `INSERT INTO sections (name, domain) VALUES ('Кино','video') RETURNING id`).Scan(&secID)
+	if err := e.pool.QueryRow(ctx, `INSERT INTO video_item (section_id, path, title, duration_seconds)
+		VALUES ($1,$2,'Клип',4) RETURNING id`, secID, vid).Scan(&itemID); err != nil {
+		t.Fatal(err)
+	}
+
+	req, _ := http.NewRequest("GET", e.srv.URL+"/api/v1/admin/items/"+itemID+"/frame?at=0.25", nil)
+	req.Header.Set("Authorization", "Bearer "+e.adminToken)
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatalf("frame: %v", err)
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("frame status %d", resp.StatusCode)
+	}
+	if ct := resp.Header.Get("Content-Type"); ct != "image/jpeg" {
+		t.Errorf("Content-Type = %q, want image/jpeg", ct)
+	}
+	body, _ := io.ReadAll(resp.Body)
+	// JPEG SOI-маркер + непустой кадр.
+	if len(body) < 500 || body[0] != 0xFF || body[1] != 0xD8 {
+		t.Errorf("не похоже на JPEG-кадр (%d байт)", len(body))
+	}
+
+	// Не-админ не должен иметь доступа.
+	req2, _ := http.NewRequest("GET", e.srv.URL+"/api/v1/admin/items/"+itemID+"/frame", nil)
+	req2.Header.Set("Authorization", "Bearer "+e.token)
+	resp2, _ := http.DefaultClient.Do(req2)
+	resp2.Body.Close()
+	if resp2.StatusCode != http.StatusForbidden {
+		t.Errorf("не-админ: got %d, want 403", resp2.StatusCode)
 	}
 }
 
