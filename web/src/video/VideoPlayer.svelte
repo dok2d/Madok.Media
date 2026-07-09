@@ -355,8 +355,15 @@
       push(prevHref);
     }
   }
+  // Автопереход к следующему видео по окончании — переключаемый, состояние
+  // хранится в браузере (по умолчанию включён, как и было раньше).
+  let autoAdvance = localStorage.getItem('videoAutoAdvance') !== '0';
+  function toggleAutoAdvance() {
+    autoAdvance = !autoAdvance;
+    localStorage.setItem('videoAutoAdvance', autoAdvance ? '1' : '0');
+  }
   function onEnded() {
-    goNext(); // auto-advance to the next episode in the series
+    if (autoAdvance && nextHref) goNext(); // авто-переход к следующему эпизоду
   }
 
   function nextChapter() {
@@ -730,6 +737,13 @@
         <button on:click={togglePlay} title="Play/Pause (Space)"><Icon name={playing ? 'pause' : 'play'} size={18} /></button>
         {#if nextHref}
           <button on:click={goNext} title="Следующее (Shift+N)"><Icon name="skip-forward" size={18} /></button>
+          <button
+            class="atoggle"
+            class:on={autoAdvance}
+            on:click={toggleAutoAdvance}
+            title={autoAdvance ? 'Автопереход включён' : 'Автопереход выключен'}
+            aria-pressed={autoAdvance}><Icon name="repeat" size={18} /></button
+          >
         {/if}
         {#if chapters.length >= 2}
           <button on:click={prevChapter} title="Предыдущая глава"><Icon name="chevron-left" size={18} /></button>
@@ -1000,5 +1014,11 @@
     display: flex;
     justify-content: space-between;
     gap: 1rem;
+  }
+  .atoggle {
+    color: rgba(255, 255, 255, 0.55);
+  }
+  .atoggle.on {
+    color: var(--accent);
   }
 </style>
