@@ -128,6 +128,7 @@ export interface Track {
   replaygain_track?: number;
   replaygain_album?: number;
   has_lyrics?: boolean;
+  favorite?: boolean;
 }
 
 export interface Album {

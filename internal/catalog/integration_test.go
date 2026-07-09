@@ -586,6 +586,38 @@ func TestAltTitlesSearchable(t *testing.T) {
 	}
 }
 
+// TestTrackFavoriteFlag: списки треков несут favorite для текущего юзера
+// (для сердечка в TrackList).
+func TestTrackFavoriteFlag(t *testing.T) {
+	e := setup(t)
+	_, albumID, ids := e.seedMusic(t)
+	fav := ids["Звезда по имени Солнце"]
+	if code := e.do(t, "POST", "/api/v1/favorites/tracks/"+fav, e.token); code != http.StatusOK {
+		t.Fatalf("favorite: %d", code)
+	}
+	// /tracks помечает лайкнутый трек.
+	_, m := e.get(t, "/api/v1/tracks", e.token)
+	flag := map[string]bool{}
+	for _, raw := range m["data"].([]interface{}) {
+		tr := raw.(map[string]interface{})
+		flag[tr["id"].(string)] = tr["favorite"] == true
+	}
+	if !flag[fav] {
+		t.Errorf("лайкнутый трек не помечен favorite в /tracks")
+	}
+	if flag[ids["Спокойная ночь"]] {
+		t.Errorf("нелайкнутый трек помечен favorite")
+	}
+	// Треки альбома тоже.
+	_, am := e.get(t, "/api/v1/albums/"+albumID, e.token)
+	for _, raw := range am["tracks"].([]interface{}) {
+		tr := raw.(map[string]interface{})
+		if tr["id"] == fav && tr["favorite"] != true {
+			t.Errorf("favorite не проставлен в треках альбома")
+		}
+	}
+}
+
 func containsTrack(data interface{}, id string) bool {
 	arr, ok := data.([]interface{})
 	if !ok {

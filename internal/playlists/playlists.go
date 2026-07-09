@@ -339,6 +339,37 @@ type PlaylistTrack struct {
 	AlbumID         *string  `json:"album_id,omitempty"`
 	AlbumTitle      *string  `json:"album_title,omitempty"`
 	DurationSeconds *float64 `json:"duration_seconds,omitempty"`
+	Favorite        bool     `json:"favorite"`
+}
+
+// markFavorites помечает залайканные текущим пользователем треки одним
+// запросом (плейлист-треки идут в тот же TrackList, что и каталог).
+func (s *Store) markFavorites(ctx context.Context, uid string, tracks []PlaylistTrack) {
+	if uid == "" || len(tracks) == 0 {
+		return
+	}
+	ids := make([]string, len(tracks))
+	for i, t := range tracks {
+		ids[i] = t.ID
+	}
+	rows, err := s.pool.Query(ctx,
+		`SELECT track_id FROM favorites WHERE user_id = $1 AND track_id = ANY($2::uuid[])`, uid, ids)
+	if err != nil {
+		return
+	}
+	defer rows.Close()
+	fav := make(map[string]bool)
+	for rows.Next() {
+		var id string
+		if rows.Scan(&id) == nil {
+			fav[id] = true
+		}
+	}
+	for i := range tracks {
+		if fav[tracks[i].ID] {
+			tracks[i].Favorite = true
+		}
+	}
 }
 
 func (s *Store) tracks(ctx context.Context, plID string) ([]PlaylistTrack, error) {

@@ -30,6 +30,9 @@ func (s *Store) listFavorites(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusInternalServerError, "db_error", err.Error())
 		return
 	}
+	for i := range out {
+		out[i].Favorite = true // избранное: все треки лайкнуты по определению
+	}
 	writeJSON(w, http.StatusOK, listResponse(out, total, p))
 }
 

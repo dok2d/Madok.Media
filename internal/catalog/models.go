@@ -55,6 +55,11 @@ type Track struct {
 	ReplayGainAlbum *float64    `json:"replaygain_album,omitempty"`
 	HasLyrics       bool        `json:"has_lyrics"`
 	CreatedAt       time.Time   `json:"created_at"`
+	// Favorite: залайкан ли трек текущим пользователем. Заполняется
+	// batch-обогащением (markFavorites) после выборки — trackSelect не несёт
+	// uid, а протаскивать его позиционным параметром во все ~19 запросов
+	// хрупко.
+	Favorite bool `json:"favorite"`
 }
 
 type Genre struct {

@@ -184,6 +184,7 @@ func (s *Store) handleGet(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusInternalServerError, "db_error", err.Error())
 		return
 	}
+	s.markFavorites(r.Context(), uid(r), tracks)
 	editable, _ := s.isOwner(r.Context(), id, uid(r))
 	var liked bool
 	_ = s.pool.QueryRow(r.Context(),

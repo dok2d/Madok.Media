@@ -109,6 +109,7 @@ func (s *Store) getSection(w http.ResponseWriter, r *http.Request) {
 			writeErr(w, http.StatusInternalServerError, "db_error", err.Error())
 			return
 		}
+		s.markFavorites(ctx, userID(r), tracks)
 		if se.Parser == "channel" {
 			groups, loose, err := s.groupTrackNodes(ctx, id, tracks)
 			if err != nil {

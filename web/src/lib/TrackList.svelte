@@ -67,8 +67,21 @@
     openMenu = null;
   }
   async function like(t: Track) {
-    await api.post(`/favorites/tracks/${t.id}`);
+    await toggleFav(t, true);
     openMenu = null;
+  }
+  // Сердечко в строке: оптимистичный тумблер лайка.
+  async function toggleFav(t: Track, forceOn = false) {
+    const next = forceOn ? true : !t.favorite;
+    t.favorite = next;
+    tracks = tracks; // reactivity
+    try {
+      if (next) await api.post(`/favorites/tracks/${t.id}`);
+      else await api.del(`/favorites/tracks/${t.id}`);
+    } catch {
+      t.favorite = !next;
+      tracks = tracks;
+    }
   }
   async function dislike(t: Track) {
     await api.post(`/dislikes/tracks/${t.id}`);
@@ -181,6 +194,15 @@
                 >{:else}{t.album_title ?? ''}{/if}
             </td>
           {/if}
+          <td class="fav">
+            <button
+              class="favbtn"
+              class:on={t.favorite}
+              title={t.favorite ? 'Убрать из избранного' : 'В избранное'}
+              on:click|stopPropagation={() => toggleFav(t)}
+              aria-label="Избранное"><Icon name="heart" size={15} /></button
+            >
+          </td>
           <td class="muted dur">{fmtDurationBlank(t.duration_seconds)}</td>
           <td class="actions">
             <button class="link" on:click={() => toggleMenu(t.id)} aria-label="Действия"><Icon name="more" size={18} /></button>
@@ -243,6 +265,34 @@
 {/if}
 
 <style>
+  .fav {
+    width: 34px;
+    text-align: center;
+  }
+  .favbtn {
+    background: none;
+    border: none;
+    padding: 0.2rem;
+    color: var(--text-secondary);
+    cursor: pointer;
+    opacity: 0;
+    transition: opacity 0.12s ease, color 0.12s ease;
+  }
+  tr:hover .favbtn,
+  .favbtn:focus-visible {
+    opacity: 1;
+  }
+  .favbtn:hover {
+    color: var(--accent);
+  }
+  .favbtn.on {
+    opacity: 1;
+    color: var(--accent);
+  }
+  .favbtn.on :global(svg) {
+    fill: currentColor;
+  }
+
   .tl {
     width: 100%;
     border-collapse: collapse;

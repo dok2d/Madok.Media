@@ -318,6 +318,7 @@ func (s *Store) tracksByArtist(ctx context.Context, artistID, uid string, limit,
 	}
 	defer rows.Close()
 	tracks, err := scanTracks(rows)
+	s.markFavorites(ctx, uid, tracks)
 	return tracks, total, err
 }
 
@@ -470,7 +471,12 @@ func (s *Store) tracksByAlbum(ctx context.Context, albumID, uid string) ([]Track
 		return nil, err
 	}
 	defer rows.Close()
-	return scanTracks(rows)
+	tracks, err := scanTracks(rows)
+	if err != nil {
+		return nil, err
+	}
+	s.markFavorites(ctx, uid, tracks)
+	return tracks, nil
 }
 
 // ── Tracks ─────────────────────────────────────────────────────────
@@ -560,6 +566,7 @@ func (s *Store) listTracks(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusInternalServerError, "db_error", err.Error())
 		return
 	}
+	s.markFavorites(ctx, userID(r), out)
 	writeJSON(w, http.StatusOK, listResponse(out, total, p))
 }
 
@@ -576,6 +583,7 @@ func (s *Store) getTrack(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusNotFound, "not_found", "track not found")
 		return
 	}
+	s.markFavorites(r.Context(), userID(r), tracks)
 	writeJSON(w, http.StatusOK, tracks[0])
 }
 
@@ -731,6 +739,7 @@ func (s *Store) tracksByGenre(ctx context.Context, genreID, uid string, limit, o
 	}
 	defer rows.Close()
 	tracks, err := scanTracks(rows)
+	s.markFavorites(ctx, uid, tracks)
 	return tracks, total, err
 }
 
@@ -753,6 +762,37 @@ func scanAlbums(rows interface {
 	}
 	// A connection drop mid-iteration must not serve a truncated list as 200 OK.
 	return out, rows.Err()
+}
+
+// markFavorites помечает Favorite=true у треков, лайкнутых пользователем,
+// одним запросом. Дешевле и безопаснее, чем подзапрос в каждом trackSelect
+// (нумерация параметров у вызовов разная).
+func (s *Store) markFavorites(ctx context.Context, uid string, tracks []Track) {
+	if uid == "" || len(tracks) == 0 {
+		return
+	}
+	ids := make([]string, len(tracks))
+	for i, t := range tracks {
+		ids[i] = t.ID
+	}
+	rows, err := s.pool.Query(ctx,
+		`SELECT track_id FROM favorites WHERE user_id = $1 AND track_id = ANY($2::uuid[])`, uid, ids)
+	if err != nil {
+		return
+	}
+	defer rows.Close()
+	fav := make(map[string]bool)
+	for rows.Next() {
+		var id string
+		if rows.Scan(&id) == nil {
+			fav[id] = true
+		}
+	}
+	for i := range tracks {
+		if fav[tracks[i].ID] {
+			tracks[i].Favorite = true
+		}
+	}
 }
 
 func scanTracks(rows interface {

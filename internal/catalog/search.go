@@ -230,6 +230,7 @@ func (s *Store) searchSectionAudio(ctx context.Context, q, uid string, limit int
 	if err != nil || len(tracks) == 0 {
 		return folders, []SectionTrackHit{}, err
 	}
+	s.markFavorites(ctx, uid, tracks)
 
 	// Section + folder context per hit (trackSelect carries neither).
 	ids := make([]string, len(tracks))
@@ -361,7 +362,12 @@ func (s *Store) searchTracks(ctx context.Context, q, uid string, limit int, exac
 		return nil, err
 	}
 	defer rows.Close()
-	return scanTracks(rows)
+	tracks, err := scanTracks(rows)
+	if err != nil {
+		return nil, err
+	}
+	s.markFavorites(ctx, uid, tracks)
+	return tracks, nil
 }
 
 func (s *Store) searchMovies(ctx context.Context, q string, limit int, exact bool) ([]Movie, error) {
