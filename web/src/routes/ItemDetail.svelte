@@ -192,6 +192,8 @@
   .topline :global(nav) {
     flex: 1;
     min-width: 0;
+    /* у Crumbs свой нижний отступ — внутри строки он сбивает центровку */
+    margin-bottom: 0;
   }
   .toggle {
     flex: 0 0 auto;

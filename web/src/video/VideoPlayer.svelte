@@ -446,6 +446,10 @@
     raf(); // after first layout
     const ro = new ResizeObserver(raf);
     ro.observe(document.body);
+    // body в оболочке фиксирован по высоте (скроллится контент-контейнер),
+    // поэтому сворачивание шапки над плеером body не трогает — следим за
+    // родителем: его высота меняется вместе с шапкой.
+    if (node.parentElement) ro.observe(node.parentElement);
     window.addEventListener('resize', raf);
     window.addEventListener('scroll', raf, { passive: true });
     document.addEventListener('fullscreenchange', raf);
