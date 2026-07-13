@@ -184,15 +184,25 @@
     })();
 
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') {
+      // Обработанные здесь клавиши НЕ должны доходить до глобальных хоткеев
+      // плеера (стрелки там — перемотка трека): preventDefault не останавливает
+      // другие слушатели, нужен stopImmediatePropagation.
+      const swallow = () => {
         e.preventDefault();
+        e.stopPropagation();
+        e.stopImmediatePropagation();
+      };
+      if (e.key === 'Escape') {
+        swallow();
         dispatch('close');
       } else if (e.key === ' ') {
-        e.preventDefault();
+        swallow();
         void engine.togglePlay();
-      } else if (e.key === 'ArrowRight') {
-        e.preventDefault();
-        nextPreset(false);
+      } else if (e.key === 'ArrowRight' || e.key === 'ArrowLeft') {
+        // Обе стрелки заняты визуализатором — только смена пресета,
+        // перемотки быть не должно.
+        swallow();
+        nextPreset(e.key === 'ArrowLeft'); // влево — случайный, вправо — следующий
       }
     };
     window.addEventListener('keydown', onKey, true);
