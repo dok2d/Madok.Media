@@ -203,6 +203,10 @@
         // перемотки быть не должно.
         swallow();
         nextPreset(e.key === 'ArrowLeft'); // влево — случайный, вправо — следующий
+      } else if (e.key === 'ArrowUp' || e.key === 'ArrowDown') {
+        // Вертикальные стрелки на экране визуализатора — громкость.
+        swallow();
+        engine.changeVolume(e.key === 'ArrowUp' ? 0.05 : -0.05);
       }
     };
     window.addEventListener('keydown', onKey, true);
