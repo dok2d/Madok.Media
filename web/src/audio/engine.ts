@@ -24,8 +24,10 @@ import {
 
 interface Deck {
   el: HTMLAudioElement;
-  src: MediaElementAudioSourceNode;
-  gain: GainNode; // RG × fade
+  // null в plain-режиме (ТВ/встроенные браузеры без рабочего Web Audio):
+  // тогда громкость/RG/кроссфейд идут через el.volume.
+  src: MediaElementAudioSourceNode | null;
+  gain: GainNode | null; // RG × fade
 }
 
 // (1) In "gapless" mode a very short equal-base fade bridges the inherent
@@ -49,6 +51,10 @@ class AudioEngine {
   private prefetchedAt = 0; // ms timestamp the idle deck's src was (re)loaded
   private waveFetching = false; // wave next-pick request in flight (tail prefetch)
   private crossfading = false;
+  // plain-режим: Web Audio недоступен/сломан (ТВ-браузеры) — деградация:
+  // звук напрямую из <audio>, кроссфейд рампой el.volume, EQ отключён.
+  private plain = false;
+  private fadeTimer: ReturnType<typeof setInterval> | null = null;
   private primary: HTMLAudioElement | null = null;
   private secondary: HTMLAudioElement | null = null;
   private radioEl: HTMLAudioElement | null = null; // standalone, not in the graph
@@ -330,10 +336,12 @@ class AudioEngine {
 
   // ensureGraph lazily builds the Web Audio graph after the first user gesture.
   private ensureGraph(): void {
-    if (this.ctx || !this.primary || !this.secondary) return;
+    if (this.ctx || this.plain || !this.primary || !this.secondary) return;
+    try {
     const Ctx =
       window.AudioContext ||
       (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
+    if (!Ctx) throw new Error('AudioContext is not supported');
     this.ctx = new Ctx();
     // TV/embedded browsers suspend the context on idle/background; audio is
     // routed through it, so a suspended context = silence. Re-resume whenever it
@@ -380,6 +388,60 @@ class AudioEngine {
     }
     this.applyVolume(get(player).volume);
     this.applyEq(get(player).equalizer, get(player).volume);
+    } catch (e) {
+      // ТВ/встроенный браузер без (рабочего) Web Audio: играем напрямую из
+      // <audio>-элементов. Кроссфейд остаётся (рампа громкости элементов),
+      // EQ и визуализатор недоступны.
+      console.warn('Web Audio недоступен — plain-режим (без EQ, кроссфейд по el.volume)', e);
+      this.ctx = null;
+      this.master = null;
+      this.eq = [];
+      this.plain = true;
+      if (!this.decks.length) {
+        this.decks = [
+          { el: this.primary, src: null, gain: null },
+          { el: this.secondary, src: null, gain: null },
+        ];
+      }
+      this.plainDeckVolume(this.activeDeck(), 1);
+    }
+  }
+
+  // Громкость деки в plain-режиме: мастер × ReplayGain × fade, с клампом
+  // (el.volume не бывает > 1 — RG-буст сверх единицы недостижим без графа).
+  private plainDeckVolume(deck: Deck, fade: number): void {
+    const s = get(player);
+    const t = s.queue[s.activeIndex];
+    const rg = t ? replayGainLinear(t, s.replayGainMode) : 1;
+    const base = s.muted ? 0 : masterGain(s.volume);
+    deck.el.volume = Math.min(1, Math.max(0, base * rg * fade));
+  }
+
+  // Кроссфейд без Web Audio: линейная рампа громкостей обоих элементов.
+  private startPlainFade(cf: number, rgNew: number): void {
+    const act = this.activeDeck();
+    const idle = this.idleDeck();
+    const actStart = act.el.volume;
+    const steps = Math.max(1, Math.round((cf * 1000) / 60));
+    let i = 0;
+    if (this.fadeTimer) clearInterval(this.fadeTimer);
+    this.fadeTimer = setInterval(() => {
+      i++;
+      const p = Math.min(1, i / steps);
+      const s = get(player);
+      const base = s.muted ? 0 : masterGain(s.volume);
+      act.el.volume = Math.min(1, Math.max(0, actStart * (1 - p)));
+      idle.el.volume = Math.min(1, Math.max(0, base * rgNew * p));
+      if (p >= 1 && this.fadeTimer) {
+        clearInterval(this.fadeTimer);
+        this.fadeTimer = null;
+      }
+    }, 60);
+  }
+
+  /** true — Web Audio недоступен (ТВ/встроенный браузер): EQ не работает. */
+  audioGraphUnavailable(): boolean {
+    return this.plain;
   }
 
   private activeDeck(): Deck {
@@ -1024,14 +1086,25 @@ class AudioEngine {
     this.crossfading = false;
     const idle = this.idleDeck();
     idle?.el.pause();
-    if (!this.ctx) return;
+    if (!this.ctx) {
+      // plain: остановить рампу, заглушить входящую деку, вернуть активной
+      // её штатную громкость (мастер × RG).
+      if (this.fadeTimer) {
+        clearInterval(this.fadeTimer);
+        this.fadeTimer = null;
+      }
+      if (idle) idle.el.volume = 0;
+      const pact = this.activeDeck();
+      if (pact) this.plainDeckVolume(pact, 1);
+      return;
+    }
     const now = this.ctx.currentTime;
-    if (idle) {
+    if (idle?.gain) {
       idle.gain.gain.cancelScheduledValues(now);
       idle.gain.gain.value = 0;
     }
     const act = this.activeDeck();
-    if (act) {
+    if (act?.gain) {
       act.gain.gain.cancelScheduledValues(now);
       const s = get(player);
       const t = s.queue[s.activeIndex];
@@ -1087,7 +1160,11 @@ class AudioEngine {
 
   private applyVolume(v: number): void {
     // Muted state lives in the same gain so a graph built while muted is silent.
-    if (this.master) this.master.gain.value = get(player).muted ? 0 : masterGain(v);
+    if (this.master) {
+      this.master.gain.value = get(player).muted ? 0 : masterGain(v);
+    } else if (this.plain && this.decks.length && !this.crossfading) {
+      this.plainDeckVolume(this.activeDeck(), 1);
+    }
   }
 
   private applyEq(userEq: number[], v: number): void {
@@ -1101,7 +1178,8 @@ class AudioEngine {
     const t = s.queue[s.activeIndex];
     const lin = t ? replayGainLinear(t, s.replayGainMode) : 1;
     const d = this.activeDeck();
-    if (d) d.gain.gain.value = lin;
+    if (d?.gain) d.gain.gain.value = lin;
+    else if (d && this.plain && !this.crossfading) this.plainDeckVolume(d, 1);
   }
 
   private onMeta(el: HTMLAudioElement): void {
@@ -1215,7 +1293,16 @@ class AudioEngine {
   }
 
   private startCrossfade(upcoming: number, s: PlayerState, cf: number): void {
-    if (!this.ctx) return;
+    if (!this.ctx) {
+      if (!this.plain) return;
+      // plain-режим: та же механика двух дек, рампа — по el.volume.
+      this.crossfading = true;
+      const pidle = this.idleDeck();
+      pidle.el.currentTime = 0;
+      void pidle.el.play();
+      this.startPlainFade(cf, replayGainLinear(s.queue[upcoming], s.replayGainMode));
+      return;
+    }
     this.crossfading = true;
     const now = this.ctx.currentTime;
     const idle = this.idleDeck();
@@ -1225,12 +1312,12 @@ class AudioEngine {
     idle.el.currentTime = 0;
     void idle.el.play();
     // Equal-base linear ramps (SPEC §5).
-    idle.gain.gain.cancelScheduledValues(now);
-    idle.gain.gain.setValueAtTime(0, now);
-    idle.gain.gain.linearRampToValueAtTime(rgNew, now + cf);
-    act.gain.gain.cancelScheduledValues(now);
-    act.gain.gain.setValueAtTime(act.gain.gain.value, now);
-    act.gain.gain.linearRampToValueAtTime(0, now + cf);
+    idle.gain!.gain.cancelScheduledValues(now);
+    idle.gain!.gain.setValueAtTime(0, now);
+    idle.gain!.gain.linearRampToValueAtTime(rgNew, now + cf);
+    act.gain!.gain.cancelScheduledValues(now);
+    act.gain!.gain.setValueAtTime(act.gain!.gain.value, now);
+    act.gain!.gain.linearRampToValueAtTime(0, now + cf);
   }
 
   private onEnded(el: HTMLAudioElement): void {
@@ -1274,14 +1361,23 @@ class AudioEngine {
     player.update((st) => ({ ...st, activeIndex: index, position: 0 }));
     // Ensure full gain on the now-active deck (crossfade may have ramped it).
     const t = currentTrack();
-    if (deck && this.ctx) {
+    if (deck?.gain && this.ctx) {
       deck.gain.gain.cancelScheduledValues(this.ctx.currentTime);
       deck.gain.gain.value = t ? replayGainLinear(t, get(player).replayGainMode) : 1;
     }
     // Reset the old deck's gain for future reuse.
-    if (old && this.ctx) {
+    if (old?.gain && this.ctx) {
       old.gain.gain.cancelScheduledValues(this.ctx.currentTime);
       old.gain.gain.value = 0;
+    }
+    // plain: рампа завершена/прервана — штатная громкость новой активной деки.
+    if (this.plain) {
+      if (this.fadeTimer) {
+        clearInterval(this.fadeTimer);
+        this.fadeTimer = null;
+      }
+      if (deck) this.plainDeckVolume(deck, 1);
+      if (old) old.el.volume = 0;
     }
     if (deck && deck.el.paused) void deck.el.play();
     player.update((st) => ({ ...st, isPlaying: true, duration: deck?.el.duration || 0 }));

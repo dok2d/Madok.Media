@@ -384,6 +384,10 @@
 
   {#if showEq}
     <div class="eq card" use:clickOutside={() => (showEq = false)}>
+      {#if engine.audioGraphUnavailable()}
+        <p class="eqwarn">Браузер этого устройства не поддерживает Web Audio —
+          эквалайзер и ReplayGain-буст недоступны (кроссфейд работает).</p>
+      {/if}
       <label class="preset">
         Пресет
         <select value={currentPreset} on:change={onPreset}>
@@ -819,5 +823,11 @@
   }
   .covbtn:not(:disabled):hover .cover {
     filter: brightness(1.15);
+  }
+  .eqwarn {
+    font-size: 0.8rem;
+    color: var(--text-secondary);
+    max-width: 34ch;
+    margin: 0 0 0.5rem;
   }
 </style>
