@@ -1,5 +1,6 @@
 <script lang="ts">
   import { onMount } from 'svelte';
+  import { swr } from '../lib/swr';
   import { api } from '../api/client';
   import type { HomeBlock, MediaNode } from '../api/types';
   import MediaRow from '../lib/MediaRow.svelte';
@@ -12,22 +13,25 @@
   let error = '';
 
   onMount(async () => {
-    try {
-      const res = await api.get<{
-        recent: MediaNode[];
-        continue?: MediaNode[];
-        watch_later?: MediaNode[];
-        discover?: MediaNode[];
-        sections: HomeBlock[];
-      }>('/video/home');
-      recent = res.recent ?? [];
-      cont = res.continue ?? [];
-      watchLater = res.watch_later ?? [];
-      discover = res.discover ?? [];
-      blocks = res.sections ?? [];
-    } catch (e) {
-      error = (e as Error).message;
-    }
+    type Home = {
+      recent: MediaNode[];
+      continue?: MediaNode[];
+      watch_later?: MediaNode[];
+      discover?: MediaNode[];
+      sections: HomeBlock[];
+    };
+    // Снапшот последнего ответа рисуется мгновенно, свежий — фоном.
+    await swr<Home>(
+      'video:home',
+      () => api.get('/video/home'),
+      (res) => {
+        recent = res.recent ?? [];
+        cont = res.continue ?? [];
+        watchLater = res.watch_later ?? [];
+        discover = res.discover ?? [];
+        blocks = res.sections ?? [];
+      },
+    ).catch((e) => (error = (e as Error).message));
   });
 </script>
 

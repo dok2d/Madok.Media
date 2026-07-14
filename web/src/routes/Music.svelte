@@ -1,6 +1,7 @@
 <script lang="ts">
   import { coverPlaceholder } from '../lib/coverFallback';
   import { onMount } from 'svelte';
+  import { swr } from '../lib/swr';
   import { api } from '../api/client';
   import type { Track, Album, Section, HomeBlock } from '../api/types';
   import Section_ from '../lib/Section.svelte';
@@ -87,55 +88,51 @@
   }
 
   onMount(async () => {
-    // All rows are independent — fetch them concurrently instead of a waterfall.
-    const homeReq = api
-      .get<{
-        playlist_of_day: Track[];
-        genres: GenreBlock[];
-        home_sections: HomeBlock[];
-        wrapped?: Record<string, string>;
-        top_playlists?: { id: string; name: string; cover_path?: string; plays: number }[];
-      }>('/music/home')
-      .then((home) => {
-        playlistOfDay = home.playlist_of_day ?? [];
-        genres = home.genres ?? [];
-        homeSections = home.home_sections ?? [];
-        wrapped = home.wrapped ?? {};
-        topPlaylists = home.top_playlists ?? [];
-      })
-      .catch(() => {
-        playlistOfDay = [];
-        genres = [];
-      });
-    const albumsReq = api
-      .get<{ data: Album[] }>('/albums', { sort: 'recently_added', order: 'desc', limit: 18 })
-      .then((r) => {
-        recentAlbums = r.data ?? [];
-      })
-      .catch(() => {
-        recentAlbums = [];
-      });
-    const sectionsReq = api
-      .get<{ data: Section[] }>('/sections', { domain: 'music' })
-      .then((r) => {
-        sections = r.data ?? [];
-      })
-      .catch(() => {
-        sections = [];
-      });
+    // Все ряды независимы и грузятся параллельно; каждый — через swr:
+    // последний снапшот из localStorage рисуется мгновенно, свежие данные
+    // добегают фоном и заменяют его.
+    type Home = {
+      playlist_of_day: Track[];
+      genres: GenreBlock[];
+      home_sections: HomeBlock[];
+      wrapped?: Record<string, string>;
+      top_playlists?: { id: string; name: string; cover_path?: string; plays: number }[];
+    };
+    const homeReq = swr<Home>('music:home', () => api.get('/music/home'), (home) => {
+      playlistOfDay = home.playlist_of_day ?? [];
+      genres = home.genres ?? [];
+      homeSections = home.home_sections ?? [];
+      wrapped = home.wrapped ?? {};
+      topPlaylists = home.top_playlists ?? [];
+    });
+    const albumsReq = swr<{ data: Album[] }>(
+      'music:recent-albums',
+      () => api.get('/albums', { sort: 'recently_added', order: 'desc', limit: 18 }),
+      (r) => (recentAlbums = r.data ?? []),
+    );
+    const sectionsReq = swr<{ data: Section[] }>(
+      'music:sections',
+      () => api.get('/sections', { domain: 'music' }),
+      (r) => (sections = r.data ?? []),
+    );
     // Personalised / discovery rows from existing endpoints — as album tiles.
     // «Открыть новое» — albums the user has never played, taste-ranked server-side.
-    const rows = Promise.all([
-      albumsRow('/sections/recent-played', { limit: 30 }),
-      albumsRow('/sections/most-played', { limit: 30 }),
-      albumsRow('/favorites/tracks', { limit: 30 }),
-      api
-        .get<{ data: Album[] }>('/music/discover', { limit: 18 })
-        .then((r) => r.data ?? [])
-        .catch(() => [] as Album[]),
-    ]).then((r) => {
-      [recentPlayedAlbums, mostPlayedAlbums, favoriteAlbums, discoverAlbums] = r;
-    });
+    const rows = swr<Album[][]>(
+      'music:rows',
+      () =>
+        Promise.all([
+          albumsRow('/sections/recent-played', { limit: 30 }),
+          albumsRow('/sections/most-played', { limit: 30 }),
+          albumsRow('/favorites/tracks', { limit: 30 }),
+          api
+            .get<{ data: Album[] }>('/music/discover', { limit: 18 })
+            .then((r) => r.data ?? [])
+            .catch(() => [] as Album[]),
+        ]),
+      (r) => {
+        [recentPlayedAlbums, mostPlayedAlbums, favoriteAlbums, discoverAlbums] = r;
+      },
+    );
     await Promise.all([homeReq, albumsReq, sectionsReq, rows]);
   });
 

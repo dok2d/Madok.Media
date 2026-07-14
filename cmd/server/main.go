@@ -122,6 +122,13 @@ func main() {
 	// downloads are GET (exempt). Stops memory-spiking oversized request bodies.
 	router.Use(ratemw.MaxBodyBytes(16<<20, "/api/v1/admin/backups"))
 	router.Use(chixmw.Timeout(60 * time.Second))
+	// Сжатие текстовых ответов: JS-бандл (~1.9МБ) и большие JSON ужимаются
+	// в 3-4 раза — первая отрисовка заметно быстрее. Аудио/видео/картинки
+	// не подпадают (типы не в списке), стриминг не затронут.
+	router.Use(chixmw.Compress(5,
+		"text/html", "text/css", "text/plain", "text/javascript",
+		"application/javascript", "application/json", "image/svg+xml",
+		"application/manifest+json"))
 	router.Use(metrics.Middleware)
 	router.Use(ratemw.APIRateLimit(authRateLimiter))
 	router.Use(ratemw.CORS(cfg.CORSAllowedOrigins))

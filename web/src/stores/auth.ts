@@ -1,3 +1,4 @@
+import { clearSwr } from '../lib/swr';
 import { writable } from 'svelte/store';
 import { api } from '../api/client';
 import type { User } from '../api/types';
@@ -35,6 +36,8 @@ export async function register(invite_code: string, username: string, password: 
 }
 
 export async function logout(): Promise<void> {
+  // Снапшоты главных страниц принадлежат аккаунту — чистим при выходе.
+  clearSwr();
   try {
     await api.post('/auth/logout');
   } finally {

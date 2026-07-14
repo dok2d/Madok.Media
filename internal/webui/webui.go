@@ -35,6 +35,12 @@ func Handler(dir string) http.HandlerFunc {
 		candidate := filepath.Join(dir, clean)
 		if clean != "/" && withinDir(dir, candidate) {
 			if info, err := os.Stat(candidate); err == nil && !info.IsDir() {
+				// Vite кладёт ассеты с контент-хэшем в имени (/assets/x-HASH.js):
+				// содержимое по URL неизменно — браузер может кэшировать год и
+				// не ходить даже за 304. index.html остаётся no-cache.
+				if strings.HasPrefix(clean, "/assets/") {
+					w.Header().Set("Cache-Control", "public, max-age=31536000, immutable")
+				}
 				http.ServeFile(w, r, candidate)
 				return
 			}

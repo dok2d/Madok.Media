@@ -155,7 +155,9 @@ func (c *CoverStore) serve(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	w.Header().Set("Content-Type", "image/jpeg")
-	w.Header().Set("Cache-Control", "public, max-age=86400")
+	// stale-while-revalidate: неделю можно показывать вчерашнюю обложку,
+	// обновляя её фоном — повторные заходы рисуют сетки без ожидания сети.
+	w.Header().Set("Cache-Control", "public, max-age=86400, stale-while-revalidate=604800")
 	w.Header().Set("ETag", etag)
 	http.ServeFile(w, r, path)
 }
