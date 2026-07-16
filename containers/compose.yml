@@ -33,6 +33,9 @@ services:
       MEDIA_VIDEO_ROOT: "/opt/media/video"
       SCAN_INTERVAL: "${SCAN_INTERVAL:-1h}"
       SESSION_TTL: "${SESSION_TTL:-720h}"
+      # Кнопка «Скачать приложение для Android» на сайте: положите APK на
+      # хост и смонтируйте его в этот путь (см. volumes ниже).
+      ANDROID_APK_PATH: "/opt/app/madok.apk"
       # Blank → app generates an ephemeral secret and boots with a warning. A
       # too-short non-empty value fails validation on purpose (weak key), so we
       # never ship a short placeholder that would crash-loop the container.
@@ -54,6 +57,10 @@ services:
       # Host media roots are configurable; defaults match a single /opt/media tree.
       - ${MEDIA_AUDIO_HOST:-/opt/media/audio}:/opt/media/audio:ro
       - ${MEDIA_VIDEO_HOST:-/opt/media/video}:/opt/media/video:ro
+      # APK Android-приложения для кнопки на сайте (файл может отсутствовать —
+      # кнопка просто не покажется). Соберите: cd android-app && ./gradlew
+      # assembleDebug, затем скопируйте app-debug.apk в ANDROID_APK_HOST.
+      - ${ANDROID_APK_HOST:-/opt/media/madok.apk}:/opt/app/madok.apk:ro
       - cache_covers:/var/cache/covers
       # Scrub-preview sprite sheets (ffmpeg, expensive): without a volume they
       # died with every container recreate and were regenerated from scratch.

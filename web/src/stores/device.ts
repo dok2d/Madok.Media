@@ -11,10 +11,20 @@ export type Device = 'mobile' | 'tv' | 'desktop';
 // видеоплеера слетал, воспроизведение сбрасывалось. Поэтому для тач-устройств
 // смотрим МЕНЬШУЮ сторону вьюпорта (она не меняется при повороте), а порог
 // по ширине оставляем только окнам с мышью (узкое десктопное окно).
+// ТВ-браузеры почти никогда не отдают 1920 CSS-пикселей (DPR 1.5-2 →
+// innerWidth ~960-1280), поэтому эвристика «широкий экран» на реальных
+// Google TV/Android TV не срабатывала — детектим ещё и по User-Agent.
+const TV_UA = /\b(smart-?tv|googletv|google tv|android tv|bravia|aft[a-z]{1,3}|crkey|tizen|web0s|webos|hbbtv|viera|netcast|roku|mibox|shield)\b/i;
+
 function detect(): Device {
   if (typeof window === 'undefined') return 'desktop';
   const params = new URLSearchParams(window.location.search);
-  if (params.get('tv') === '1') return 'tv';
+  // ?tv=1 включает ТВ-режим и ЗАПОМИНАЕТСЯ (?tv=0 — сбросить): на ТВ
+  // адресную строку набирать больно, достаточно одного раза.
+  if (params.get('tv') === '1') localStorage.setItem('forceTv', '1');
+  if (params.get('tv') === '0') localStorage.removeItem('forceTv');
+  if (localStorage.getItem('forceTv') === '1') return 'tv';
+  if (TV_UA.test(navigator.userAgent)) return 'tv';
   const w = window.innerWidth;
   const coarse = window.matchMedia?.('(pointer: coarse)').matches ?? false;
   if (coarse && Math.min(w, window.innerHeight) <= 768) return 'mobile';

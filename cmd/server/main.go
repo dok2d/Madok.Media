@@ -232,6 +232,25 @@ func main() {
 		adminStore.Routes(ar)
 	})
 
+	// Android-приложение: HEAD — проверка наличия (кнопка на сайте),
+	// GET — скачивание. Без аутентификации: APK нужен и до логина.
+	serveAPK := func(w http.ResponseWriter, r *http.Request) {
+		if cfg.AndroidAPKPath == "" {
+			http.NotFound(w, r)
+			return
+		}
+		if info, err := os.Stat(cfg.AndroidAPKPath); err != nil || info.IsDir() || info.Size() == 0 {
+			// отсутствует или это пустой каталог, созданный маунтом
+			http.NotFound(w, r)
+			return
+		}
+		w.Header().Set("Content-Type", "application/vnd.android.package-archive")
+		w.Header().Set("Content-Disposition", `attachment; filename="madok-media.apk"`)
+		http.ServeFile(w, r, cfg.AndroidAPKPath)
+	}
+	router.Get("/app/madok-media.apk", serveAPK)
+	router.Head("/app/madok-media.apk", serveAPK)
+
 	// Frontend SPA (stage 07) — serves built assets with index.html fallback.
 	router.NotFound(webui.Handler(cfg.WebDir))
 

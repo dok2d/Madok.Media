@@ -3,6 +3,16 @@
   import ImagePickModal from '../lib/ImagePickModal.svelte';
   import { onMount } from 'svelte';
   import { user, logout, bootstrap, avatarVersion } from '../stores/auth';
+  import { onMount as __apkOm } from 'svelte';
+
+  // Кнопка APK: только Android-клиентам и только если файл выложен на сервер.
+  let apkAvailable = false;
+  __apkOm(() => {
+    if (!/android/i.test(navigator.userAgent)) return;
+    void fetch('/app/madok-media.apk', { method: 'HEAD' })
+      .then((r) => (apkAvailable = r.ok))
+      .catch(() => {});
+  });
   import { scrubTheme, setScrubTheme, type ScrubTheme } from '../stores/scrub';
   import { theme, setTheme, type Theme } from '../stores/theme';
   import { api } from '../api/client';
@@ -126,6 +136,11 @@
         <a class="histlink" href="#/dislikes/tracks"><Icon name="thumbs-down" size={14} /> Дизлайкнутое</a>
       </div>
     </div>
+    {#if apkAvailable}
+      <a class="apk" href="/app/madok-media.apk" download>
+        Скачать приложение для Android
+      </a>
+    {/if}
     <button class="out" on:click={logout}>Выйти</button>
   </div>
 {/if}
@@ -372,5 +387,13 @@
     .out {
       align-self: flex-end;
     }
+  }
+  .apk {
+    display: inline-block;
+    margin-right: var(--space-3);
+    padding: 0.45rem 0.9rem;
+    border: 1px solid var(--accent);
+    border-radius: var(--radius-md);
+    color: var(--accent);
   }
 </style>

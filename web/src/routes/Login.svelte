@@ -8,6 +8,16 @@
   let error = '';
   let busy = false;
 
+  // Android-клиентам — кнопка нативного приложения (если APK выложен).
+  let apkAvailable = false;
+  import { onMount as __apkOm } from 'svelte';
+  __apkOm(() => {
+    if (!/android/i.test(navigator.userAgent)) return;
+    void fetch('/app/madok-media.apk', { method: 'HEAD' })
+      .then((r) => (apkAvailable = r.ok))
+      .catch(() => {});
+  });
+
   async function submit(e: Event) {
     e.preventDefault();
     error = '';
@@ -30,6 +40,9 @@
   <label>Пароль<input type="password" bind:value={password} autocomplete="current-password" required /></label
   >
   <button class="primary" type="submit" disabled={busy}>{busy ? '…' : 'Войти'}</button>
+  {#if apkAvailable}
+    <a class="apk" href="/app/madok-media.apk" download>Скачать приложение для Android</a>
+  {/if}
   <p class="hint">Регистрация — только по инвайту.</p>
 </form>
 
@@ -53,5 +66,12 @@
   .hint {
     color: var(--text-secondary);
     font-size: 0.8rem;
+  }
+  .apk {
+    display: block;
+    margin-top: 0.8rem;
+    text-align: center;
+    font-size: 0.9rem;
+    color: var(--accent);
   }
 </style>

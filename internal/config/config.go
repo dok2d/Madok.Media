@@ -50,6 +50,9 @@ type Config struct {
 
 	// Frontend (stage 07).
 	WebDir string `mapstructure:"web_dir"`
+	// AndroidAPKPath — файл приложения для кнопки «Скачать приложение»
+	// на сайте; пустой/отсутствующий файл — кнопка не показывается.
+	AndroidAPKPath string `mapstructure:"android_apk_path"`
 
 	// Last.fm (stage 14).
 	LastfmAPIKey    string `mapstructure:"lastfm_api_key"`
@@ -102,7 +105,8 @@ func Load() *Config {
 		ThumbnailsDir:  envOr("THUMBNAILS_DIR", "/var/cache/thumbnails"),
 		HLSIdleTimeout: parseDuration(envOr("HLS_IDLE_TIMEOUT", "5m")),
 
-		WebDir: envOr("WEB_DIR", "./web/dist"),
+		WebDir:         envOr("WEB_DIR", "./web/dist"),
+		AndroidAPKPath: envOr("ANDROID_APK_PATH", "/opt/app/madok.apk"),
 
 		LastfmAPIKey:    envOr("LASTFM_API_KEY", ""),
 		LastfmAPISecret: envOr("LASTFM_API_SECRET", ""),
