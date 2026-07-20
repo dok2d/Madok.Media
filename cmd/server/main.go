@@ -10,6 +10,7 @@ import (
 	"os"
 	"os/signal"
 	"strings"
+	"sync"
 	"syscall"
 	"time"
 
@@ -17,6 +18,7 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/dok/madok-media/internal/admin"
+	"github.com/dok/madok-media/internal/apk"
 	"github.com/dok/madok-media/internal/auth"
 	"github.com/dok/madok-media/internal/catalog"
 	"github.com/dok/madok-media/internal/config"
@@ -171,6 +173,12 @@ func main() {
 		cr.Use(authHandler.RequireAdmin)
 		convStore.Routes(cr)
 	})
+	// Оффлайн-конвертация для мобильного клиента (скачивание в кэш телефона)
+	// — пользовательские маршруты, без прав администратора.
+	router.Group(func(cr chi.Router) {
+		cr.Use(authHandler.RequireAuth)
+		convStore.UserRoutes(cr)
+	})
 	convStore.Start(cleanupCtx)
 
 	// Streaming (stage 06) — token/session-protected media delivery.
@@ -250,6 +258,41 @@ func main() {
 	}
 	router.Get("/app/madok-media.apk", serveAPK)
 	router.Head("/app/madok-media.apk", serveAPK)
+
+	// Версия выложенного APK — для кнопки «Обновить» в мобильном клиенте.
+	// Манифест парсится один раз на mtime файла.
+	var apkVerMu sync.Mutex
+	var apkVerMtime time.Time
+	var apkVerCached *apk.Info
+	router.Get("/app/version", func(w http.ResponseWriter, r *http.Request) {
+		if cfg.AndroidAPKPath == "" {
+			http.NotFound(w, r)
+			return
+		}
+		info, err := os.Stat(cfg.AndroidAPKPath)
+		if err != nil || info.IsDir() || info.Size() == 0 {
+			http.NotFound(w, r)
+			return
+		}
+		apkVerMu.Lock()
+		defer apkVerMu.Unlock()
+		if apkVerCached == nil || !info.ModTime().Equal(apkVerMtime) {
+			parsed, err := apk.ParseInfo(cfg.AndroidAPKPath)
+			if err != nil {
+				log.Warn("apk version parse failed", "error", err)
+				http.NotFound(w, r)
+				return
+			}
+			apkVerCached = parsed
+			apkVerMtime = info.ModTime()
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode(map[string]interface{}{
+			"version_code": apkVerCached.VersionCode,
+			"version_name": apkVerCached.VersionName,
+			"size_bytes":   info.Size(),
+		})
+	})
 
 	// Frontend SPA (stage 07) — serves built assets with index.html fallback.
 	router.NotFound(webui.Handler(cfg.WebDir))

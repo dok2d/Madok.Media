@@ -360,6 +360,15 @@ type Store struct {
 
 	encOnce  sync.Once
 	encoders []string
+
+	// Оффлайн-конвертация для мобильного клиента (offline.go).
+	ojOnce      sync.Once
+	ojMu        sync.Mutex
+	ojobs       map[string]*offlineJob
+	ojParams    map[string]offlineParams
+	ojCh        chan string
+	encListOnce sync.Once
+	encList     string
 }
 
 func NewStore(pool *pgxpool.Pool, log *slog.Logger, roots []string) *Store {
