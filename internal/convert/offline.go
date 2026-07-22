@@ -235,16 +235,56 @@ func (s *Store) offlineWorker() {
 	}
 }
 
+// pickOfflineEncoder: NVENC (отдельный аппаратный блок GPU — LLM на
+// CUDA-ядрах не мешает), если ffmpeg его умеет и он недавно не падал;
+// иначе CPU-кодек.
+func (s *Store) pickOfflineEncoder(hevc bool) string {
+	s.ojMu.Lock()
+	nvencOK := time.Now().UnixNano() > s.nvencFailUntil
+	s.ojMu.Unlock()
+	if nvencOK {
+		if hevc && s.hasEncoder("hevc_nvenc") {
+			return "hevc_nvenc"
+		}
+		if s.hasEncoder("h264_nvenc") {
+			return "h264_nvenc"
+		}
+	}
+	if hevc && s.hasEncoder("libx265") {
+		return "libx265"
+	}
+	return "libx264"
+}
+
 func (s *Store) runOffline(ctx context.Context, job *offlineJob, p offlineParams) error {
 	probe, err := ProbeFile(ctx, p.Src)
 	if err != nil {
 		return err
 	}
 	dst := filepath.Join(offlineDir(), job.ID+".mkv")
-	encoder := "libx264"
-	if p.Req.HEVC && s.hasEncoder("libx265") {
-		encoder = "libx265"
+	encoder := s.pickOfflineEncoder(p.Req.HEVC)
+	err = s.runOfflineFfmpeg(ctx, job, probe, p, dst, encoder)
+	if err != nil && strings.Contains(encoder, "nvenc") && ctx.Err() == nil {
+		// NVENC не завёлся (нет GPU в контейнере, VRAM съедена LLM…) —
+		// тихий фолбэк на CPU и кулдаун, чтобы не биться каждым заданием.
+		s.log.Warn("offline convert: NVENC недоступен, откат на CPU", "job", job.ID, "error", err)
+		s.ojMu.Lock()
+		s.nvencFailUntil = time.Now().Add(10 * time.Minute).UnixNano()
+		job.Progress = 0
+		s.ojMu.Unlock()
+		cpu := "libx264"
+		if p.Req.HEVC && s.hasEncoder("libx265") {
+			cpu = "libx265"
+		}
+		err = s.runOfflineFfmpeg(ctx, job, probe, p, dst, cpu)
 	}
+	return err
+}
+
+func (s *Store) runOfflineFfmpeg(
+	ctx context.Context, job *offlineJob, probe *ProbeResult,
+	p offlineParams, dst, encoder string,
+) error {
 	args := BuildOfflineArgs(p.Src, dst, probe, p.Req.MaxHeight, encoder, p.Req.AudioLangs)
 	s.log.Info("offline convert: start", "job", job.ID, "src", p.Src, "encoder", encoder)
 
@@ -407,6 +447,14 @@ func BuildOfflineArgs(src, dst string, probe *ProbeResult, maxHeight int, encode
 		args = append(args, "-vf", fmt.Sprintf("scale=-2:min(ih\\,%d)", maxHeight))
 	}
 	switch encoder {
+	// NVENC чуть щедрее по CQ-качеству: аппаратный кодер при равном
+	// качестве даёт файл больше — компенсируем целевым качеством.
+	case "hevc_nvenc":
+		args = append(args, "-c:v", "hevc_nvenc", "-preset", "p5", "-tune", "hq",
+			"-rc", "vbr", "-cq", "27", "-b:v", "0", "-pix_fmt", "yuv420p")
+	case "h264_nvenc":
+		args = append(args, "-c:v", "h264_nvenc", "-preset", "p5", "-tune", "hq",
+			"-rc", "vbr", "-cq", "24", "-b:v", "0", "-spatial-aq", "1", "-pix_fmt", "yuv420p")
 	case "libx265":
 		args = append(args, "-c:v", "libx265", "-preset", "fast", "-crf", "24", "-pix_fmt", "yuv420p")
 	default:

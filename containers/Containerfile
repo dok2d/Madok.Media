@@ -25,24 +25,26 @@ COPY web/ ./
 RUN npm run build
 
 # ── Stage 3: runtime ───────────────────────────────────────────────
-FROM alpine:3.20.3
+# Debian (glibc), НЕ Alpine (musl): библиотеки драйвера NVIDIA
+# (libnvidia-encode) собраны под glibc и в musl-контейнере не загрузятся —
+# GPU-кодирование (NVENC) на Alpine невозможно в принципе. Debian'овский
+# ffmpeg собран с h264_nvenc/hevc_nvenc из коробки; сами драйверные
+# библиотеки в образ не кладут — их инжектит nvidia-container-toolkit (CDI)
+# при пробросе GPU (см. compose.gpu.yml). Без GPU всё работает как раньше.
+FROM debian:bookworm-slim
 
 # Runtime needs ffmpeg/ffprobe (scanner metadata, HLS, subtitles, thumbnails) and
 # aubio for BPM: a track is decoded with ffmpeg to WAV, then `aubiotrack` prints
-# beat timestamps and the server derives BPM from them. The alpine `aubio`
-# package (community) ships aubiotrack (the unified `aubio` command is NOT
-# packaged, hence aubiotrack). Tag-write is pure-Go, so taglib is NOT required.
-#
-# If a future Alpine drops the aubio package, build it from source pinned to a
-# known version instead, e.g.:
-#   RUN apk add --no-cache --virtual .build git build-base python3 \
-#       && git clone --depth 1 --branch 0.4.9 https://github.com/aubio/aubio /tmp/aubio \
-#       && make -C /tmp/aubio && make -C /tmp/aubio install && apk del .build
-# postgresql16-client: pg_dump for on-demand backups from the admin UI.
-RUN apk add --no-cache ffmpeg aubio postgresql16-client && rm -rf /var/cache/apk/*
+# beat timestamps and the server derives BPM from them (aubio-tools ships
+# aubiotrack). Tag-write is pure-Go, so taglib is NOT required.
+# postgresql-client: pg_dump for on-demand backups from the admin UI.
+# wget: HEALTHCHECK (в debian-slim его нет из коробки).
+RUN apt-get update && \
+    apt-get install -y --no-install-recommends ffmpeg aubio-tools postgresql-client wget && \
+    rm -rf /var/lib/apt/lists/*
 
-RUN addgroup -g 1000 appuser && \
-    adduser -u 1000 -G appuser -s /bin/sh -D appuser
+RUN groupadd -g 1000 appuser && \
+    useradd -u 1000 -g appuser -s /bin/sh -m appuser
 
 WORKDIR /app
 COPY --from=gobuilder /madok-media /usr/local/bin/madok-media

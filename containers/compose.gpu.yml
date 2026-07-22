@@ -1,0 +1,20 @@
+# Оверлей: проброс NVIDIA GPU в контейнер медиасервера — включает
+# NVENC-кодирование в оффлайн-конвертации для телефона (offline-jobs).
+#
+# Подключать ВТОРЫМ файлом:
+#   podman-compose -f compose.yml -f compose.gpu.yml up -d
+#
+# Требования на хосте (однократно):
+#   1) драйвер NVIDIA работает: nvidia-smi
+#   2) пакет nvidia-container-toolkit установлен
+#   3) сгенерирована CDI-спека (после каждого обновления драйвера):
+#        nvidia-ctk cdi generate --output=/etc/cdi/nvidia.yaml
+#
+# Драйверные библиотеки (libnvidia-encode под конкретную версию драйвера)
+# в образ НЕ кладутся — их инжектит CDI-хук при старте контейнера. Сам образ
+# (debian + ffmpeg с h264_nvenc/hevc_nvenc) самодостаточен; без этого оверлея
+# конвертация просто идёт на CPU.
+services:
+  app:
+    devices:
+      - nvidia.com/gpu=all

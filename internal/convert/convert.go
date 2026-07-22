@@ -369,6 +369,9 @@ type Store struct {
 	ojCh        chan string
 	encListOnce sync.Once
 	encList     string
+	// NVENC недавно падал (нет GPU в контейнере / VRAM занята LLM) —
+	// до этого срока не пробуем снова (UnixNano).
+	nvencFailUntil int64
 }
 
 func NewStore(pool *pgxpool.Pool, log *slog.Logger, roots []string) *Store {
