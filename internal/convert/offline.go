@@ -37,6 +37,9 @@ type offlineJob struct {
 	Progress float64 `json:"progress"`
 	Error    string  `json:"error,omitempty"`
 	OutBytes int64   `json:"out_bytes,omitempty"`
+	// Original: перекодирование не понадобилось — отдаётся исходный файл
+	// медиатеки (удалять его при уборке задания НЕЛЬЗЯ).
+	Original bool `json:"original,omitempty"`
 
 	outPath string
 	created time.Time
@@ -179,7 +182,9 @@ func (s *Store) handleOfflineFile(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusConflict, "not_ready", "конвертация не завершена")
 		return
 	}
-	w.Header().Set("Content-Type", "video/x-matroska")
+	if !j.Original {
+		w.Header().Set("Content-Type", "video/x-matroska")
+	} // оригинал: тип по расширению файла определит ServeFile
 	http.ServeFile(w, r, j.outPath)
 }
 
@@ -193,10 +198,11 @@ func (s *Store) handleOfflineDelete(w http.ResponseWriter, r *http.Request) {
 		j.cancel()
 	}
 	out := j.outPath
+	keep := j.Original // оригинал медиатеки не трогаем!
 	delete(s.ojobs, j.ID)
 	delete(s.ojParams, j.ID)
 	s.ojMu.Unlock()
-	if out != "" {
+	if out != "" && !keep {
 		_ = os.Remove(out)
 	}
 	writeJSON(w, http.StatusOK, map[string]string{"status": "deleted"})
@@ -261,6 +267,34 @@ func (s *Store) runOffline(ctx context.Context, job *offlineJob, p offlineParams
 	if err != nil {
 		return err
 	}
+	// Перекодировать имеет смысл, только если видео ЗАМЕТНО крупнее экрана
+	// (короткая сторона ≥ 1.3× экранной): почти совпадающие размеры — CRF
+	// жуёт уже сжатое часами ради ничего. Тогда отдаём оригинал как есть.
+	if p.Req.MaxHeight > 0 {
+		attached := map[string]bool{"mjpeg": true, "png": true, "bmp": true, "gif": true}
+		short := 0
+		for _, st := range probe.Streams {
+			if st.Type == "video" && !attached[st.Codec] && st.Width > 0 && st.Height > 0 {
+				short = st.Height
+				if st.Width < st.Height { // вертикальное видео
+					short = st.Width
+				}
+				break
+			}
+		}
+		if short > 0 && short*10 < p.Req.MaxHeight*13 {
+			s.ojMu.Lock()
+			job.outPath = p.Src
+			job.Original = true
+			job.OutBytes = probe.SizeBytes
+			job.Progress = 1
+			s.ojMu.Unlock()
+			s.log.Info("offline convert: без перекодирования — разрешение близко к экрану",
+				"job", job.ID, "video_short", short, "screen_short", p.Req.MaxHeight)
+			return nil
+		}
+	}
+
 	dst := filepath.Join(offlineDir(), job.ID+".mkv")
 	encoder := s.pickOfflineEncoder(p.Req.HEVC)
 	err = s.runOfflineFfmpeg(ctx, job, probe, p, dst, encoder)
@@ -360,7 +394,7 @@ func (s *Store) offlineJanitor() {
 		s.ojMu.Lock()
 		for id, j := range s.ojobs {
 			if time.Since(j.created) > offlineTTL && j.Status != "running" {
-				if j.outPath != "" {
+				if j.outPath != "" && !j.Original { // оригинал медиатеки не трогаем
 					_ = os.Remove(j.outPath)
 				}
 				delete(s.ojobs, id)
