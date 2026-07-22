@@ -443,8 +443,11 @@ func selectOfflineAudio(probe *ProbeResult, langs []string) []int {
 func BuildOfflineArgs(src, dst string, probe *ProbeResult, maxHeight int, encoder string, langs []string) []string {
 	args := []string{"-y", "-i", src, "-map", "0:v:0"}
 	if maxHeight > 0 {
-		// только даунскейл (min), ширина по аспекту и чётная
-		args = append(args, "-vf", fmt.Sprintf("scale=-2:min(ih\\,%d)", maxHeight))
+		// Только даунскейл (min): экран ≥ видео → размеры не меняются,
+		// апскейла не бывает. Высота принудительно чётная (yuv420p падает
+		// на нечётной, а min(ih,…) может вернуть исходную нечётную);
+		// ширина -2 — по аспекту и тоже чётная.
+		args = append(args, "-vf", fmt.Sprintf("scale=-2:2*trunc(min(ih\\,%d)/2)", maxHeight))
 	}
 	switch encoder {
 	// NVENC чуть щедрее по CQ-качеству: аппаратный кодер при равном
