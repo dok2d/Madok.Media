@@ -2,15 +2,18 @@
 # ≥1.23: требование go.mod (gen2brain/webp). Официальные golang-образы ставят
 # GOTOOLCHAIN=local, так что образ старее go.mod валит сборку, а не докачивает
 # тулчейн.
-FROM golang:1.23.4-alpine3.20 AS gobuilder
-
-RUN apk add --no-cache git
+#
+# ВАЖНО: builder обязан быть на той же libc, что runtime (оба glibc/Debian).
+# Бинарь НЕ статический даже при CGO_ENABLED=0: purego (зависимость
+# gen2brain/webp) добавляет динамическую линковку libc/libdl. Alpine-builder
+# даёт musl-загрузчик, которого в Debian-runtime нет → контейнер падает с
+# «exec …: no such file or directory».
+FROM golang:1.23.4-bookworm AS gobuilder
 
 WORKDIR /build
 COPY go.mod go.sum ./
 RUN go mod download
 COPY . .
-# Pure-Go build (no cgo) → static binary that runs on alpine.
 RUN CGO_ENABLED=0 go build -o /madok-media ./cmd/server
 
 # ── Stage 2: frontend builder ──────────────────────────────────────
