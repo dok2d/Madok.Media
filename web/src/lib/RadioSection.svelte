@@ -14,9 +14,28 @@
   let name = '';
   let url = '';
   let error = '';
+  let filter = '';
 
   $: isAdmin = $user?.role === 'admin';
   $: nowUrl = $player.radio?.url ?? '';
+  $: shown = filter.trim()
+    ? stations.filter((s) => s.name.toLowerCase().includes(filter.trim().toLowerCase()))
+    : stations;
+
+  // Стабильный «фирменный» градиент станции из её имени: у станций нет
+  // логотипов, а одинаковые серые плитки неразличимы боковым зрением.
+  function hue(s: string): number {
+    let h = 0;
+    for (let i = 0; i < s.length; i++) h = (h * 31 + s.charCodeAt(i)) % 360;
+    return h;
+  }
+  function host(u: string): string {
+    try {
+      return new URL(u).hostname.replace(/^www\./, '');
+    } catch {
+      return '';
+    }
+  }
 
   async function load() {
     try {
@@ -82,6 +101,9 @@
 <section class="section">
   <div class="head">
     <h2>Радио</h2>
+    {#if stations.length > 8}
+      <input class="filter" placeholder="Найти станцию…" bind:value={filter} />
+    {/if}
     {#if isAdmin}
       <button class="link" on:click={() => (adding = !adding)}>{adding ? 'Отмена' : '+ Добавить станцию'}</button>
     {/if}
@@ -96,27 +118,41 @@
     {#if error}<p class="err">{error}</p>{/if}
   {/if}
 
-  {#if stations.length}
+  {#if shown.length}
     <div class="grid">
-      {#each stations as st (st.id)}
-        <div class="station" class:playing={nowUrl === st.stream_url}>
-          <button class="play" on:click={() => engine.playRadio(st.id, st.name, st.stream_url)}>
-            <span class="ico"><Icon name={nowUrl === st.stream_url ? 'play' : 'radio'} size={16} /></span>
-            <span class="nm">{st.name}</span>
+      {#each shown as st (st.id)}
+        {@const playing = nowUrl === st.stream_url}
+        <div class="card" class:playing>
+          <button class="body" on:click={() => engine.playRadio(st.id, st.name, st.stream_url)}>
+            <span class="logo" style="--h: {hue(st.name)}">
+              {#if playing}
+                <span class="eq"><i /><i /><i /></span>
+              {:else}
+                {st.name.trim().charAt(0).toUpperCase()}
+              {/if}
+            </span>
+            <span class="meta">
+              <span class="nm">{st.name}</span>
+              <span class="sub">{playing ? 'В эфире' : host(st.stream_url)}</span>
+            </span>
           </button>
-          <button
-            class="del star"
-            class:on={st.favorite}
-            title={st.favorite ? 'Убрать из избранного' : 'В избранное'}
-            on:click={() => toggleFavorite(st)}><Icon name="star" size={15} /></button
-          >
-          {#if isAdmin}
-            <button class="del" title="Редактировать" on:click={() => (editing = st)}><Icon name="edit" size={15} /></button>
-            <button class="del" title="Удалить" on:click={() => remove(st)}><Icon name="trash" size={15} /></button>
-          {/if}
+          <span class="actions">
+            <button
+              class="act star"
+              class:on={st.favorite}
+              title={st.favorite ? 'Убрать из избранного' : 'В избранное'}
+              on:click={() => toggleFavorite(st)}><Icon name="star" size={15} /></button
+            >
+            {#if isAdmin}
+              <button class="act" title="Редактировать" on:click={() => (editing = st)}><Icon name="edit" size={14} /></button>
+              <button class="act danger" title="Удалить" on:click={() => remove(st)}><Icon name="trash" size={14} /></button>
+            {/if}
+          </span>
         </div>
       {/each}
     </div>
+  {:else if stations.length}
+    <p class="muted">Ничего не найдено.</p>
   {:else}
     <p class="muted">Станций пока нет.</p>
   {/if}
@@ -142,16 +178,23 @@
     display: flex;
     align-items: center;
     gap: 1rem;
-    margin: 0 0 0.6rem;
+    margin: 0 0 0.7rem;
   }
   .head h2 {
     margin: 0;
+  }
+  .filter {
+    flex: 0 1 220px;
+    min-width: 120px;
+    padding: 0.35rem 0.65rem;
+    border-radius: var(--radius-m, 8px);
   }
   .link {
     border: none;
     background: none;
     color: var(--accent);
     cursor: pointer;
+    margin-left: auto;
   }
   .addform {
     display: flex;
@@ -165,24 +208,33 @@
   }
   .grid {
     display: grid;
-    grid-template-columns: repeat(auto-fill, minmax(200px, 1fr));
-    gap: 0.6rem;
+    grid-template-columns: repeat(auto-fill, minmax(230px, 1fr));
+    gap: 0.7rem;
   }
-  .station {
+  .card {
+    position: relative;
     display: flex;
     align-items: center;
     background: var(--bg-secondary);
-    border-radius: 8px;
+    border-radius: var(--radius-l, 12px);
+    box-shadow: var(--shadow-1, 0 1px 3px rgba(0, 0, 0, 0.2));
+    transition:
+      transform 0.12s ease,
+      box-shadow 0.12s ease;
     overflow: hidden;
   }
-  .station.playing {
+  .card:hover {
+    transform: translateY(-1px);
+    box-shadow: var(--shadow-2, 0 4px 10px rgba(0, 0, 0, 0.25));
+  }
+  .card.playing {
     outline: 2px solid var(--accent);
   }
-  .play {
+  .body {
     flex: 1;
     display: flex;
     align-items: center;
-    gap: 0.5rem;
+    gap: 0.7rem;
     padding: 0.6rem 0.7rem;
     background: none;
     border: none;
@@ -191,19 +243,95 @@
     text-align: left;
     min-width: 0;
   }
+  .logo {
+    flex: none;
+    width: 42px;
+    height: 42px;
+    border-radius: 50%;
+    display: grid;
+    place-items: center;
+    font-weight: 700;
+    font-size: 1.1rem;
+    color: #fff;
+    background: linear-gradient(135deg, hsl(var(--h), 62%, 46%), hsl(calc(var(--h) + 45), 62%, 34%));
+  }
+  .meta {
+    display: flex;
+    flex-direction: column;
+    min-width: 0;
+    gap: 0.1rem;
+  }
   .nm {
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
+    font-weight: 600;
   }
-  .del {
+  .sub {
+    font-size: 0.75rem;
+    color: var(--text-secondary);
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .playing .sub {
+    color: var(--accent);
+  }
+  /* Эквалайзер играющей станции */
+  .eq {
+    display: flex;
+    align-items: flex-end;
+    gap: 3px;
+    height: 18px;
+  }
+  .eq i {
+    width: 4px;
+    border-radius: 2px;
+    background: #fff;
+    animation: eq 0.9s ease-in-out infinite;
+  }
+  .eq i:nth-child(1) {
+    animation-delay: 0s;
+  }
+  .eq i:nth-child(2) {
+    animation-delay: 0.25s;
+  }
+  .eq i:nth-child(3) {
+    animation-delay: 0.5s;
+  }
+  @keyframes eq {
+    0%,
+    100% {
+      height: 5px;
+    }
+    50% {
+      height: 17px;
+    }
+  }
+  @media (prefers-reduced-motion: reduce) {
+    .eq i {
+      animation: none;
+      height: 11px;
+    }
+  }
+  .actions {
+    display: flex;
+    align-items: center;
+    padding-right: 0.3rem;
+  }
+  .act {
     border: none;
     background: none;
     color: var(--text-secondary);
     cursor: pointer;
-    padding: 0.6rem;
+    padding: 0.45rem 0.35rem;
+    border-radius: var(--radius-s, 6px);
   }
-  .del:hover {
+  .act:hover {
+    color: var(--text-primary);
+    background: var(--overlay, rgba(255, 255, 255, 0.06));
+  }
+  .act.danger:hover {
     color: var(--danger);
   }
   .star.on {
