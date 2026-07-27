@@ -41,7 +41,7 @@ func NewStore(pool *pgxpool.Pool, log *slog.Logger, auth Authenticator, secret, 
 		log:      log,
 		auth:     auth,
 		secret:   secret,
-		tokenTTL: 4 * time.Hour, // cover long media; session fallback renews access
+		tokenTTL: 12 * time.Hour, // ТВ/Chromecast не имеют сессии: длинный фильм с паузами должен дожить до конца
 		hls:      NewHLSManager(hlsDir, log, hlsIdle),
 		thumbs:   NewThumbStore(thumbDir),
 	}
@@ -61,6 +61,9 @@ func (s *Store) Shutdown() { s.hls.shutdown() }
 func (s *Store) Routes(r chi.Router) {
 	r.Get("/api/v1/audio/play-url/{id}", s.audioPlayURL)
 	r.Get("/api/v1/audio/stream/{token}", s.audioStream)
+	// Вариант с именем файла: часть DLNA-рендереров определяет контейнер по
+	// расширению в URL; {name} игнорируется, id берётся из токена.
+	r.Get("/api/v1/audio/stream/{token}/{name}", s.audioStream)
 
 	r.Get("/api/v1/audio/download/{id}", s.audioDownload)
 	r.Get("/api/v1/video/download/{media_type}/{id}", s.videoDownload)
@@ -68,6 +71,7 @@ func (s *Store) Routes(r chi.Router) {
 
 	r.Get("/api/v1/video/play-url/{media_type}/{id}", s.videoPlayURL)
 	r.Get("/api/v1/video/raw/{token}", s.videoRaw)
+	r.Get("/api/v1/video/raw/{token}/{name}", s.videoRaw)
 	r.Get("/api/v1/video/hls/{token}/index.m3u8", s.hlsIndex)
 	r.Get("/api/v1/video/hls/{token}/{variant}/{segment}", s.hlsSegment)
 	r.Delete("/api/v1/video/hls/{token}", s.hlsDelete)
@@ -109,6 +113,9 @@ func init() {
 		".mp3": "audio/mpeg", ".flac": "audio/flac", ".m4a": "audio/mp4",
 		".aac": "audio/aac", ".ogg": "audio/ogg", ".opus": "audio/opus",
 		".wav": "audio/wav", ".wma": "audio/x-ms-wma",
+		".m2ts": "video/mp2t", ".mpg": "video/mpeg", ".mpeg": "video/mpeg",
+		".3gp": "video/3gpp", ".flv": "video/x-flv", ".ogv": "video/ogg",
+		".mka": "audio/x-matroska", ".oga": "audio/ogg",
 	} {
 		_ = mime.AddExtensionType(ext, ct)
 	}
@@ -124,8 +131,16 @@ func (s *Store) audioPlayURL(w http.ResponseWriter, r *http.Request) {
 	id := chi.URLParam(r, "id")
 	exp := time.Now().Add(s.tokenTTL)
 	tok := signToken(s.secret, "audio", id, exp)
+	// mime файла — клиенту для DLNA-метаданных (обязан совпасть с Content-Type).
+	ct := "audio/mpeg"
+	if path, err := s.trackPath(r.Context(), id); err == nil {
+		if m := mime.TypeByExtension(filepath.Ext(path)); m != "" {
+			ct = m
+		}
+	}
 	writeJSON(w, http.StatusOK, map[string]interface{}{
 		"url":        "/api/v1/audio/stream/" + tok,
+		"mime":       ct,
 		"expires_at": exp.UTC().Format(time.RFC3339),
 	})
 }
@@ -355,5 +370,12 @@ func serveFile(w http.ResponseWriter, r *http.Request, path string) {
 	}
 	w.Header().Set("Accept-Ranges", "bytes")
 	w.Header().Set("Cache-Control", "private, no-cache")
+	// DLNA-рендереры выясняют формат ДО скачивания: без этих заголовков многие
+	// ТВ отвечают «формат потока не поддерживается».
+	w.Header().Set("transferMode.dlna.org", "Streaming")
+	if r.Header.Get("getcontentFeatures.dlna.org") == "1" {
+		w.Header().Set("contentFeatures.dlna.org",
+			"DLNA.ORG_OP=01;DLNA.ORG_CI=0;DLNA.ORG_FLAGS=01700000000000000000000000000000")
+	}
 	http.ServeContent(w, r, filepath.Base(path), info.ModTime(), f)
 }

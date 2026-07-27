@@ -114,6 +114,9 @@ func main() {
 	// ── Router & global middleware ─────────────────────────────────
 	router := chi.NewRouter()
 	router.Use(chixmw.RequestID)
+	// HEAD → GET: ТВ и DLNA-рендереры проверяют медиа-URL HEAD-запросом до
+	// скачивания; без этого chi отвечал 405 и ТВ считал формат неподдерживаемым.
+	router.Use(chixmw.GetHead)
 	// Trust X-Forwarded-For only from configured proxies (not chi's RealIP, which
 	// trusts it unconditionally and lets clients spoof their IP past rate limits).
 	router.Use(ratemw.TrustedRealIP(cfg.TLSTrustedProxies))
