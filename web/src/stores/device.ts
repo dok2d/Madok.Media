@@ -14,7 +14,8 @@ export type Device = 'mobile' | 'tv' | 'desktop';
 // ТВ-браузеры почти никогда не отдают 1920 CSS-пикселей (DPR 1.5-2 →
 // innerWidth ~960-1280), поэтому эвристика «широкий экран» на реальных
 // Google TV/Android TV не срабатывала — детектим ещё и по User-Agent.
-const TV_UA = /\b(smart-?tv|googletv|google tv|android tv|bravia|aft[a-z]{1,3}|crkey|tizen|web0s|webos|hbbtv|viera|netcast|roku|mibox|shield)\b/i;
+const TV_UA =
+  /\b(smart-?tv|googletv|google tv|android tv|bravia|aft[a-z]{1,3}|crkey|tizen|web0s|webos|hbbtv|viera|netcast|roku|mibox|shield|vewd|presto|opera tv|netrange|nettv|philipstv|vidaa|whaletv|foxxum|espial|aquosbrowser)\b|\bOMI\//i;
 
 function detect(): Device {
   if (typeof window === 'undefined') return 'desktop';

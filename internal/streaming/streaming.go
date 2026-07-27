@@ -98,6 +98,22 @@ func (s *Store) resolveID(r *http.Request, kind, param string) (string, bool) {
 	return "", false
 }
 
+// В debian-slim нет /etc/mime.types, а встроенная таблица Go не знает
+// медиа-расширений: mkv/flac отдавались как octet-stream, и DLNA-рендереры
+// отказывались играть поток. Регистрируем сами.
+func init() {
+	for ext, ct := range map[string]string{
+		".mkv": "video/x-matroska", ".mp4": "video/mp4", ".m4v": "video/mp4",
+		".webm": "video/webm", ".avi": "video/x-msvideo", ".mov": "video/quicktime",
+		".ts": "video/mp2t", ".wmv": "video/x-ms-wmv",
+		".mp3": "audio/mpeg", ".flac": "audio/flac", ".m4a": "audio/mp4",
+		".aac": "audio/aac", ".ogg": "audio/ogg", ".opus": "audio/opus",
+		".wav": "audio/wav", ".wma": "audio/x-ms-wma",
+	} {
+		_ = mime.AddExtensionType(ext, ct)
+	}
+}
+
 // ── play-url ───────────────────────────────────────────────────────
 
 func (s *Store) audioPlayURL(w http.ResponseWriter, r *http.Request) {
@@ -125,7 +141,11 @@ func (s *Store) videoPlayURL(w http.ResponseWriter, r *http.Request) {
 	tok := signToken(s.secret, "video", id, exp)
 	// Build the scrubbing sprite in the background, in parallel with playback, so
 	// the timeline preview is ready by the time the user hovers.
+	ct := "video/mp4"
 	if path, dur, err := s.videoPathAndDuration(r.Context(), mtype, id); err == nil {
+		if m := mime.TypeByExtension(filepath.Ext(path)); m != "" {
+			ct = m
+		}
 		s.thumbs.StartDetached(mtype, id, path, dur, func(gerr error) {
 			s.log.Warn("sprite pre-generation failed", "id", id, "error", gerr)
 		})
@@ -133,6 +153,7 @@ func (s *Store) videoPlayURL(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]interface{}{
 		"raw_url":    "/api/v1/video/raw/" + tok,
 		"hls_url":    "/api/v1/video/hls/" + tok + "/index.m3u8",
+		"mime":       ct,
 		"expires_at": exp.UTC().Format(time.RFC3339),
 	})
 }

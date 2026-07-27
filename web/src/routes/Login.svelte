@@ -11,8 +11,12 @@
   // Android-клиентам — кнопка нативного приложения (если APK выложен).
   let apkAvailable = false;
   import { onMount as __apkOm } from 'svelte';
+  import { get } from 'svelte/store';
+  import { device } from '../stores/device';
   __apkOm(() => {
-    if (!/android/i.test(navigator.userAgent)) return;
+    // Android-клиенты и ТВ: у многих Android TV штатный браузер (Vewd)
+    // не содержит "Android" в UA — ориентируемся на детектор устройства.
+    if (!/android/i.test(navigator.userAgent) && get(device) !== 'tv') return;
     void fetch('/app/madok-media.apk', { method: 'HEAD' })
       .then((r) => (apkAvailable = r.ok))
       .catch(() => {});

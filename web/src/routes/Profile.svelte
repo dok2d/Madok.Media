@@ -4,11 +4,15 @@
   import { onMount } from 'svelte';
   import { user, logout, bootstrap, avatarVersion } from '../stores/auth';
   import { onMount as __apkOm } from 'svelte';
+  import { get } from 'svelte/store';
+  import { device } from '../stores/device';
 
   // Кнопка APK: только Android-клиентам и только если файл выложен на сервер.
   let apkAvailable = false;
   __apkOm(() => {
-    if (!/android/i.test(navigator.userAgent)) return;
+    // Android-клиенты и ТВ: у многих Android TV штатный браузер (Vewd)
+    // не содержит "Android" в UA — ориентируемся на детектор устройства.
+    if (!/android/i.test(navigator.userAgent) && get(device) !== 'tv') return;
     void fetch('/app/madok-media.apk', { method: 'HEAD' })
       .then((r) => (apkAvailable = r.ok))
       .catch(() => {});
