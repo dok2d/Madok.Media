@@ -56,9 +56,11 @@ func hlsFFmpegSeg(ctx context.Context, srcPath, dir, baseURL string, audio, star
 		args = append(args, "-ss", strconv.Itoa(start))
 	}
 	args = append(args, "-i", srcPath)
-	if audio >= 0 {
-		args = append(args, "-map", "0:v:0", "-map", fmt.Sprintf("0:%d", audio))
-	}
+	// Мапим видео + ВСЕ аудиодорожки (раньше — только одну, и в плеере была
+	// доступна лишь первая). Все аудио перекодируются в AAC; ТВ выбирает
+	// нужную стандартным селектором дорожек. Субтитры оставляем клиенту
+	// (внешние VTT через /video/subtitles), в HLS не вшиваем.
+	args = append(args, "-map", "0:v:0", "-map", "0:a")
 	args = append(args, "-c:v", "copy", "-c:a", "aac")
 	if vod && startSeg > 0 {
 		args = append(args,
