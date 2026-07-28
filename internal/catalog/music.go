@@ -52,6 +52,18 @@ func (s *Store) listArtists(w http.ResponseWriter, r *http.Request) {
 	where += catalogArtistFilter
 
 	total, err := s.countTotal(r, "SELECT count(*) FROM artists "+where, args...)
+	// Личная популярность: прослушивания ЭТОГО пользователя. Аргумент
+	// добавляется после countTotal — счётчику он не нужен.
+	popJoin := ""
+	if r.URL.Query().Get("sort") == "popular" {
+		args = append(args, userID(r))
+		popJoin = fmt.Sprintf(` LEFT JOIN (
+			SELECT t.artist_id AS aid, count(*) AS plays
+			FROM listening_events le JOIN tracks t ON t.id = le.track_id
+			WHERE le.user_id = $%d GROUP BY t.artist_id) pc ON pc.aid = artists.id`, len(args))
+		p.sortBy = "COALESCE(pc.plays, 0) DESC, sort_name"
+		p.order = "ASC"
+	}
 	if err != nil {
 		writeErr(w, http.StatusInternalServerError, "db_error", err.Error())
 		return
@@ -83,8 +95,8 @@ func (s *Store) listArtists(w http.ResponseWriter, r *http.Request) {
 				(SELECT t.album_id FROM track_artists ta JOIN tracks t ON t.id = ta.track_id
 				 WHERE ta.artist_id = artists.id AND t.album_id IS NOT NULL AND t.deleted_at IS NULL AND t.section_id IS NULL LIMIT 1)
 			)
-		FROM artists %s
-		ORDER BY %s %s NULLS LAST LIMIT $%d OFFSET $%d`, where, p.sortBy, p.order, len(args)-1, len(args))
+		FROM artists%s %s
+		ORDER BY %s %s NULLS LAST LIMIT $%d OFFSET $%d`, popJoin, where, p.sortBy, p.order, len(args)-1, len(args))
 	rows, err := s.pool.Query(ctx, q, args...)
 	if err != nil {
 		writeErr(w, http.StatusInternalServerError, "db_error", err.Error())
@@ -395,13 +407,22 @@ func (s *Store) listAlbums(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	popJoin, orderExpr := "", fmt.Sprintf("al.%s %s", strings.TrimPrefix(p.sortBy, "al."), p.order)
+	if q.Get("sort") == "popular" {
+		args = append(args, userID(r))
+		popJoin = fmt.Sprintf(` LEFT JOIN (
+			SELECT t.album_id AS alid, count(*) AS plays
+			FROM listening_events le JOIN tracks t ON t.id = le.track_id
+			WHERE le.user_id = $%d GROUP BY t.album_id) pc ON pc.alid = al.id`, len(args))
+		orderExpr = "COALESCE(pc.plays, 0) DESC, al.title ASC"
+	}
 	args = append(args, p.limit, p.offset)
 	sql := fmt.Sprintf(`
 		SELECT al.id, al.title, al.artist_id, ar.name, al.year, al.genre_id, al.cover_path, al.description, al.created_at,
 			(SELECT COALESCE(json_agg(json_build_object('id', ar3.id, 'name', ar3.name) ORDER BY aa.position), '[]') FROM album_artists aa JOIN artists ar3 ON ar3.id = aa.artist_id WHERE aa.album_id = al.id)
-		FROM albums al LEFT JOIN artists ar ON ar.id = al.artist_id
-		%s ORDER BY al.%s %s NULLS LAST LIMIT $%d OFFSET $%d`,
-		where, strings.TrimPrefix(p.sortBy, "al."), p.order, len(args)-1, len(args))
+		FROM albums al LEFT JOIN artists ar ON ar.id = al.artist_id%s
+		%s ORDER BY %s NULLS LAST LIMIT $%d OFFSET $%d`,
+		popJoin, where, orderExpr, len(args)-1, len(args))
 	rows, err := s.pool.Query(ctx, sql, args...)
 	if err != nil {
 		writeErr(w, http.StatusInternalServerError, "db_error", err.Error())
@@ -552,9 +573,18 @@ func (s *Store) listTracks(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	popJoin := ""
+	if q.Get("sort") == "popular" {
+		args = append(args, userID(r))
+		popJoin = fmt.Sprintf(` LEFT JOIN (
+			SELECT le.track_id AS tid, count(*) AS plays
+			FROM listening_events le WHERE le.user_id = $%d GROUP BY le.track_id) pc ON pc.tid = t.id`, len(args))
+		p.sortBy = "COALESCE(pc.plays, 0) DESC, t.title"
+		p.order = "ASC"
+	}
 	args = append(args, p.limit, p.offset)
-	sql := fmt.Sprintf("%s %s ORDER BY %s %s NULLS LAST LIMIT $%d OFFSET $%d",
-		trackSelect, where, p.sortBy, p.order, len(args)-1, len(args))
+	sql := fmt.Sprintf("%s%s %s ORDER BY %s %s NULLS LAST LIMIT $%d OFFSET $%d",
+		trackSelect, popJoin, where, p.sortBy, p.order, len(args)-1, len(args))
 	rows, err := s.pool.Query(ctx, sql, args...)
 	if err != nil {
 		writeErr(w, http.StatusInternalServerError, "db_error", err.Error())
