@@ -119,7 +119,7 @@
   {/if}
 
   {#if shown.length}
-    <div class="grid">
+    <div class="list">
       {#each shown as st (st.id)}
         {@const playing = nowUrl === st.stream_url}
         <div class="card" class:playing>
@@ -206,10 +206,10 @@
     flex: 1;
     min-width: 160px;
   }
-  .grid {
-    display: grid;
-    grid-template-columns: repeat(auto-fill, minmax(230px, 1fr));
-    gap: 0.7rem;
+  .list {
+    display: flex;
+    flex-direction: column;
+    gap: 0.45rem;
   }
   .card {
     position: relative;
@@ -227,8 +227,31 @@
     transform: translateY(-1px);
     box-shadow: var(--shadow-2, 0 4px 10px rgba(0, 0, 0, 0.25));
   }
+  /* Играющая станция — заметно крупнее остальных. */
   .card.playing {
     outline: 2px solid var(--accent);
+    box-shadow: var(--shadow-2, 0 4px 10px rgba(0, 0, 0, 0.25));
+  }
+  .card.playing .body {
+    padding: 0.95rem 1rem;
+    gap: 0.9rem;
+  }
+  .card.playing .logo {
+    width: 58px;
+    height: 58px;
+    font-size: 1.4rem;
+  }
+  .card.playing .nm {
+    font-size: 1.15rem;
+  }
+  .card.playing .sub {
+    font-size: 0.85rem;
+  }
+  .card.playing .eq {
+    height: 24px;
+  }
+  .card.playing .eq i {
+    width: 5px;
   }
   .body {
     flex: 1;
@@ -262,17 +285,15 @@
     gap: 0.1rem;
   }
   .nm {
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
+    /* Строка на всю ширину — имя не обрезаем, длинное переносится. */
+    white-space: normal;
+    overflow-wrap: anywhere;
     font-weight: 600;
   }
   .sub {
     font-size: 0.75rem;
     color: var(--text-secondary);
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
+    overflow-wrap: anywhere;
   }
   .playing .sub {
     color: var(--accent);
