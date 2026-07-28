@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"strconv"
+	"strings"
 	"sync"
 	"time"
 
@@ -17,9 +18,10 @@ import (
 )
 
 var (
-	segmentName = regexp.MustCompile(`^seg\d+\.ts$`)
-	variantName = regexp.MustCompile(`^a-?\d+-t\d+$`)
+	segmentName = regexp.MustCompile(`^seg(\d+)\.ts$`)
+	variantName = regexp.MustCompile(`^a-?\d+-(?:t\d+|vod)$`)
 	segmentRef  = regexp.MustCompile(`seg\d+\.ts`)
+	vodVariant  = regexp.MustCompile(`^a(-?\d+)-vod$`)
 )
 
 type hlsSession struct {
@@ -28,13 +30,28 @@ type hlsSession struct {
 	cancel     context.CancelFunc
 	done       chan struct{} // closed once the ffmpeg process has exited
 	lastAccess time.Time
+	firstSeg   int // vod: с какого глобального сегмента запущен ffmpeg
 }
+
+// hlsSegSec — номинальная длительность сегмента (синтетический VOD-плейлист
+// и выравнивание -ss при перезапуске обязаны использовать одно значение).
+const hlsSegSec = 6
 
 // hlsFFmpeg starts the HLS packager for srcPath into dir, mapping the chosen
 // audio stream (audio<0 → ffmpeg's default selection) and seeking to start sec.
 // baseURL prefixes segment references in the playlist (the variant subpath).
 func hlsFFmpeg(ctx context.Context, srcPath, dir, baseURL string, audio, start int) *exec.Cmd {
+	return hlsFFmpegSeg(ctx, srcPath, dir, baseURL, audio, start, 0, false)
+}
+
+// hlsFFmpegSeg: vod=true — запуск с ГЛОБАЛЬНОГО сегмента startSeg: нумерация
+// файлов и PTS продолжают общий таймлайн фильма, чтобы плеер с полным
+// VOD-плейлистом мог сшивать куски от разных запусков ffmpeg.
+func hlsFFmpegSeg(ctx context.Context, srcPath, dir, baseURL string, audio, start, startSeg int, vod bool) *exec.Cmd {
 	args := []string{"-y"}
+	if vod {
+		start = startSeg * hlsSegSec
+	}
 	if start > 0 {
 		args = append(args, "-ss", strconv.Itoa(start))
 	}
@@ -42,13 +59,20 @@ func hlsFFmpeg(ctx context.Context, srcPath, dir, baseURL string, audio, start i
 	if audio >= 0 {
 		args = append(args, "-map", "0:v:0", "-map", fmt.Sprintf("0:%d", audio))
 	}
+	args = append(args, "-c:v", "copy", "-c:a", "aac")
+	if vod && startSeg > 0 {
+		args = append(args,
+			"-start_number", strconv.Itoa(startSeg),
+			"-output_ts_offset", strconv.Itoa(start))
+	}
 	args = append(args,
-		"-c:v", "copy", "-c:a", "aac",
-		"-f", "hls", "-hls_time", "6", "-hls_list_size", "0",
+		"-f", "hls", "-hls_time", strconv.Itoa(hlsSegSec), "-hls_list_size", "0",
 		// EVENT: players expose the whole packaged window as seekable (rewind
 		// without a re-package) and ffmpeg closes it with ENDLIST → clean VOD.
 		"-hls_playlist_type", "event",
-		"-hls_flags", "independent_segments",
+		// temp_file: сегмент появляется на диске атомарно (иначе long-poll
+		// vod-сегментов отдавал бы недописанный файл).
+		"-hls_flags", "independent_segments+temp_file",
 		"-hls_base_url", baseURL,
 		"-hls_segment_filename", filepath.Join(dir, "seg%d.ts"),
 		filepath.Join(dir, "index.m3u8"))
@@ -120,6 +144,67 @@ func (m *HLSManager) ensure(id, srcPath string, audio, start int) (string, error
 	m.mu.Unlock()
 
 	return dir, m.waitForPlaylist(dir, done)
+}
+
+// maxSegOnDisk возвращает наибольший индекс seg*.ts в dir (-1 — пусто).
+func maxSegOnDisk(dir string) int {
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		return -1
+	}
+	max := -1
+	for _, e := range entries {
+		m := segmentName.FindStringSubmatch(e.Name())
+		if m == nil {
+			continue
+		}
+		if n, err := strconv.Atoi(m[1]); err == nil && n > max {
+			max = n
+		}
+	}
+	return max
+}
+
+// ensureVod гарантирует ffmpeg, покрывающий глобальный сегмент seg: если
+// текущий запуск начат позже сегмента или далеко позади него — перезапуск с
+// -ss seg*6 в ТОТ ЖЕ каталог (уже готовые сегменты остаются и переиспользуются).
+func (m *HLSManager) ensureVod(id, srcPath string, audio, seg int) (string, <-chan struct{}, error) {
+	variant := fmt.Sprintf("a%d-vod", audio)
+	key := id + "/" + variant
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	dir := filepath.Join(m.baseDir, id, variant)
+	if sess, ok := m.sessions[key]; ok {
+		sess.lastAccess = time.Now()
+		head := maxSegOnDisk(dir)
+		alive := true
+		select {
+		case <-sess.done:
+			alive = false
+		default:
+		}
+		// Уже покрыт: сегмент готов, или живой ffmpeg скоро до него дойдёт.
+		if seg <= head || (alive && seg >= sess.firstSeg && seg <= head+4) {
+			return dir, sess.done, nil
+		}
+		stopSession(sess)
+		delete(m.sessions, key)
+	} else {
+		m.evictVariantsLocked(id)
+	}
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		return "", nil, fmt.Errorf("create hls dir: %w", err)
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	cmd := hlsFFmpegSeg(ctx, srcPath, dir, variant+"/", audio, 0, seg, true)
+	if err := cmd.Start(); err != nil {
+		cancel()
+		return "", nil, fmt.Errorf("start ffmpeg hls: %w", err)
+	}
+	done := make(chan struct{})
+	go func() { _ = cmd.Wait(); close(done) }()
+	m.sessions[key] = &hlsSession{id: id, dir: dir, cancel: cancel, done: done, lastAccess: time.Now(), firstSeg: seg}
+	return dir, done, nil
 }
 
 // evictVariantsLocked drops the least-recently-used variants of id down to the
@@ -280,6 +365,27 @@ func (s *Store) hlsIndex(w http.ResponseWriter, r *http.Request) {
 	}
 	audio := atoiDefault(r.URL.Query().Get("a"), -1)
 	start := atoiDefault(r.URL.Query().Get("t"), 0)
+
+	// ?vod=1 (Android/ТВ): полный таймлайн СРАЗУ — синтетический VOD-плейлист
+	// на всю известную длительность; сегменты дотранскодируются по запросу
+	// (hlsSegment перезапускает ffmpeg с нужного места). Раньше плеер видел
+	// только уже перекодированный кусок и «дорисовывал» таймлайн, а
+	// продолжение с середины фильма ждало транскод до этой точки.
+	if r.URL.Query().Get("vod") == "1" {
+		if dur := s.videoDuration(r.Context(), id); dur > 0 {
+			seg := start / hlsSegSec
+			if _, _, err := s.hls.ensureVod(id, path, audio, seg); err != nil {
+				writeErr(w, http.StatusInternalServerError, "hls_error", err.Error())
+				return
+			}
+			w.Header().Set("Content-Type", "application/vnd.apple.mpegurl")
+			w.Header().Set("Cache-Control", "no-cache")
+			_, _ = w.Write([]byte(buildVodPlaylist(audio, dur)))
+			return
+		}
+		// длительность неизвестна (probe не прошёл) — честный legacy-режим
+	}
+
 	dir, err := s.hls.ensure(id, path, audio, start)
 	if err != nil {
 		writeErr(w, http.StatusInternalServerError, "hls_error", err.Error())
@@ -288,6 +394,40 @@ func (s *Store) hlsIndex(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Type", "application/vnd.apple.mpegurl")
 	w.Header().Set("Cache-Control", "no-cache")
 	http.ServeFile(w, r, filepath.Join(dir, "index.m3u8"))
+}
+
+// videoDuration — длительность по метаданным каталога (0 — неизвестна).
+func (s *Store) videoDuration(ctx context.Context, id string) float64 {
+	_, kind, err := s.videoPath(ctx, id)
+	if err != nil {
+		return 0
+	}
+	_, dur, err := s.videoPathAndDuration(ctx, kind, id)
+	if err != nil {
+		return 0
+	}
+	return dur
+}
+
+// buildVodPlaylist — плейлист всего фильма с равными EXTINF: реальные сегменты
+// (copy-нарезка по ключевым кадрам) чуть плавают вокруг номинала, но PTS в них
+// глобальные (output_ts_offset), и плеер выравнивается по факту загрузки.
+func buildVodPlaylist(audio int, dur float64) string {
+	n := int(dur) / hlsSegSec
+	last := dur - float64(n*hlsSegSec)
+	variant := fmt.Sprintf("a%d-vod", audio)
+	var b strings.Builder
+	b.WriteString("#EXTM3U\n#EXT-X-VERSION:3\n")
+	fmt.Fprintf(&b, "#EXT-X-TARGETDURATION:%d\n", hlsSegSec*2)
+	b.WriteString("#EXT-X-MEDIA-SEQUENCE:0\n#EXT-X-PLAYLIST-TYPE:VOD\n#EXT-X-INDEPENDENT-SEGMENTS\n")
+	for i := 0; i < n; i++ {
+		fmt.Fprintf(&b, "#EXTINF:%d.000000,\n%s/seg%d.ts\n", hlsSegSec, variant, i)
+	}
+	if last > 0.05 {
+		fmt.Fprintf(&b, "#EXTINF:%.6f,\n%s/seg%d.ts\n", last, variant, n)
+	}
+	b.WriteString("#EXT-X-ENDLIST\n")
+	return b.String()
 }
 
 func (s *Store) hlsSegment(w http.ResponseWriter, r *http.Request) {
@@ -303,11 +443,54 @@ func (s *Store) hlsSegment(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	s.hls.touch(id + "/" + variant)
+	segPath := filepath.Join(s.hls.baseDir, id, variant, seg)
+
+	// vod-вариант: сегмента может ещё не быть — поднять/перезапустить ffmpeg
+	// с нужного места и подождать появления файла (long-poll до 30с).
+	if m := vodVariant.FindStringSubmatch(variant); m != nil {
+		if _, err := os.Stat(segPath); err != nil {
+			audio := atoiDefault(m[1], -1)
+			segNo := atoiDefault(segmentName.FindStringSubmatch(seg)[1], 0)
+			path, _, err := s.videoPath(r.Context(), id)
+			if err != nil {
+				writeErr(w, http.StatusNotFound, "not_found", "video not found")
+				return
+			}
+			_, done, err := s.hls.ensureVod(id, path, audio, segNo)
+			if err != nil {
+				writeErr(w, http.StatusInternalServerError, "hls_error", err.Error())
+				return
+			}
+			deadline := time.Now().Add(30 * time.Second)
+			for {
+				if _, err := os.Stat(segPath); err == nil {
+					break
+				}
+				select {
+				case <-done:
+					// ffmpeg завершился, а файла нет — сегмент за концом
+					// файла или ошибка транскода.
+					if _, err := os.Stat(segPath); err != nil {
+						writeErr(w, http.StatusNotFound, "not_found", "segment unavailable")
+						return
+					}
+				case <-r.Context().Done():
+					return
+				case <-time.After(200 * time.Millisecond):
+				}
+				if time.Now().After(deadline) {
+					writeErr(w, http.StatusGatewayTimeout, "hls_timeout", "segment not ready")
+					return
+				}
+			}
+		}
+	}
+
 	w.Header().Set("Content-Type", "video/mp2t")
 	// A produced segment never changes within its variant — cacheable, so
 	// backward seeks replay from the browser cache instead of re-downloading.
 	w.Header().Set("Cache-Control", "private, max-age=86400")
-	http.ServeFile(w, r, filepath.Join(s.hls.baseDir, id, variant, seg))
+	http.ServeFile(w, r, segPath)
 }
 
 func (s *Store) hlsDelete(w http.ResponseWriter, r *http.Request) {
