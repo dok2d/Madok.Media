@@ -158,6 +158,7 @@ func (s *Store) videoPlayURL(w http.ResponseWriter, r *http.Request) {
 	// the timeline preview is ready by the time the user hovers.
 	ct := "video/mp4"
 	var size int64
+	var duration float64
 	if path, dur, err := s.videoPathAndDuration(r.Context(), mtype, id); err == nil {
 		if m := mime.TypeByExtension(filepath.Ext(path)); m != "" {
 			ct = m
@@ -165,6 +166,7 @@ func (s *Store) videoPlayURL(w http.ResponseWriter, r *http.Request) {
 		if fi, serr := os.Stat(path); serr == nil {
 			size = fi.Size()
 		}
+		duration = dur
 		s.thumbs.StartDetached(mtype, id, path, dur, func(gerr error) {
 			s.log.Warn("sprite pre-generation failed", "id", id, "error", gerr)
 		})
@@ -176,6 +178,9 @@ func (s *Store) videoPlayURL(w http.ResponseWriter, r *http.Request) {
 		// Размер файла — клиенту решать: большой (нередко без faststart) лучше
 		// сразу по HLS-сегментам, чем тянуть прогрессивно.
 		"size":       size,
+		// Длительность из БД — клиент считает таймлайн/перемотку сразу, не ждёт
+		// разбора потока (у него duration приходит с задержкой/бесконечность).
+		"duration":   duration,
 		"expires_at": exp.UTC().Format(time.RFC3339),
 	})
 }
