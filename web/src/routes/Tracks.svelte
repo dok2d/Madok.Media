@@ -16,7 +16,7 @@
   let error = '';
   let loading = true;
   let q = '';
-  let sort = 'title';
+  let sort = 'popular'; // по умолчанию — по активности пользователя
   let order = 'asc';
   let bpmFrom = '';
   let bpmTo = '';
@@ -48,7 +48,7 @@
     const my = ++reqSeq;
     const p = parseQuery(qs);
     q = p.q ?? '';
-    sort = p.sort ?? 'title';
+    sort = p.sort ?? 'popular';
     order = p.order ?? 'asc';
     bpmFrom = p.bpm_from ?? '';
     bpmTo = p.bpm_to ?? '';
@@ -126,6 +126,7 @@
   <div class="filters">
     <input type="search" placeholder="Поиск трека" bind:value={q} on:input={onSearch} />
     <select bind:value={sort} on:change={apply} aria-label="Сортировка">
+      <option value="popular">По активности</option>
       <option value="title">По названию</option>
       <option value="recently_added">Недавно добавленные</option>
       {#if hasBpm}<option value="bpm">По BPM</option>{/if}

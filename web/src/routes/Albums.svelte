@@ -18,7 +18,7 @@
   let reqSeq = 0; // out-of-order response guard
 
   let q = '';
-  let sort = 'title';
+  let sort = 'popular'; // по умолчанию — по активности пользователя
   let order = 'asc';
   let genre = '';
   let year = '';
@@ -104,6 +104,7 @@
   <div class="filters">
     <input type="search" placeholder="Поиск альбома" bind:value={q} on:input={onSearch} />
     <select bind:value={sort} on:change={apply} aria-label="Сортировка">
+      <option value="popular">По активности</option>
       <option value="title">По названию</option>
       <option value="year">По году</option>
       <option value="recently_added">Недавно добавленные</option>

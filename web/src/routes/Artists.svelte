@@ -15,7 +15,7 @@
   let loading = true;
   let q = '';
   let letter = '';
-  let sort = 'name';
+  let sort = 'popular'; // по умолчанию — по активности пользователя
   let debounce: ReturnType<typeof setTimeout>;
   let reqSeq = 0; // out-of-order response guard
 
@@ -73,6 +73,7 @@
   <h1>Исполнители {#if total}<span class="count">{total}</span>{/if}</h1>
   <div class="tools">
     <select bind:value={sort} on:change={apply} aria-label="Сортировка">
+      <option value="popular">По активности</option>
       <option value="name">По имени</option>
       <option value="recently_added">Недавно добавленные</option>
     </select>
