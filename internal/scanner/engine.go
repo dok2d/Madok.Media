@@ -292,12 +292,33 @@ func (e *Engine) BrowseDirs(dir string) ([]string, error) {
 	}
 	dirs := []string{}
 	for _, en := range entries {
-		if en.IsDir() && !strings.HasPrefix(en.Name(), ".") {
-			dirs = append(dirs, filepath.Join(clean, en.Name()))
+		if strings.HasPrefix(en.Name(), ".") {
+			continue
+		}
+		full := filepath.Join(clean, en.Name())
+		if entryIsDir(full, en) {
+			dirs = append(dirs, full)
 		}
 	}
 	sort.Strings(dirs)
 	return dirs, nil
+}
+
+// entryIsDir reports whether a readdir entry is a directory, following one level
+// of symlink. os.ReadDir tags a symlinked directory as ModeSymlink, so its
+// IsDir() is false — without this a link like "8T -> /mnt/8T/temp" is invisible
+// to the browser and never descended into by the scanner. `full` is the entry's
+// absolute path (parent joined with name).
+func entryIsDir(full string, en os.DirEntry) bool {
+	if en.IsDir() {
+		return true
+	}
+	if en.Type()&os.ModeSymlink != 0 {
+		if st, err := os.Stat(full); err == nil { // Stat follows the link
+			return st.IsDir()
+		}
+	}
+	return false
 }
 
 // escapeLike escapes LIKE wildcards so a path is matched literally (ESCAPE '\').
@@ -694,8 +715,21 @@ func (e *Engine) runScan(parentCtx context.Context, opts ScanOpts) error {
 func walkWithEmptyFilter(rootPath string, log *slog.Logger) ([]*FileInfo, error) {
 	var files []*FileInfo
 
+	// seen holds resolved real paths already descended into, so a symlink that
+	// points back up its own tree (or two links to the same target) can't send
+	// the walk into an infinite loop.
+	seen := map[string]bool{}
+
 	var walk func(dir string) error
 	walk = func(dir string) error {
+		real, err := filepath.EvalSymlinks(dir)
+		if err != nil {
+			real = dir
+		}
+		if seen[real] {
+			return nil // symlink cycle / already visited
+		}
+		seen[real] = true
 		if isDirEmpty(dir) {
 			return nil // `.empty` marker → skip the whole subtree
 		}
@@ -718,7 +752,7 @@ func walkWithEmptyFilter(rootPath string, log *slog.Logger) ([]*FileInfo, error)
 				continue
 			}
 			full := filepath.Join(dir, ent.Name())
-			if ent.IsDir() {
+			if entryIsDir(full, ent) {
 				if err := walk(full); err != nil {
 					return err
 				}
