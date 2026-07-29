@@ -399,8 +399,11 @@ func (s *Store) ValidatePath(p string) (string, error) {
 	return "", fmt.Errorf("путь вне медиатеки")
 }
 
-// AvailableEncoders: libx264 есть в любой сборке ffmpeg проекта; аппаратные
-// определяются по факту (`ffmpeg -encoders`), чтобы UI не предлагал лишнего.
+// AvailableEncoders: libx264 есть в любой сборке ffmpeg проекта. Аппаратный
+// nvenc предлагаем ТОЛЬКО если он и вкомпилен (`-encoders`), и реально
+// инициализируется тест-энкодом — сборка может содержать кодер, но в рантайме
+// не быть GPU/драйвера (нет libcuda.so.1), и он падает уже на задании.
+// qsv/vaapi в BuildArgs не реализованы (тихо уходят в libx264) — не предлагаем.
 func (s *Store) AvailableEncoders() []string {
 	s.encOnce.Do(func() {
 		s.encoders = []string{"libx264"}
@@ -408,13 +411,38 @@ func (s *Store) AvailableEncoders() []string {
 		if err != nil {
 			return
 		}
-		for _, enc := range []string{"h264_nvenc", "h264_qsv", "h264_vaapi"} {
-			if strings.Contains(string(out), " "+enc+" ") {
-				s.encoders = append(s.encoders, enc)
-			}
+		if strings.Contains(string(out), " h264_nvenc ") && encoderRuns("h264_nvenc") {
+			s.encoders = append(s.encoders, "h264_nvenc")
 		}
 	})
 	return s.encoders
+}
+
+// encoderRuns проверяет, что кодер реально инициализируется: кодирует несколько
+// кадров из lavfi в null-выход. Нерабочий аппаратный кодер (нет устройства/
+// драйвера) вернёт ненулевой код — тогда мы его не предлагаем и не используем.
+func encoderRuns(enc string) bool {
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, "ffmpeg", "-hide_banner", "-loglevel", "error",
+		"-f", "lavfi", "-i", "color=c=black:s=128x128:r=5:d=0.2",
+		"-c:v", enc, "-f", "null", "-")
+	return cmd.Run() == nil
+}
+
+// usableEncoder возвращает запрошенный кодер, если он рабочий, иначе libx264 —
+// чтобы задание, поставленное с аппаратным кодером (или до того, как отвалился
+// GPU), не падало, а докодировалось на CPU.
+func (s *Store) usableEncoder(enc string) string {
+	if enc == "" || enc == "libx264" {
+		return "libx264"
+	}
+	for _, e := range s.AvailableEncoders() {
+		if e == enc {
+			return enc
+		}
+	}
+	return "libx264"
 }
 
 // Start запускает воркер: одно задание за раз (кодирование и так съедает
@@ -496,6 +524,15 @@ func (s *Store) runJob(ctx context.Context, id, src string, opts Options) error 
 
 	var args []string
 	if isVideo {
+		// Аппаратный кодер мог быть выбран, но в этом рантайме нерабочий —
+		// тихо откатываемся на CPU, иначе ffmpeg падает «Cannot load libcuda».
+		if enc := s.usableEncoder(opts.Encoder); enc != opts.Encoder {
+			if s.log != nil {
+				s.log.Warn("convert: аппаратный кодер недоступен, фолбэк на libx264",
+					"requested", opts.Encoder, "job", id)
+			}
+			opts.Encoder = enc
+		}
 		args = BuildArgs(src, tmp, opts, probe)
 	} else {
 		args = BuildAudioArgs(src, tmp, opts.AudioTarget, probe)
