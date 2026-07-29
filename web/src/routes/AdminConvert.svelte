@@ -68,6 +68,7 @@
   }
   onMount(async () => {
     void nav('');
+    void dstNav(''); // правая панель «Назначение» — сразу с корнями
     void loadJobs();
     try {
       encoders = (await api.get<{ encoders: string[] }>('/admin/convert/encoders')).encoders ?? ['libx264'];
@@ -181,10 +182,8 @@
     detailed = selArr.length === 1 && VIDEO_EXT.has(selArr[0].ext ?? '');
     encoder = encoders[0];
     crf = 20;
-    dstMode = 'inplace';
-    dstDir = fs.path;
-    newDirName = '';
-    void dstNav(fs.path); // пикер стартует с открытой сейчас папки
+    // Если справа открыта папка — по умолчанию конвертируем В неё, иначе на месте.
+    dstMode = dstDir ? 'dir' : 'inplace';
     keepOriginal = true;
     probe = null;
     dlgOpen = true;
@@ -311,64 +310,127 @@
   </div>
 {/if}
 
-<h2>Источник</h2>
-<div class="fsbar">
-  {#each fs.roots as r (r.path)}
-    <button
-      class="rootbtn"
-      class:on={fs.path === r.path || fs.path.startsWith(r.path + '/')}
-      on:click={() => nav(r.path)}
-    >
-      <Icon name={r.name === 'audio' ? 'music' : 'film'} size={14} />
-      {r.name}
-    </button>
-  {/each}
-  {#if crumbs.length}
-    <span class="crumbs">
-      {#each crumbs as c, i (c.path)}
-        {#if i > 0}<span class="sep">/</span>{/if}
-        <button class="crumb" on:click={() => nav(c.path)}>{c.name}</button>
+<div class="panes">
+  <!-- ── ЛЕВАЯ ПАНЕЛЬ: ИСТОЧНИК ─────────────────────────────── -->
+  <section class="pane">
+    <h2>Источник</h2>
+    <div class="fsbar">
+      {#each fs.roots as r (r.path)}
+        <button
+          class="rootbtn"
+          class:on={fs.path === r.path || fs.path.startsWith(r.path + '/')}
+          on:click={() => nav(r.path)}
+        >
+          <Icon name={r.name === 'audio' ? 'music' : 'film'} size={14} />
+          {r.name}
+        </button>
       {/each}
-    </span>
-  {/if}
-</div>
+      {#if crumbs.length}
+        <span class="crumbs">
+          {#each crumbs as c, i (c.path)}
+            {#if i > 0}<span class="sep">/</span>{/if}
+            <button class="crumb" on:click={() => nav(c.path)}>{c.name}</button>
+          {/each}
+        </span>
+      {/if}
+    </div>
 
-{#if fs.path}
-  <div class="fslist">
-    {#if fs.parent && fs.parent !== fs.path}
-      <button class="fsrow updir" on:click={() => nav(fs.parent ?? '')}>
-        <Icon name="folder" size={16} /> ..
-      </button>
+    {#if fs.path}
+      <div class="fslist">
+        {#if fs.parent && fs.parent !== fs.path}
+          <button class="fsrow updir" on:click={() => nav(fs.parent ?? '')}>
+            <Icon name="folder" size={16} /> ..
+          </button>
+        {/if}
+        {#if dirMediaFiles.length}
+          <label class="fsrow selall">
+            <input type="checkbox" checked={allDirSelected} on:change={toggleSelectAllDir} />
+            <Icon name="check" size={16} />
+            <span class="fname">Выбрать все медиафайлы в папке ({dirMediaFiles.length})</span>
+          </label>
+        {/if}
+        {#each fs.dirs as d (d.path)}
+          <button class="fsrow dir" on:click={() => nav(d.path)}>
+            <Icon name="folder" size={16} />
+            <span class="fname">{d.name}</span>
+            <Icon name="chevron-right" size={14} />
+          </button>
+        {/each}
+        {#each fs.files as f (f.path)}
+          <label class="fsrow file" class:dim={!f.media} class:sel={selected.has(f.path)}>
+            <input type="checkbox" disabled={!f.media} checked={selected.has(f.path)} on:change={() => toggle(f)} />
+            <span class="ext" class:done={['mp4', 'flac', 'mp3', 'm4a'].includes(f.ext ?? '')}>{f.ext || '?'}</span>
+            <span class="fname">{f.name}</span>
+            <span class="fsize muted">{fmtBytes(f.size ?? 0)}</span>
+          </label>
+        {/each}
+        {#if !fs.dirs.length && !fs.files.length}
+          <p class="muted">Папка пуста.</p>
+        {/if}
+      </div>
+    {:else}
+      <p class="muted">Выберите корень медиатеки выше.</p>
     {/if}
-    {#if dirMediaFiles.length}
-      <label class="fsrow selall">
-        <input type="checkbox" checked={allDirSelected} on:change={toggleSelectAllDir} />
-        <Icon name="check" size={16} />
-        <span class="fname">Выбрать все медиафайлы в папке ({dirMediaFiles.length})</span>
-      </label>
+  </section>
+
+  <!-- ── ПРАВАЯ ПАНЕЛЬ: НАЗНАЧЕНИЕ ──────────────────────────── -->
+  <section class="pane dest">
+    <h2>Назначение</h2>
+    <div class="fsbar">
+      {#each dstFs.roots as r (r.path)}
+        <button
+          class="rootbtn"
+          class:on={dstFs.path === r.path || dstFs.path.startsWith(r.path + '/')}
+          on:click={() => dstNav(r.path)}
+        >
+          <Icon name={r.name === 'audio' ? 'music' : 'film'} size={14} />
+          {r.name}
+        </button>
+      {/each}
+      {#if dstCrumbs.length}
+        <span class="crumbs">
+          {#each dstCrumbs as c, i (c.path)}
+            {#if i > 0}<span class="sep">/</span>{/if}
+            <button class="crumb" on:click={() => dstNav(c.path)}>{c.name}</button>
+          {/each}
+        </span>
+      {/if}
+    </div>
+
+    {#if dstFs.path}
+      <div class="fslist">
+        {#if dstFs.parent && dstFs.parent !== dstFs.path}
+          <button class="fsrow updir" on:click={() => dstNav(dstFs.parent ?? '')}>
+            <Icon name="folder" size={16} /> ..
+          </button>
+        {/if}
+        {#each dstFs.dirs as d (d.path)}
+          <button class="fsrow dir" on:click={() => dstNav(d.path)}>
+            <Icon name="folder" size={16} />
+            <span class="fname">{d.name}</span>
+            <Icon name="chevron-right" size={14} />
+          </button>
+        {/each}
+        {#if !dstFs.dirs.length}
+          <p class="muted small">Вложенных папок нет — можно создать новую ниже.</p>
+        {/if}
+      </div>
+      <div class="mkdir">
+        <input
+          bind:value={newDirName}
+          placeholder="Имя новой папки"
+          on:keydown={(e) => e.key === 'Enter' && (e.preventDefault(), createDir())}
+        />
+        <button class="usecur" disabled={!newDirName.trim() || !dstFs.path || dstBusy} on:click={createDir}>
+          <Icon name="folder" size={13} /> Создать
+        </button>
+      </div>
+      <div class="destnote">Сюда: <code>{dstDir}</code></div>
+    {:else}
+      <p class="muted">Выберите корень для папки назначения.</p>
     {/if}
-    {#each fs.dirs as d (d.path)}
-      <button class="fsrow dir" on:click={() => nav(d.path)}>
-        <Icon name="folder" size={16} />
-        <span class="fname">{d.name}</span>
-        <Icon name="chevron-right" size={14} />
-      </button>
-    {/each}
-    {#each fs.files as f (f.path)}
-      <label class="fsrow file" class:dim={!f.media} class:sel={selected.has(f.path)}>
-        <input type="checkbox" disabled={!f.media} checked={selected.has(f.path)} on:change={() => toggle(f)} />
-        <span class="ext" class:done={['mp4', 'flac', 'mp3', 'm4a'].includes(f.ext ?? '')}>{f.ext || '?'}</span>
-        <span class="fname">{f.name}</span>
-        <span class="fsize muted">{fmtBytes(f.size ?? 0)}</span>
-      </label>
-    {/each}
-    {#if !fs.dirs.length && !fs.files.length}
-      <p class="muted">Папка пуста.</p>
-    {/if}
-  </div>
-{:else}
-  <p class="muted">Выберите корень медиатеки выше.</p>
-{/if}
+  </section>
+</div>
 
 {#if selArr.length}
   <div class="selbar">
@@ -491,64 +553,12 @@
 
       <h4>Куда</h4>
       <label class="dstrow"><input type="radio" bind:group={dstMode} value="inplace" /> рядом с исходником (замена)</label>
-      <label class="dstrow"><input type="radio" bind:group={dstMode} value="dir" /> в отдельную папку</label>
-
+      <label class="dstrow">
+        <input type="radio" bind:group={dstMode} value="dir" disabled={!dstDir} />
+        в папку «Назначение»: <code>{dstDir || 'не выбрана (правая панель)'}</code>
+      </label>
       {#if dstMode === 'dir'}
-        <div class="dstpicker">
-          <div class="dstsel">
-            Назначение: <code>{dstDir || '—'}</code>
-          </div>
-          <div class="fsbar small">
-            {#each dstFs.roots as r (r.path)}
-              <button
-                class="rootbtn"
-                class:on={dstFs.path === r.path || dstFs.path.startsWith(r.path + '/')}
-                on:click={() => dstNav(r.path)}
-              >
-                <Icon name={r.name === 'audio' ? 'music' : 'film'} size={14} />
-                {r.name}
-              </button>
-            {/each}
-            {#if dstCrumbs.length}
-              <span class="crumbs">
-                {#each dstCrumbs as c, i (c.path)}
-                  {#if i > 0}<span class="sep">/</span>{/if}
-                  <button class="crumb" on:click={() => dstNav(c.path)}>{c.name}</button>
-                {/each}
-              </span>
-            {/if}
-          </div>
-          <div class="dstlist">
-            {#if dstFs.parent && dstFs.parent !== dstFs.path}
-              <button class="fsrow updir" on:click={() => dstNav(dstFs.parent ?? '')}>
-                <Icon name="folder" size={16} /> ..
-              </button>
-            {/if}
-            {#each dstFs.dirs as d (d.path)}
-              <button class="fsrow dir" on:click={() => dstNav(d.path)}>
-                <Icon name="folder" size={16} />
-                <span class="fname">{d.name}</span>
-                <Icon name="chevron-right" size={14} />
-              </button>
-            {/each}
-            {#if dstFs.path && !dstFs.dirs.length}
-              <p class="muted small">Вложенных папок нет — можно создать новую ниже.</p>
-            {/if}
-            {#if !dstFs.path}
-              <p class="muted small">Выберите корень медиатеки выше.</p>
-            {/if}
-          </div>
-          <div class="mkdir">
-            <input
-              bind:value={newDirName}
-              placeholder="Имя новой папки"
-              on:keydown={(e) => e.key === 'Enter' && (e.preventDefault(), createDir())}
-            />
-            <button class="usecur" disabled={!newDirName.trim() || !dstFs.path || dstBusy} on:click={createDir}>
-              <Icon name="folder" size={13} /> Создать
-            </button>
-          </div>
-        </div>
+        <p class="muted small">Папку можно сменить в правой панели «Назначение» — там же «Создать папку».</p>
       {/if}
       <label class="keep"><input type="checkbox" bind:checked={keepOriginal} /> сохранить оригинал</label>
 
@@ -698,11 +708,46 @@
   .sep {
     color: var(--text-secondary);
   }
+  /* ── две панели (source | dest), как в файловом менеджере ── */
+  .panes {
+    display: flex;
+    gap: 1rem;
+    align-items: flex-start;
+    margin-bottom: 4.5rem; /* место под плавающий selbar */
+  }
+  .pane {
+    flex: 1 1 0;
+    min-width: 0;
+  }
+  .pane.dest {
+    border-left: 1px solid var(--border);
+    padding-left: 1rem;
+  }
+  @media (max-width: 760px) {
+    .panes {
+      flex-direction: column;
+    }
+    .pane.dest {
+      border-left: none;
+      border-top: 1px solid var(--border);
+      padding-left: 0;
+      padding-top: 0.6rem;
+    }
+  }
   .fslist {
     display: flex;
     flex-direction: column;
     gap: 2px;
-    margin-bottom: 4.5rem; /* место под плавающий selbar */
+    max-height: 58vh;
+    overflow-y: auto;
+  }
+  .destnote {
+    font-size: 0.85rem;
+    margin-top: 0.6rem;
+    word-break: break-all;
+  }
+  .destnote code {
+    color: var(--accent);
   }
   .fsrow {
     display: flex;
@@ -891,33 +936,6 @@
   }
   .fsrow.selall:hover {
     background: var(--bg-secondary);
-  }
-  /* ── пикер папки назначения ── */
-  .dstpicker {
-    border: 1px solid var(--border);
-    border-radius: var(--radius-sm);
-    padding: 0.6rem;
-    margin: 0.35rem 0 0.2rem;
-    background: var(--bg-secondary);
-  }
-  .dstsel {
-    font-size: 0.85rem;
-    margin-bottom: 0.5rem;
-    word-break: break-all;
-  }
-  .dstsel code {
-    color: var(--accent);
-  }
-  .fsbar.small {
-    font-size: 0.82rem;
-    margin-bottom: 0.4rem;
-  }
-  .dstlist {
-    display: flex;
-    flex-direction: column;
-    gap: 2px;
-    max-height: 200px;
-    overflow-y: auto;
   }
   .mkdir {
     display: flex;
