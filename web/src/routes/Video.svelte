@@ -44,16 +44,16 @@
 {#if watchLater.length}
   <MediaRow title="Смотреть позже" nodes={watchLater} href="#/video/watch-later" />
 {/if}
-{#if recent.length}
-  <MediaRow title="Недавно добавленное" nodes={recent} />
-{/if}
-
 {#each blocks as b (b.section.id)}
   <MediaRow title={b.section.name} nodes={b.nodes} href={'#/video/sections/' + b.section.id} />
 {/each}
 
 {#if discover.length}
   <MediaRow title="Открыть новое" nodes={discover} />
+{/if}
+
+{#if recent.length}
+  <MediaRow title="Недавно добавленное" nodes={recent} />
 {/if}
 
 {#if !recent.length && !cont.length && !discover.length && !blocks.length && !error}

@@ -226,23 +226,6 @@
   </Section_>
 {/if}
 
-{#if recentAlbums.length}
-  <Section_ title="Недавно добавленные" href="#/music/albums">
-    {#each recentAlbums as a (a.id)}
-      <div class="albumwrap">
-        <AlbumCard
-          id={a.id}
-          title={a.title}
-          artistId={a.artist_id}
-          artistName={a.artist_name}
-          artists={a.artists}
-          year={a.year}
-        />
-      </div>
-    {/each}
-  </Section_>
-{/if}
-
 {#if mostPlayedAlbums.length}
   <Section_ title="Часто слушаете">
     {#each mostPlayedAlbums as a (a.id)}
@@ -279,6 +262,23 @@
     {#each discoverAlbums as a (a.id)}
       <div class="albumwrap">
         <AlbumCard id={a.id} title={a.title} artistId={a.artist_id} artistName={a.artist_name} artists={a.artists} year={a.year} />
+      </div>
+    {/each}
+  </Section_>
+{/if}
+
+{#if recentAlbums.length}
+  <Section_ title="Недавно добавленные" href="#/music/albums">
+    {#each recentAlbums as a (a.id)}
+      <div class="albumwrap">
+        <AlbumCard
+          id={a.id}
+          title={a.title}
+          artistId={a.artist_id}
+          artistName={a.artist_name}
+          artists={a.artists}
+          year={a.year}
+        />
       </div>
     {/each}
   </Section_>
