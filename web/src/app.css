@@ -326,17 +326,3 @@ select:focus {
     white-space: nowrap;
   }
 }
-
-/* Десктоп: заголовок страницы (первый .head в области контента) прилипает
-   сверху при прокрутке. Фон непрозрачный + вылет за паддинги .content, чтобы
-   контент не «просвечивал» над шапкой. На узких экранах — обычное поведение. */
-@media (min-width: 900px) {
-  .content > .head {
-    position: sticky;
-    top: 0;
-    z-index: 6;
-    background: var(--bg-primary);
-    margin: -1.25rem -1.25rem 0.25rem;
-    padding: 1.25rem 1.25rem 0.5rem;
-  }
-}
