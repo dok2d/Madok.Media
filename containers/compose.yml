@@ -55,8 +55,16 @@ services:
       SHUTDOWN_TIMEOUT: "${SHUTDOWN_TIMEOUT:-30s}"
     volumes:
       # Host media roots are configurable; defaults match a single /opt/media tree.
-      - ${MEDIA_AUDIO_HOST:-/opt/media/audio}:/opt/media/audio:ro
-      - ${MEDIA_VIDEO_HOST:-/opt/media/video}:/opt/media/video:ro
+      # Mode ro/rw is per-root (default ro). Set rw only if you use the in-app
+      # converter that WRITES output back into the library (or "create folder").
+      - ${MEDIA_AUDIO_HOST:-/opt/media/audio}:/opt/media/audio:${MEDIA_AUDIO_MODE:-ro}
+      - ${MEDIA_VIDEO_HOST:-/opt/media/video}:/opt/media/video:${MEDIA_VIDEO_MODE:-ro}
+      # Опциональный дополнительный маунт: например папка с другого диска,
+      # подставленная внутрь медиа-дерева вместо симлинка (симлинки на абсолютные
+      # пути вне контейнера не резолвятся). Незаданный — безвредный self-mount.
+      # Пример .env: EXTRA_MOUNT_SRC=/mnt/8T/temp
+      #              EXTRA_MOUNT_DST=/opt/media/video/new/8T   EXTRA_MOUNT_MODE=ro
+      - ${EXTRA_MOUNT_SRC:-/etc/hostname}:${EXTRA_MOUNT_DST:-/opt/app/.extra-mount-unused}:${EXTRA_MOUNT_MODE:-ro}
       # APK Android-приложения для кнопки на сайте (файл может отсутствовать —
       # кнопка просто не покажется). Соберите: cd android-app && ./gradlew
       # assembleDebug, затем скопируйте app-debug.apk в ANDROID_APK_HOST.
