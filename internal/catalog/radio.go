@@ -273,6 +273,16 @@ func (s *Store) enrichRadioTitle(ctx context.Context, streamTitle string) radioN
 			info.Album = a
 			info.CoverURL = c
 		}
+		// 3) iTunes Search (keyless) — покрывает synthwave/инди лучше Deezer,
+		// когда у того обложки нет.
+		if info.CoverURL == "" {
+			if a, c, ierr := itunesTrackLookup(ctx, info.Artist, info.Title); ierr == nil && c != "" {
+				if info.Album == "" {
+					info.Album = a
+				}
+				info.CoverURL = c
+			}
+		}
 	}
 
 	radioMetaCache.Lock()
@@ -289,6 +299,57 @@ func (s *Store) enrichRadioTitle(ctx context.Context, streamTitle string) radioN
 // meaningful load to the shared Deezer quota (artist images use it too).
 var deezerRadioMu sync.Mutex
 var deezerRadioLast time.Time
+
+var (
+	itunesRadioMu   sync.Mutex
+	itunesRadioLast time.Time
+)
+
+// itunesTrackLookup: обложка + альбом из iTunes Search API (без ключа).
+// Обложку берём 600×600 (artworkUrl100 → замена 100x100 на 600x600).
+func itunesTrackLookup(ctx context.Context, artist, title string) (album, cover string, err error) {
+	itunesRadioMu.Lock()
+	defer itunesRadioMu.Unlock()
+	if wait := 500*time.Millisecond - time.Since(itunesRadioLast); wait > 0 {
+		select {
+		case <-ctx.Done():
+			return "", "", ctx.Err()
+		case <-time.After(wait):
+		}
+	}
+	itunesRadioLast = time.Now()
+
+	q := url.QueryEscape(artist + " " + title)
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet,
+		"https://itunes.apple.com/search?media=music&entity=song&limit=1&term="+q, nil)
+	if err != nil {
+		return "", "", err
+	}
+	client := &http.Client{Timeout: 5 * time.Second}
+	resp, err := client.Do(req)
+	if err != nil {
+		return "", "", err
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		return "", "", fmt.Errorf("itunes status %d", resp.StatusCode)
+	}
+	var body struct {
+		Results []struct {
+			CollectionName string `json:"collectionName"`
+			ArtworkURL100  string `json:"artworkUrl100"`
+		} `json:"results"`
+	}
+	if err := json.NewDecoder(io.LimitReader(resp.Body, 1<<20)).Decode(&body); err != nil {
+		return "", "", err
+	}
+	if len(body.Results) == 0 || body.Results[0].ArtworkURL100 == "" {
+		return "", "", nil
+	}
+	album = body.Results[0].CollectionName
+	cover = strings.Replace(body.Results[0].ArtworkURL100, "100x100bb", "600x600bb", 1)
+	return album, cover, nil
+}
 
 func deezerTrackLookup(ctx context.Context, artist, title string) (album, cover string, err error) {
 	deezerRadioMu.Lock()

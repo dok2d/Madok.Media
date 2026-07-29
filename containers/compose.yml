@@ -88,6 +88,17 @@ services:
       - keep-groups
     # no depends_on (see proxy) — app crash-restarts until db accepts connections.
 
+  cache:
+    # nginx-кэш публичной статики (обложки + SPA-ассеты). Caddy шлёт сюда
+    # только кэшируемые пути; всё прочее — напрямую в app.
+    image: nginx:1.27-alpine
+    restart: unless-stopped
+    volumes:
+      - ./nginx-cache.conf:/etc/nginx/conf.d/default.conf:ro
+      - nginx_cache:/var/cache/nginx
+    networks:
+      - internal
+
   db:
     # Debian-based image (NOT alpine/musl): glibc UTF-8 locales are required for
     # correct Cyrillic case-folding in russian full-text search (SPEC §9.2).
@@ -143,6 +154,7 @@ networks:
     internal: true
 
 volumes:
+  nginx_cache:
   caddy_data:
   caddy_config:
   pg_data:
