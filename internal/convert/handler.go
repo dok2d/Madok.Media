@@ -29,7 +29,46 @@ func (s *Store) Routes(r chi.Router) {
 	r.Get("/api/v1/admin/convert/probe", s.handleProbe)
 	r.Get("/api/v1/admin/convert/jobs", s.handleJobs)
 	r.Post("/api/v1/admin/convert/jobs", s.handleCreateJobs)
+	r.Post("/api/v1/admin/convert/mkdir", s.handleMkdir)
 	r.Delete("/api/v1/admin/convert/jobs/{id}", s.handleCancelJob)
+}
+
+// handleMkdir создаёт одну вложенную папку в пределах медиатеки — для выбора
+// папки назначения в конвертёре («создать новую директорию»).
+func (s *Store) handleMkdir(w http.ResponseWriter, r *http.Request) {
+	var req struct {
+		Parent string `json:"parent"`
+		Name   string `json:"name"`
+	}
+	if err := json.NewDecoder(io.LimitReader(r.Body, 8*1024)).Decode(&req); err != nil {
+		writeErr(w, http.StatusBadRequest, "bad_json", err.Error())
+		return
+	}
+	name := strings.TrimSpace(req.Name)
+	// Ровно одна папка: сепараторы и «..» запрещены, чтобы имя не увело за корень.
+	if name == "" || name == "." || name == ".." || strings.ContainsAny(name, `/\`) {
+		writeErr(w, http.StatusBadRequest, "bad_name", "недопустимое имя папки")
+		return
+	}
+	parent, err := s.ValidatePath(req.Parent)
+	if err != nil {
+		writeErr(w, http.StatusBadRequest, "bad_path", "родительская папка вне медиатеки")
+		return
+	}
+	if st, err := os.Stat(parent); err != nil || !st.IsDir() {
+		writeErr(w, http.StatusBadRequest, "bad_path", "родительская папка не существует")
+		return
+	}
+	full := filepath.Join(parent, name)
+	if _, err := s.ValidatePath(full); err != nil { // перестраховка
+		writeErr(w, http.StatusBadRequest, "bad_path", err.Error())
+		return
+	}
+	if err := os.Mkdir(full, 0o775); err != nil && !os.IsExist(err) {
+		writeErr(w, http.StatusInternalServerError, "mkdir_failed", err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]string{"path": full})
 }
 
 func (s *Store) handleEncoders(w http.ResponseWriter, r *http.Request) {

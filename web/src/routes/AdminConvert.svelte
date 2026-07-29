@@ -78,24 +78,34 @@
   });
   onDestroy(() => poll && clearInterval(poll));
 
-  // Хлебные крошки: сегменты пути от корня.
-  $: crumbs = (() => {
-    if (!fs.path) return [] as { name: string; path: string }[];
-    const root = fs.roots.find((r) => fs.path === r.path || fs.path.startsWith(r.path + '/'));
-    if (!root) return [{ name: fs.path, path: fs.path }];
+  // Хлебные крошки: сегменты пути от корня (общая функция для источника и цели).
+  function buildCrumbs(f: Fs): { name: string; path: string }[] {
+    if (!f.path) return [];
+    const root = f.roots.find((r) => f.path === r.path || f.path.startsWith(r.path + '/'));
+    if (!root) return [{ name: f.path, path: f.path }];
     const out = [{ name: root.name, path: root.path }];
-    const rest = fs.path.slice(root.path.length).split('/').filter(Boolean);
+    const rest = f.path.slice(root.path.length).split('/').filter(Boolean);
     let acc = root.path;
     for (const seg of rest) {
       acc += '/' + seg;
       out.push({ name: seg, path: acc });
     }
     return out;
-  })();
+  }
+  $: crumbs = buildCrumbs(fs);
 
   function toggle(f: FsEntry) {
     if (selected.has(f.path)) selected.delete(f.path);
     else selected.set(f.path, f);
+    selected = selected;
+  }
+
+  // «Выбрать всё»: все медиафайлы открытой папки как источник.
+  $: dirMediaFiles = fs.files.filter((f) => f.media);
+  $: allDirSelected = dirMediaFiles.length > 0 && dirMediaFiles.every((f) => selected.has(f.path));
+  function toggleSelectAllDir() {
+    if (allDirSelected) for (const f of dirMediaFiles) selected.delete(f.path);
+    else for (const f of dirMediaFiles) selected.set(f.path, f);
     selected = selected;
   }
   $: selArr = [...selected.values()];
@@ -119,6 +129,35 @@
   let dstDir = '';
   let keepOriginal = true;
   let queueing = false;
+
+  // ── Интерактивный выбор папки назначения ─────────────────────────────
+  let dstFs: Fs = { path: '', roots: [], dirs: [], files: [] };
+  let newDirName = '';
+  let dstBusy = false;
+  $: dstCrumbs = buildCrumbs(dstFs);
+  async function dstNav(path: string) {
+    try {
+      dstFs = await api.get<Fs>('/admin/convert/fs', path ? { path } : undefined);
+      if (dstFs.path) dstDir = dstFs.path; // открытая папка = папка назначения
+      error = '';
+    } catch (e) {
+      error = (e as Error).message;
+    }
+  }
+  async function createDir() {
+    const name = newDirName.trim();
+    if (!name || !dstFs.path || dstBusy) return;
+    dstBusy = true;
+    try {
+      const res = await api.post<{ path: string }>('/admin/convert/mkdir', { parent: dstFs.path, name });
+      newDirName = '';
+      await dstNav(res.path); // сразу заходим в созданную папку и выбираем её
+    } catch (e) {
+      error = (e as Error).message;
+    } finally {
+      dstBusy = false;
+    }
+  }
 
   $: videoStream =
     probe?.streams.find((s) => s.type === 'video' && !['mjpeg', 'png', 'bmp', 'gif'].includes(s.codec)) ?? null;
@@ -144,6 +183,8 @@
     crf = 20;
     dstMode = 'inplace';
     dstDir = fs.path;
+    newDirName = '';
+    void dstNav(fs.path); // пикер стартует с открытой сейчас папки
     keepOriginal = true;
     probe = null;
     dlgOpen = true;
@@ -299,6 +340,13 @@
         <Icon name="folder" size={16} /> ..
       </button>
     {/if}
+    {#if dirMediaFiles.length}
+      <label class="fsrow selall">
+        <input type="checkbox" checked={allDirSelected} on:change={toggleSelectAllDir} />
+        <Icon name="check" size={16} />
+        <span class="fname">Выбрать все медиафайлы в папке ({dirMediaFiles.length})</span>
+      </label>
+    {/if}
     {#each fs.dirs as d (d.path)}
       <button class="fsrow dir" on:click={() => nav(d.path)}>
         <Icon name="folder" size={16} />
@@ -443,20 +491,75 @@
 
       <h4>Куда</h4>
       <label class="dstrow"><input type="radio" bind:group={dstMode} value="inplace" /> рядом с исходником (замена)</label>
-      <label class="dstrow">
-        <input type="radio" bind:group={dstMode} value="dir" /> в папку:
-        <input class="dstpath" bind:value={dstDir} disabled={dstMode !== 'dir'} placeholder="/opt/media/…" />
-        <button
-          class="usecur"
-          disabled={dstMode !== 'dir' || !fs.path}
-          on:click={() => (dstDir = fs.path)}
-          title="Подставить открытую папку браузера">текущая</button
-        >
-      </label>
+      <label class="dstrow"><input type="radio" bind:group={dstMode} value="dir" /> в отдельную папку</label>
+
+      {#if dstMode === 'dir'}
+        <div class="dstpicker">
+          <div class="dstsel">
+            Назначение: <code>{dstDir || '—'}</code>
+          </div>
+          <div class="fsbar small">
+            {#each dstFs.roots as r (r.path)}
+              <button
+                class="rootbtn"
+                class:on={dstFs.path === r.path || dstFs.path.startsWith(r.path + '/')}
+                on:click={() => dstNav(r.path)}
+              >
+                <Icon name={r.name === 'audio' ? 'music' : 'film'} size={14} />
+                {r.name}
+              </button>
+            {/each}
+            {#if dstCrumbs.length}
+              <span class="crumbs">
+                {#each dstCrumbs as c, i (c.path)}
+                  {#if i > 0}<span class="sep">/</span>{/if}
+                  <button class="crumb" on:click={() => dstNav(c.path)}>{c.name}</button>
+                {/each}
+              </span>
+            {/if}
+          </div>
+          <div class="dstlist">
+            {#if dstFs.parent && dstFs.parent !== dstFs.path}
+              <button class="fsrow updir" on:click={() => dstNav(dstFs.parent ?? '')}>
+                <Icon name="folder" size={16} /> ..
+              </button>
+            {/if}
+            {#each dstFs.dirs as d (d.path)}
+              <button class="fsrow dir" on:click={() => dstNav(d.path)}>
+                <Icon name="folder" size={16} />
+                <span class="fname">{d.name}</span>
+                <Icon name="chevron-right" size={14} />
+              </button>
+            {/each}
+            {#if dstFs.path && !dstFs.dirs.length}
+              <p class="muted small">Вложенных папок нет — можно создать новую ниже.</p>
+            {/if}
+            {#if !dstFs.path}
+              <p class="muted small">Выберите корень медиатеки выше.</p>
+            {/if}
+          </div>
+          <div class="mkdir">
+            <input
+              bind:value={newDirName}
+              placeholder="Имя новой папки"
+              on:keydown={(e) => e.key === 'Enter' && (e.preventDefault(), createDir())}
+            />
+            <button class="usecur" disabled={!newDirName.trim() || !dstFs.path || dstBusy} on:click={createDir}>
+              <Icon name="folder" size={13} /> Создать
+            </button>
+          </div>
+        </div>
+      {/if}
       <label class="keep"><input type="checkbox" bind:checked={keepOriginal} /> сохранить оригинал</label>
 
       <div class="dlgfoot">
-        <button class="primary" disabled={queueing || (detailed && !audioSel.some((a) => a.on))} on:click={enqueue}>
+        <button
+          class="primary"
+          disabled={queueing ||
+            (detailed && !audioSel.some((a) => a.on)) ||
+            (dstMode === 'dir' && !dstDir)}
+          on:click={enqueue}
+        >
           В очередь{#if !detailed}&nbsp;({selArr.length}){/if}
         </button>
         <button on:click={() => (dlgOpen = false)}>Отмена</button>
@@ -777,6 +880,53 @@
   .usecur {
     font-size: 0.8rem;
     padding: 0.25rem 0.6rem;
+    display: inline-flex;
+    align-items: center;
+    gap: 0.3rem;
+  }
+  .fsrow.selall {
+    cursor: pointer;
+    color: var(--accent);
+    font-weight: 600;
+  }
+  .fsrow.selall:hover {
+    background: var(--bg-secondary);
+  }
+  /* ── пикер папки назначения ── */
+  .dstpicker {
+    border: 1px solid var(--border);
+    border-radius: var(--radius-sm);
+    padding: 0.6rem;
+    margin: 0.35rem 0 0.2rem;
+    background: var(--bg-secondary);
+  }
+  .dstsel {
+    font-size: 0.85rem;
+    margin-bottom: 0.5rem;
+    word-break: break-all;
+  }
+  .dstsel code {
+    color: var(--accent);
+  }
+  .fsbar.small {
+    font-size: 0.82rem;
+    margin-bottom: 0.4rem;
+  }
+  .dstlist {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+    max-height: 200px;
+    overflow-y: auto;
+  }
+  .mkdir {
+    display: flex;
+    gap: 0.5rem;
+    margin-top: 0.5rem;
+  }
+  .mkdir input {
+    flex: 1;
+    min-width: 0;
   }
   .keep {
     display: flex;
