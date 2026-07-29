@@ -3,6 +3,7 @@
   import Icon from './Icon.svelte';
   import { nodeCover, nodeHref, isDrillGroup, playAudioLeaf } from './medianode';
   import WatchLaterBtn from './WatchLaterBtn.svelte';
+  import ResumeRemoveBtn from './ResumeRemoveBtn.svelte';
 
   // «Смотреть позже» works for movie leaves and series containers.
   function wlKindOf(n: MediaNode): 'item' | 'container' | null {
@@ -24,6 +25,9 @@
   export let selectable = false;
   export let selected: Set<string> = new Set();
   export let onToggleSelect: (n: MediaNode) => void = () => {};
+  // «Продолжить просмотр»: кнопка «убрать» на плитке + колбэк при удалении.
+  export let removable = false;
+  export let onRemove: (n: MediaNode) => void = () => {};
 
   $: entries = [...groups, ...leaves];
 
@@ -103,7 +107,9 @@
           {#if nodeCover(n)}<img src={nodeCover(n)} alt="" loading="lazy" on:error={hideBroken} />{/if}
           {#if n.kind === 'group'}<span class="badge"><Icon name="folder" size={14} /></span>{/if}
           {#if n.year}<span class="ybadge">{n.year}</span>{/if}
-          {#if !selectable && wlKindOf(n)}
+          {#if removable && n.id}
+            <ResumeRemoveBtn id={n.id} on:removed={() => onRemove(n)} />
+          {:else if !selectable && wlKindOf(n)}
             <WatchLaterBtn kind={wlKindOf(n) ?? 'item'} id={n.id ?? ''} />
           {/if}
           {#if selectableCell(n)}

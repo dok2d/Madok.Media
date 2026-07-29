@@ -31,7 +31,13 @@
 {:else if !nodes.length}
   <p class="muted empty">Пока нечего продолжать — начните что-нибудь смотреть.</p>
 {:else}
-  <MediaGrid groups={[]} leaves={nodes} display="tiles" />
+  <MediaGrid
+    groups={[]}
+    leaves={nodes}
+    display="tiles"
+    removable
+    onRemove={(n) => (nodes = nodes.filter((x) => x.id !== n.id))}
+  />
 {/if}
 
 <style>

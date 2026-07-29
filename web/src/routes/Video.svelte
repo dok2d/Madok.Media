@@ -39,7 +39,13 @@
 {#if error}<p class="err">{error}</p>{/if}
 
 {#if cont.length}
-  <MediaRow title="Продолжить просмотр" nodes={cont} href="#/video/continue" />
+  <MediaRow
+    title="Продолжить просмотр"
+    nodes={cont}
+    href="#/video/continue"
+    removable
+    onRemove={(n) => (cont = cont.filter((x) => x.id !== n.id))}
+  />
 {/if}
 {#if watchLater.length}
   <MediaRow title="Смотреть позже" nodes={watchLater} href="#/video/watch-later" />

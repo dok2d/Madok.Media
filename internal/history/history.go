@@ -169,6 +169,45 @@ func (s *Store) putResumeVideo(ctx context.Context, uid, mtype, mid string, pos 
 	return err
 }
 
+// deleteResumeVideo removes an item from «Продолжить просмотр»: clears both its
+// saved position and watched mark. If the item belongs to a series, the WHOLE
+// series subtree is cleared — otherwise the card just reappears pointing at
+// another in-progress/next episode and the dismissal looks broken.
+func (s *Store) deleteResumeVideo(ctx context.Context, uid, mid string) error {
+	ids := []string{mid}
+	rows, err := s.pool.Query(ctx, `
+		WITH RECURSIVE up AS (
+			SELECT c.id, c.parent_id FROM video_container c
+			WHERE c.id = (SELECT container_id FROM video_item WHERE id = $1)
+			UNION ALL
+			SELECT c.id, c.parent_id FROM video_container c JOIN up ON c.id = up.parent_id
+		), root AS (SELECT id FROM up WHERE parent_id IS NULL LIMIT 1),
+		down AS (
+			SELECT id FROM video_container WHERE id = (SELECT id FROM root)
+			UNION ALL
+			SELECT c.id FROM video_container c JOIN down ON c.parent_id = down.id
+		)
+		SELECT vi.id FROM video_item vi WHERE vi.container_id IN (SELECT id FROM down)`, mid)
+	if err == nil {
+		for rows.Next() {
+			var id string
+			if rows.Scan(&id) == nil {
+				ids = append(ids, id)
+			}
+		}
+		rows.Close()
+	}
+	if _, err := s.pool.Exec(ctx,
+		`DELETE FROM video_resume_positions WHERE user_id=$1 AND media_id = ANY($2)`, uid, ids); err != nil {
+		return err
+	}
+	if _, err := s.pool.Exec(ctx,
+		`DELETE FROM watched_items WHERE user_id=$1 AND item_id = ANY($2)`, uid, ids); err != nil {
+		return err
+	}
+	return nil
+}
+
 func (s *Store) markWatched(ctx context.Context, uid, episodeID string, pos float64) error {
 	_, err := s.pool.Exec(ctx, `
 		INSERT INTO watched_episodes (user_id, episode_id, watched_at, position_seconds)

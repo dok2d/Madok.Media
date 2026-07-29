@@ -37,6 +37,7 @@ func (s *Store) Routes(r chi.Router) {
 	r.Post("/api/v1/events/listening/{id}/complete", s.handleComplete)
 	r.Post("/api/v1/users/me/resume/audio", s.handlePutAudioResume)
 	r.Post("/api/v1/users/me/resume/video/{type}/{id}", s.handlePutVideoResume)
+	r.Delete("/api/v1/users/me/resume/video/{type}/{id}", s.handleDeleteVideoResume)
 	r.Post("/api/v1/episodes/{id}/watched", s.handleWatched)
 	r.Post("/api/v1/items/{id}/watched", s.handleWatchedItem)
 	r.Get("/api/v1/users/me/history", s.handleHistory)
@@ -151,6 +152,20 @@ func (s *Store) handlePutVideoResume(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if err := s.putResumeVideo(r.Context(), uid(r), chi.URLParam(r, "type"), chi.URLParam(r, "id"), sanitizeSeconds(req.PositionSeconds)); err != nil {
+		writeErr(w, http.StatusInternalServerError, "db_error", err.Error())
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
+}
+
+// handleDeleteVideoResume removes an item (and, for series, the whole series)
+// from «Продолжить просмотр».
+func (s *Store) handleDeleteVideoResume(w http.ResponseWriter, r *http.Request) {
+	if !validVideoMediaType[chi.URLParam(r, "type")] {
+		writeErr(w, http.StatusBadRequest, "invalid_request", "unknown media type")
+		return
+	}
+	if err := s.deleteResumeVideo(r.Context(), uid(r), chi.URLParam(r, "id")); err != nil {
 		writeErr(w, http.StatusInternalServerError, "db_error", err.Error())
 		return
 	}

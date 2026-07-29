@@ -4,6 +4,7 @@
   import Card from './Card.svelte';
   import { nodeCover, nodeHref, nodePlaceholder, playAudioLeaf } from './medianode';
   import WatchLaterBtn from './WatchLaterBtn.svelte';
+  import ResumeRemoveBtn from './ResumeRemoveBtn.svelte';
 
   function wlKindOf(n: MediaNode): 'item' | 'container' | null {
     if (n.kind === 'leaf' && n.media === 'video' && n.id) return 'item';
@@ -16,6 +17,9 @@
   export let title: string;
   export let nodes: MediaNode[] = [];
   export let href: string | undefined = undefined; // optional "see all" target on the heading
+  // «Продолжить просмотр»: показать кнопку «убрать» и звать наверх при удалении.
+  export let removable = false;
+  export let onRemove: (n: MediaNode) => void = () => {};
 </script>
 
 <Section {title} {href}>
@@ -30,7 +34,9 @@
         href={nodeHref(n)}
         onClick={nodeHref(n) ? undefined : () => n.media === 'audio' && playAudioLeaf(nodes, n)}
       />
-      {#if wlKindOf(n)}
+      {#if removable && n.id}
+        <ResumeRemoveBtn id={n.id} on:removed={() => onRemove(n)} />
+      {:else if wlKindOf(n)}
         <WatchLaterBtn kind={wlKindOf(n) ?? 'item'} id={n.id ?? ''} />
       {/if}
     </div>
