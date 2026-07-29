@@ -29,19 +29,12 @@
 # built SPA (index.html fallback), so everything proxies to a single backend.
 :80 {
 	import secfns
-	# Частозапрашиваемая публичная статика (обложки + собранные SPA-ассеты) —
-	# через nginx-кэш; всё остальное напрямую в app.
-	@static path /api/v1/covers/* /assets/*
-	handle @static {
-		reverse_proxy cache:80
-	}
-	handle {
-		reverse_proxy app:8080 {
-			# While the app container restarts during a redeploy, hold incoming
-			# requests and retry dialing for up to 15s instead of answering 502.
-			lb_try_duration 15s
-			lb_try_interval 500ms
-		}
+	reverse_proxy app:8080 {
+		# While the app container restarts during a redeploy, hold incoming
+		# requests and retry dialing for up to 15s instead of answering 502 —
+		# clients see a short delay, not an error.
+		lb_try_duration 15s
+		lb_try_interval 500ms
 	}
 }
 
@@ -54,14 +47,8 @@
 
 	# Rate limiting is enforced by the application (internal/middleware/ratelimit.go),
 	# so no Caddy rate-limit plugin is required in the base image.
-	@static path /api/v1/covers/* /assets/*
-	handle @static {
-		reverse_proxy cache:80
-	}
-	handle {
-		reverse_proxy app:8080 {
-			lb_try_duration 15s
-			lb_try_interval 500ms
-		}
+	reverse_proxy app:8080 {
+		lb_try_duration 15s
+		lb_try_interval 500ms
 	}
 }
