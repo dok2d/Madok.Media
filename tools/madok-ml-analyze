@@ -1,0 +1,81 @@
+#!/usr/bin/env python3
+"""madok-ml-analyze — референсный ML-анализатор трека для Madok.Media.
+
+Считает MusiCNN-эмбеддинг (200-мерный, усреднённый по времени, L2-норма) и
+авто-теги (MSD-50: жанры/настроения) через essentia-tensorflow, печатает JSON
+в stdout. Сервер вызывает его как внешний процесс (см. ML_BIN в docs/config.md).
+
+Установка (CPU, GPU не нужен):
+    pip install essentia-tensorflow
+    mkdir -p /opt/essentia-models && cd /opt/essentia-models
+    wget https://essentia.upf.edu/models/feature-extractors/musicnn/msd-musicnn-1.pb
+    wget https://essentia.upf.edu/models/autotagging/msd/msd-musicnn-1.json
+Затем: ML_BIN=/path/to/madok-ml-analyze (и chmod +x). Каталог моделей можно
+переопределить переменной MADOK_ML_MODELS (по умолчанию /opt/essentia-models).
+
+ВНИМАНИЕ (лицензии): essentia — AGPLv3 (вызывается отдельным процессом);
+готовые модели MTG — CC BY-NC-SA 4.0 (некоммерческое использование).
+
+Использование: madok-ml-analyze <audio_file>
+Выход (stdout): {"model": "msd-musicnn-1", "dim": 200,
+                 "embedding": [...], "tags": {"rock": 0.61, ...}}
+"""
+import json
+import os
+import sys
+
+
+def main() -> int:
+    if len(sys.argv) != 2:
+        print("usage: madok-ml-analyze <audio_file>", file=sys.stderr)
+        return 2
+    audio_path = sys.argv[1]
+    models_dir = os.environ.get("MADOK_ML_MODELS", "/opt/essentia-models")
+    graph = os.path.join(models_dir, "msd-musicnn-1.pb")
+    meta = os.path.join(models_dir, "msd-musicnn-1.json")
+    if not os.path.exists(graph):
+        print(f"model not found: {graph}", file=sys.stderr)
+        return 3
+
+    # Импорт внутри main: без essentia-tensorflow скрипт хотя бы объяснит себя.
+    from essentia.standard import MonoLoader, TensorflowPredictMusiCNN  # noqa: PLC0415
+
+    audio = MonoLoader(filename=audio_path, sampleRate=16000, resampleQuality=4)()
+
+    # Эмбеддинг: выход предпоследнего слоя, усреднение по патчам времени.
+    emb_model = TensorflowPredictMusiCNN(
+        graphFilename=graph, output="model/dense/BiasAdd"
+    )
+    patches = emb_model(audio)  # (patches, 200)
+    emb = patches.mean(axis=0)
+    norm = float((emb ** 2).sum()) ** 0.5
+    if norm > 0:
+        emb = emb / norm
+
+    # Авто-теги: сигмоидный выход той же сети (MSD-50).
+    tag_model = TensorflowPredictMusiCNN(graphFilename=graph)
+    activations = tag_model(audio).mean(axis=0)
+    tag_names = []
+    if os.path.exists(meta):
+        with open(meta) as f:
+            tag_names = json.load(f).get("classes", [])
+    tags = {}
+    for i, p in enumerate(activations):
+        name = tag_names[i] if i < len(tag_names) else f"tag_{i}"
+        if float(p) >= 0.1:  # шум ниже порога не храним
+            tags[name] = round(float(p), 4)
+
+    json.dump(
+        {
+            "model": "msd-musicnn-1",
+            "dim": len(emb),
+            "embedding": [round(float(x), 6) for x in emb],
+            "tags": tags,
+        },
+        sys.stdout,
+    )
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

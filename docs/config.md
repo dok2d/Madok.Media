@@ -22,6 +22,8 @@
 | `BPM_WORKERS` | `2` | Параллелизм BPM-анализа (essentia ресурсоёмка). |
 | `ESSENTIA_BIN` | `essentia_streaming_extractor_music` | Путь/имя бинарника Essentia music extractor для аудио-дескрипторов (danceability, тональность, replay gain, dynamic complexity). Если не найден — анализ дескрипторов тихо пропускается, каталог работает как прежде. |
 | `ESSENTIA_WORKERS` | `1` | Параллелизм анализа дескрипторов Essentia (экстрактор тяжёлый — по одному щадит сервер). |
+| `ML_BIN` | `madok-ml-analyze` | Путь/имя внешнего ML-анализатора (MusiCNN-эмбеддинги + авто-теги, см. tools/madok-ml-analyze). Не найден — ML-похожесть тихо отключена. |
+| `ML_WORKERS` | `1` | Параллелизм ML-анализа (TF-инференс тяжёлый). |
 | `COVERS_DIR` | `/var/cache/covers` | Каталог кэша обложек (multi-size). |
 | `TAGWRITE_BACKUP_DIR` | *(пусто)* | Если задан — оригинал файла копируется сюда перед записью тегов. |
 | `TMDB_API_KEY` | *(пусто)* | Ключ TMDB для обогащения фильмов. Если пусто — источник отключён. |
@@ -99,6 +101,34 @@ EXTRA_MOUNT_MODE=ro
 3. **Собрать из исходников** — `containers/Containerfile.essentia`
    (тяжёлая C++-сборка, ~15–25 мин): `podman build -f
    containers/Containerfile.essentia -t madok-media:essentia .`
+
+## ML-похожесть по звучанию (MusiCNN) — опционально
+
+Поверх дескрипторов Madok умеет считать **эмбеддинги** треков (MusiCNN,
+200-мерный вектор «как это звучит») и авто-теги — внешним анализатором
+`tools/madok-ml-analyze` (Python + essentia-tensorflow, CPU, GPU не нужен).
+Эмбеддинги питают:
+- `GET /api/v1/tracks/{id}/similar` — «похоже по звучанию»;
+- волну от трека (seed) — похожесть по звучанию подмешивается в скоринг.
+
+Поиск соседей — in-memory KNN внутри сервера (линейный скан по косинусной
+близости, ~миллисекунды даже на 100k треков) — **pgvector не нужен**.
+Как и все анализаторы — опционально: нет бинарника → фича тихо выключена.
+
+Включение:
+```
+pip install essentia-tensorflow
+mkdir -p /opt/essentia-models && cd /opt/essentia-models
+wget https://essentia.upf.edu/models/feature-extractors/musicnn/msd-musicnn-1.pb
+wget https://essentia.upf.edu/models/autotagging/msd/msd-musicnn-1.json
+# tools/madok-ml-analyze в PATH (или ML_BIN=/путь/к/скрипту), chmod +x
+```
+Затем в админке «ML-эмбеддинги» (или фоновый метацикл сам подхватит).
+Ресурсы: ~5–15 с/трек на ядро CPU, ~2 ГБ RAM во время анализа, ~5 КБ/трек в БД.
+
+⚠️ Лицензии: essentia — AGPLv3 (вызывается отдельным процессом); готовые
+модели MTG — **CC BY-NC-SA 4.0 (некоммерческое использование)** — учитывайте
+при развёртывании.
 
 ## YAML-конфигурация (план — пока не реализовано)
 

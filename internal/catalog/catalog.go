@@ -8,6 +8,7 @@ import (
 	"log/slog"
 	"net/http"
 	"strconv"
+	"sync"
 
 	"github.com/jackc/pgx/v5/pgxpool"
 )
@@ -33,6 +34,10 @@ type Store struct {
 	covers    CoverSink      // optional; set via SetCovers
 	similar   SimilarFetcher // optional; set via SetSimilarFetcher
 	reindexer Reindexer      // optional; set via SetReindexer
+
+	// In-memory KNN index over track_embeddings (see similarity.go).
+	emb     *embIndex
+	embOnce sync.Once
 }
 
 func NewStore(pool *pgxpool.Pool, log *slog.Logger) *Store {

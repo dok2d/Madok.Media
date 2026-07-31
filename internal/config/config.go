@@ -41,6 +41,8 @@ type Config struct {
 	BPMWorkers       int           `mapstructure:"bpm_workers"`
 	EssentiaBin      string        `mapstructure:"essentia_bin"`
 	EssentiaWorkers  int           `mapstructure:"essentia_workers"`
+	MLBin            string        `mapstructure:"ml_bin"`
+	MLWorkers        int           `mapstructure:"ml_workers"`
 	TMDBAPIKey       string        `mapstructure:"tmdb_api_key"`
 	MetadataInterval time.Duration `mapstructure:"metadata_interval"`
 	MetadataEnabled  bool          `mapstructure:"metadata_enabled"`
@@ -101,6 +103,8 @@ func Load() *Config {
 		BPMWorkers:       envInt("BPM_WORKERS", 2),
 		EssentiaBin:      envOr("ESSENTIA_BIN", "essentia_streaming_extractor_music"),
 		EssentiaWorkers:  envInt("ESSENTIA_WORKERS", 1),
+		MLBin:            envOr("ML_BIN", "madok-ml-analyze"),
+		MLWorkers:        envInt("ML_WORKERS", 1),
 		TMDBAPIKey:       envOr("TMDB_API_KEY", ""),
 		MetadataInterval: parseDuration(envOr("METADATA_INTERVAL", "6h")),
 		MetadataEnabled:  os.Getenv("METADATA_ENABLED") == "true",

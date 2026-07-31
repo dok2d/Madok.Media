@@ -307,6 +307,8 @@ func main() {
 	// Essentia descriptor analyzer — optional (no-ops if the extractor binary is
 	// absent), created unconditionally so the admin trigger works regardless.
 	essentiaAnalyzer := metadata.NewEssentiaAnalyzer(appDB.Pool(), log, cfg.EssentiaBin, cfg.EssentiaWorkers)
+	// ML embeddings (MusiCNN) — optional external analyzer, same pattern.
+	mlAnalyzer := metadata.NewMLAnalyzer(appDB.Pool(), log, cfg.MLBin, cfg.MLWorkers)
 	var artistImages *metadata.ArtistImages
 	var containerCovers *metadata.ContainerCovers
 	if coverStore != nil {
@@ -333,6 +335,14 @@ func main() {
 			return err
 		}
 		j.Note = fmt.Sprintf("дескрипторов посчитано: %d", n)
+		return nil
+	})
+	jobQueue.Register(jobs.KindML, func(ctx context.Context, j *jobs.Job) error {
+		n, err := mlAnalyzer.RunOnce(ctx, j.Path)
+		if err != nil {
+			return err
+		}
+		j.Note = fmt.Sprintf("эмбеддингов посчитано: %d", n)
 		return nil
 	})
 	jobQueue.Register(jobs.KindDedupe, func(ctx context.Context, j *jobs.Job) error {
@@ -374,7 +384,7 @@ func main() {
 		jobQueue.Register(jobs.KindEnrich, func(ctx context.Context, _ *jobs.Job) error {
 			return enricher.RunOnce(ctx)
 		})
-		go runMetadataLoop(cleanupCtx, log, cfg.MetadataInterval, bpmAnalyzer, essentiaAnalyzer, enricher, artistImages, containerCovers)
+		go runMetadataLoop(cleanupCtx, log, cfg.MetadataInterval, bpmAnalyzer, essentiaAnalyzer, mlAnalyzer, enricher, artistImages, containerCovers)
 	}
 	// Admin: on-demand BPM recalculation (fills tracks with NULL bpm) + progress,
 	// without needing a rescan.
@@ -399,6 +409,22 @@ func main() {
 			w.Header().Set("Content-Type", "application/json")
 			_ = json.NewEncoder(w).Encode(map[string]interface{}{
 				"running": running, "done": done, "total": total, "available": available, "pending": pending,
+			})
+		})
+		// Admin: ML embeddings (MusiCNN) — trigger + progress.
+		r.Post("/api/v1/admin/ml/analyze", func(w http.ResponseWriter, req *http.Request) {
+			started := mlAnalyzer.Trigger(cleanupCtx)
+			w.Header().Set("Content-Type", "application/json")
+			_ = json.NewEncoder(w).Encode(map[string]bool{"started": started})
+		})
+		r.Get("/api/v1/admin/ml/status", func(w http.ResponseWriter, req *http.Request) {
+			running, done, total, available := mlAnalyzer.Status()
+			pending := countQuery(req.Context(), appDB.Pool(), `SELECT count(*) FROM tracks WHERE ml_analyzed_at IS NULL AND deleted_at IS NULL`)
+			embedded := countQuery(req.Context(), appDB.Pool(), `SELECT count(*) FROM track_embeddings`)
+			w.Header().Set("Content-Type", "application/json")
+			_ = json.NewEncoder(w).Encode(map[string]interface{}{
+				"running": running, "done": done, "total": total, "available": available,
+				"pending": pending, "embedded": embedded,
 			})
 		})
 		// Admin job queue: enqueue / list / cancel maintenance jobs.
@@ -613,7 +639,7 @@ func countQuery(ctx context.Context, pool *pgxpool.Pool, q string) int64 {
 
 // runMetadataLoop runs BPM analysis and external enrichment shortly after start
 // and then on a fixed interval, until the context is cancelled.
-func runMetadataLoop(ctx context.Context, log *slog.Logger, interval time.Duration, bpm *metadata.BPMAnalyzer, essentia *metadata.EssentiaAnalyzer, enricher *metadata.Enricher, artistImages *metadata.ArtistImages, containerCovers *metadata.ContainerCovers) {
+func runMetadataLoop(ctx context.Context, log *slog.Logger, interval time.Duration, bpm *metadata.BPMAnalyzer, essentia *metadata.EssentiaAnalyzer, ml *metadata.MLAnalyzer, enricher *metadata.Enricher, artistImages *metadata.ArtistImages, containerCovers *metadata.ContainerCovers) {
 	if interval <= 0 {
 		interval = 6 * time.Hour
 	}
@@ -623,6 +649,9 @@ func runMetadataLoop(ctx context.Context, log *slog.Logger, interval time.Durati
 		}
 		if _, err := essentia.RunOnce(ctx); err != nil && !errors.Is(err, metadata.ErrEssentiaBusy) {
 			log.Warn("essentia analysis run failed", "error", err)
+		}
+		if _, err := ml.RunOnce(ctx); err != nil && !errors.Is(err, metadata.ErrMLBusy) {
+			log.Warn("ml analysis run failed", "error", err)
 		}
 		if err := enricher.RunOnce(ctx); err != nil {
 			log.Warn("enrichment run failed", "error", err)

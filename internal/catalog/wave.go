@@ -305,10 +305,20 @@ func (s *Store) pickSeededTrack(
 	if len(lastFew) > 5 {
 		lastFew = lastFew[len(lastFew)-5:]
 	}
+	// «Похоже по звучанию» (MusiCNN-эмбеддинги): топ соседей seed'а из
+	// in-memory индекса подмешивается в SQL-скоринг. Пустой набор (ML не
+	// включён / трек не проанализирован) — нейтрален.
+	embIDs, embScores := []string{}, []float32{}
+	for _, h := range s.similarByEmbedding(r.Context(), req.SeedTrackID, 200) {
+		embIDs = append(embIDs, h.ID)
+		embScores = append(embScores, h.Score)
+	}
 	rows, err := s.pool.Query(r.Context(), `
 		WITH seed AS (
 			SELECT artist_id, genre_id, year, bpm, danceability, music_key, music_scale
 			FROM tracks WHERE id = $2::uuid
+		), emb_sim AS (
+			SELECT id, score FROM unnest($9::uuid[], $10::float4[]) AS e(id, score)
 		), seed_sim AS (
 			SELECT similar_id AS id FROM artist_similar
 			WHERE artist_id = (SELECT artist_id FROM seed)
@@ -352,6 +362,7 @@ func (s *Store) pickSeededTrack(
 		LEFT JOIN sess_art sa ON sa.id = t.artist_id
 		LEFT JOIN recent_genres rg ON rg.id = t.genre_id
 		LEFT JOIN favorites f ON f.user_id = $1 AND f.track_id = t.id
+		LEFT JOIN emb_sim es ON es.id = t.id
 		CROSS JOIN art_max am CROSS JOIN gen_max gm CROSS JOIN bad_max bm
 		WHERE t.deleted_at IS NULL AND t.section_id IS NULL
 		  AND t.id <> $2::uuid
@@ -376,6 +387,8 @@ func (s *Store) pickSeededTrack(
 			       THEN CASE WHEN t.music_scale IS NOT DISTINCT FROM (SELECT music_scale FROM seed)
 			                 THEN 0.4 ELSE 0.2 END
 			       ELSE 0 END
+			-- ML: косинусная близость по звучанию (0..1) — сильный сигнал.
+			+ COALESCE(es.score, 0) * 2.0
 			+ COALESCE(aa.score / NULLIF(am.m, 0), 0) * 0.8
 			+ COALESCE(ga.score / NULLIF(gm.m, 0), 0) * 0.5
 			+ CASE WHEN f.track_id IS NOT NULL THEN 0.3 ELSE 0 END
@@ -390,7 +403,8 @@ func (s *Store) pickSeededTrack(
 			+ random() * 0.5
 		) DESC
 		LIMIT 12`,
-		uid, req.SeedTrackID, req.Exclude, artistShift, genreShift, lastID, lastFew, noRepeatHours)
+		uid, req.SeedTrackID, req.Exclude, artistShift, genreShift, lastID, lastFew, noRepeatHours,
+		embIDs, embScores)
 	if err != nil {
 		return nil, err
 	}

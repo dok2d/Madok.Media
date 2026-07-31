@@ -22,6 +22,7 @@ const (
 	KindRefreshMeta  Kind = "refresh_meta"
 	KindBPM          Kind = "bpm"
 	KindEssentia     Kind = "essentia" // Essentia audio descriptors (danceability/key/loudness)
+	KindML           Kind = "ml"       // ML embeddings + auto-tags (MusiCNN, external analyzer)
 	KindArtistImages Kind = "artist_images"
 	KindCleanup      Kind = "cleanup"
 	KindEnrich       Kind = "enrich"        // external metadata recognition (MusicBrainz/TMDB)
