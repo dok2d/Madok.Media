@@ -39,6 +39,8 @@ type Config struct {
 	DBBackupDir      string        `mapstructure:"db_backup_dir"` // pg_dump sidecar output (read-only)
 	AubioTrackBin    string        `mapstructure:"aubiotrack_bin"`
 	BPMWorkers       int           `mapstructure:"bpm_workers"`
+	EssentiaBin      string        `mapstructure:"essentia_bin"`
+	EssentiaWorkers  int           `mapstructure:"essentia_workers"`
 	TMDBAPIKey       string        `mapstructure:"tmdb_api_key"`
 	MetadataInterval time.Duration `mapstructure:"metadata_interval"`
 	MetadataEnabled  bool          `mapstructure:"metadata_enabled"`
@@ -97,6 +99,8 @@ func Load() *Config {
 		DBBackupDir:      envOr("DB_BACKUP_DIR", "/backups"),
 		AubioTrackBin:    envOr("AUBIOTRACK_BIN", "aubiotrack"),
 		BPMWorkers:       envInt("BPM_WORKERS", 2),
+		EssentiaBin:      envOr("ESSENTIA_BIN", "essentia_streaming_extractor_music"),
+		EssentiaWorkers:  envInt("ESSENTIA_WORKERS", 1),
 		TMDBAPIKey:       envOr("TMDB_API_KEY", ""),
 		MetadataInterval: parseDuration(envOr("METADATA_INTERVAL", "6h")),
 		MetadataEnabled:  os.Getenv("METADATA_ENABLED") == "true",

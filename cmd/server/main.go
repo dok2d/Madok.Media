@@ -304,6 +304,9 @@ func main() {
 	// is created unconditionally so the admin "recalculate BPM" action works even
 	// with the periodic metadata loop disabled.
 	bpmAnalyzer := metadata.NewBPMAnalyzer(appDB.Pool(), log, cfg.AubioTrackBin, cfg.BPMWorkers)
+	// Essentia descriptor analyzer — optional (no-ops if the extractor binary is
+	// absent), created unconditionally so the admin trigger works regardless.
+	essentiaAnalyzer := metadata.NewEssentiaAnalyzer(appDB.Pool(), log, cfg.EssentiaBin, cfg.EssentiaWorkers)
 	var artistImages *metadata.ArtistImages
 	var containerCovers *metadata.ContainerCovers
 	if coverStore != nil {
@@ -322,6 +325,14 @@ func main() {
 			return err
 		}
 		j.Note = fmt.Sprintf("проанализировано треков: %d", n)
+		return nil
+	})
+	jobQueue.Register(jobs.KindEssentia, func(ctx context.Context, j *jobs.Job) error {
+		n, err := essentiaAnalyzer.RunOnce(ctx, j.Path)
+		if err != nil {
+			return err
+		}
+		j.Note = fmt.Sprintf("дескрипторов посчитано: %d", n)
 		return nil
 	})
 	jobQueue.Register(jobs.KindDedupe, func(ctx context.Context, j *jobs.Job) error {
@@ -363,7 +374,7 @@ func main() {
 		jobQueue.Register(jobs.KindEnrich, func(ctx context.Context, _ *jobs.Job) error {
 			return enricher.RunOnce(ctx)
 		})
-		go runMetadataLoop(cleanupCtx, log, cfg.MetadataInterval, bpmAnalyzer, enricher, artistImages, containerCovers)
+		go runMetadataLoop(cleanupCtx, log, cfg.MetadataInterval, bpmAnalyzer, essentiaAnalyzer, enricher, artistImages, containerCovers)
 	}
 	// Admin: on-demand BPM recalculation (fills tracks with NULL bpm) + progress,
 	// without needing a rescan.
@@ -374,6 +385,21 @@ func main() {
 			started := bpmAnalyzer.Trigger(cleanupCtx)
 			w.Header().Set("Content-Type", "application/json")
 			_ = json.NewEncoder(w).Encode(map[string]bool{"started": started})
+		})
+		// Admin: on-demand Essentia descriptor analysis (danceability/key/loudness)
+		// + progress. No-ops (started=false) if the extractor binary is absent.
+		r.Post("/api/v1/admin/essentia/analyze", func(w http.ResponseWriter, req *http.Request) {
+			started := essentiaAnalyzer.Trigger(cleanupCtx)
+			w.Header().Set("Content-Type", "application/json")
+			_ = json.NewEncoder(w).Encode(map[string]bool{"started": started})
+		})
+		r.Get("/api/v1/admin/essentia/status", func(w http.ResponseWriter, req *http.Request) {
+			running, done, total, available := essentiaAnalyzer.Status()
+			pending := countQuery(req.Context(), appDB.Pool(), `SELECT count(*) FROM tracks WHERE descriptors_analyzed_at IS NULL AND deleted_at IS NULL`)
+			w.Header().Set("Content-Type", "application/json")
+			_ = json.NewEncoder(w).Encode(map[string]interface{}{
+				"running": running, "done": done, "total": total, "available": available, "pending": pending,
+			})
 		})
 		// Admin job queue: enqueue / list / cancel maintenance jobs.
 		r.Post("/api/v1/admin/jobs", func(w http.ResponseWriter, req *http.Request) {
@@ -587,13 +613,16 @@ func countQuery(ctx context.Context, pool *pgxpool.Pool, q string) int64 {
 
 // runMetadataLoop runs BPM analysis and external enrichment shortly after start
 // and then on a fixed interval, until the context is cancelled.
-func runMetadataLoop(ctx context.Context, log *slog.Logger, interval time.Duration, bpm *metadata.BPMAnalyzer, enricher *metadata.Enricher, artistImages *metadata.ArtistImages, containerCovers *metadata.ContainerCovers) {
+func runMetadataLoop(ctx context.Context, log *slog.Logger, interval time.Duration, bpm *metadata.BPMAnalyzer, essentia *metadata.EssentiaAnalyzer, enricher *metadata.Enricher, artistImages *metadata.ArtistImages, containerCovers *metadata.ContainerCovers) {
 	if interval <= 0 {
 		interval = 6 * time.Hour
 	}
 	run := func() {
 		if _, err := bpm.RunOnce(ctx); err != nil && !errors.Is(err, metadata.ErrBusy) {
 			log.Warn("bpm analysis run failed", "error", err)
+		}
+		if _, err := essentia.RunOnce(ctx); err != nil && !errors.Is(err, metadata.ErrEssentiaBusy) {
+			log.Warn("essentia analysis run failed", "error", err)
 		}
 		if err := enricher.RunOnce(ctx); err != nil {
 			log.Warn("enrichment run failed", "error", err)

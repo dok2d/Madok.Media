@@ -26,3 +26,5 @@ Thumbs.db
 *.tmp
 *.log
 android-app/
+# Scratch/third-party clones for research (e.g. temp/essentia) — never vendored.
+temp/

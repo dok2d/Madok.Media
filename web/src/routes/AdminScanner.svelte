@@ -34,7 +34,7 @@
   // ── Unified job queue (scan / meta refresh / BPM / artist images) ──
   interface Job {
     id: string;
-    kind: 'scan' | 'refresh_meta' | 'bpm' | 'artist_images' | 'cleanup' | 'dedupe' | 'series_covers';
+    kind: 'scan' | 'refresh_meta' | 'bpm' | 'essentia' | 'artist_images' | 'cleanup' | 'dedupe' | 'series_covers';
     path?: string;
     kinds?: string[];
     status: 'queued' | 'running' | 'done' | 'failed' | 'cancelled';
@@ -54,6 +54,7 @@
     scan: 'Сканирование',
     refresh_meta: 'Актуализация меты',
     bpm: 'Анализ BPM',
+    essentia: 'Аудио-дескрипторы',
     series_covers: 'Постеры сериалов',
     artist_images: 'Портреты исполнителей',
     cleanup: 'Очистка каталога',
@@ -370,6 +371,7 @@
           >Актуализировать мету</button
         >
         <button on:click={() => enqueue('bpm')} title="Посчитать BPM трекам без него">BPM</button>
+        <button on:click={() => enqueue('essentia')} title="Посчитать аудио-дескрипторы Essentia (danceability, тональность, громкость) — если установлен экстрактор">Дескрипторы</button>
         <button on:click={() => enqueue('series_covers')} title="Найти постеры сериалов и их сезонов без обложек (TVMaze, бесплатно)">Постеры сериалов</button>
         <button on:click={runArtistImages} title="Загрузить портреты исполнителей (Deezer)">
           Портреты{#if artistImg.pending} ({artistImg.pending}){/if}
@@ -541,6 +543,12 @@
               disabled={selectedCount === 0}
               title="Посчитать BPM трекам этой папки, у которых его нет (в очередь)"
               >BPM папки</button
+            >
+            <button
+              on:click={() => enqueue('essentia', selectedPath)}
+              disabled={selectedCount === 0}
+              title="Посчитать аудио-дескрипторы Essentia для треков этой папки (в очередь)"
+              >Дескрипторы папки</button
             >
             <button on:click={() => (editingPath = selectedPath)} disabled={selectedCount === 0}
               >Редактировать мету</button

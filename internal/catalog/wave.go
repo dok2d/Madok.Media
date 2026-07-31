@@ -18,17 +18,19 @@ var uuidLikeRe = regexp.MustCompile(`^[0-9a-fA-F-]{36}$`)
 type waveMood struct {
 	lo, hi int     // hard BPM window (NULL bpm always allowed, with a small penalty)
 	center float64 // soft target: score decays with distance from it
+	dc     float64 // danceability target (Essentia ~0..3); NULL descriptor = neutral
 }
 
 // Mood presets. BPM windows overlap on purpose — the center steers the feel,
-// the window only cuts obvious outliers.
+// the window only cuts obvious outliers. dc adds a second, timbre-aware axis so
+// moods aren't BPM-only once Essentia descriptors are available.
 var waveMoods = map[string]waveMood{
-	"relax": {lo: 0, hi: 95, center: 68},    // сон, чтение, фон без ритма
-	"calm":  {lo: 0, hi: 115, center: 82},   // спокойное
-	"work":  {lo: 85, hi: 140, center: 112}, // рабочее
-	"party": {lo: 95, hi: 135, center: 122}, // танцевальный пульс
-	"drive": {lo: 110, hi: 1000, center: 142},
-	"sport": {lo: 125, hi: 1000, center: 165}, // бег/тренировка
+	"relax": {lo: 0, hi: 95, center: 68, dc: 0.7},    // сон, чтение, фон без ритма
+	"calm":  {lo: 0, hi: 115, center: 82, dc: 0.9},   // спокойное
+	"work":  {lo: 85, hi: 140, center: 112, dc: 1.1}, // рабочее
+	"party": {lo: 95, hi: 135, center: 122, dc: 1.5}, // танцевальный пульс
+	"drive": {lo: 110, hi: 1000, center: 142, dc: 1.3},
+	"sport": {lo: 125, hi: 1000, center: 165, dc: 1.4}, // бег/тренировка
 }
 
 type waveNextReq struct {
@@ -129,7 +131,7 @@ func (s *Store) pickWaveTrack(
 	// not a hard argmax.
 	rows, err := s.pool.Query(r.Context(), `
 		WITH last_track AS (
-			SELECT artist_id, genre_id, bpm FROM tracks WHERE id = $6::uuid
+			SELECT artist_id, genre_id, bpm, music_key, music_scale FROM tracks WHERE id = $6::uuid
 		), ev AS (
 			SELECT t.artist_id, t.genre_id, t.year, le.completed
 			FROM listening_events le JOIN tracks t ON t.id = le.track_id
@@ -226,6 +228,16 @@ func (s *Store) pickWaveTrack(
 			-- энергичный не сменится спокойным рывком.
 			+ CASE WHEN t.bpm IS NOT NULL AND (SELECT bpm FROM last_track) IS NOT NULL
 			       THEN -abs(t.bpm - (SELECT bpm FROM last_track))::float / 45.0 ELSE 0 END
+			-- Танцевальность (Essentia): второй ориентир настроения, если есть.
+			+ CASE WHEN t.danceability IS NULL THEN 0
+			       ELSE -abs(t.danceability - $11::float) / 1.5 END
+			-- Гармоничный переход: та же тоника, что у прошлого трака, звучит
+			-- слитно (та же лад-пара — сильнее, параллельная — слабее).
+			+ CASE WHEN t.music_key IS NOT NULL AND (SELECT music_key FROM last_track) IS NOT NULL
+			        AND t.music_key = (SELECT music_key FROM last_track)
+			       THEN CASE WHEN t.music_scale IS NOT DISTINCT FROM (SELECT music_scale FROM last_track)
+			                 THEN 0.4 ELSE 0.2 END
+			       ELSE 0 END
 			+ CASE WHEN t.artist_id IN (SELECT artist_id FROM recent_artists) THEN -2.0 ELSE 0 END
 			- COALESCE(ln(1 + sa.n), 0) * 1.2
 			- COALESCE(rg.n, 0) * 0.3
@@ -237,7 +249,7 @@ func (s *Store) pickWaveTrack(
 		) DESC
 		LIMIT 12`,
 		uid, mood.lo, mood.hi, mood.center, req.Exclude, lastID, artistShift, genreShift,
-		noRepeatHours, lastFew)
+		noRepeatHours, lastFew, mood.dc)
 	if err != nil {
 		return nil, err
 	}

@@ -20,7 +20,8 @@
 | `METADATA_ENABLED` | `false` | `true` — включить фоновый BPM-анализ и обогащение из внешних API (этап 04). |
 | `METADATA_INTERVAL` | `6h` | Интервал фонового цикла метаданных (Go duration). |
 | `BPM_WORKERS` | `2` | Параллелизм BPM-анализа (essentia ресурсоёмка). |
-| `ESSENTIA_BIN` | `essentia_streaming_extractor_music` | Путь/имя бинарника essentia. Если не найден — BPM-анализ тихо пропускается. |
+| `ESSENTIA_BIN` | `essentia_streaming_extractor_music` | Путь/имя бинарника Essentia music extractor для аудио-дескрипторов (danceability, тональность, replay gain, dynamic complexity). Если не найден — анализ дескрипторов тихо пропускается, каталог работает как прежде. |
+| `ESSENTIA_WORKERS` | `1` | Параллелизм анализа дескрипторов Essentia (экстрактор тяжёлый — по одному щадит сервер). |
 | `COVERS_DIR` | `/var/cache/covers` | Каталог кэша обложек (multi-size). |
 | `TAGWRITE_BACKUP_DIR` | *(пусто)* | Если задан — оригинал файла копируется сюда перед записью тегов. |
 | `TMDB_API_KEY` | *(пусто)* | Ключ TMDB для обогащения фильмов. Если пусто — источник отключён. |
@@ -74,6 +75,30 @@ EXTRA_MOUNT_MODE=ro
 Перед этим удалите хостовый симлинк на месте `EXTRA_MOUNT_DST` (иначе bind ляжет
 поверх симлинка и упадёт). Пустые `EXTRA_MOUNT_SRC/DST` → безвредный self-mount,
 маунт фактически отключён.
+
+## Аудио-дескрипторы (Essentia) — опционально
+
+Помимо BPM (aubio), Madok умеет считать более богатые дескрипторы треков через
+[Essentia](https://github.com/MTG/essentia) — `streaming_extractor_music`:
+**danceability**, **тональность** (key/scale), **replay gain** (для нормализации
+громкости) и **dynamic complexity**. Они делают «волну» (радио) многомернее:
+настроения учитывают не только темп, но и танцевальность, а переходы между
+треками — гармонию (та же тоника звучит слитно).
+
+Всё **опционально и безопасно**: анализатор авто-детектит бинарник и тихо
+простаивает, если его нет — каталог работает как прежде. Дескрипторы заполняются
+в фоне (как BPM); в админке есть ручной запуск и прогресс
+(`/api/v1/admin/essentia/analyze` и `…/status`). Essentia вызывается как
+ОТДЕЛЬНЫЙ процесс (как ffmpeg), поэтому её AGPLv3 не «заражает» сервер.
+
+Как включить (любой из способов), затем указать путь в `ESSENTIA_BIN`:
+1. **Готовый статический бинарник** MTG (проще всего) — со страницы
+   extractors Essentia; положить в PATH контейнера или примонтировать
+   (`EXTRA_MOUNT_*`), задать `ESSENTIA_BIN`.
+2. **Официальный образ** `docker.io/mtgupf/essentia` — взять бинарь оттуда.
+3. **Собрать из исходников** — `containers/Containerfile.essentia`
+   (тяжёлая C++-сборка, ~15–25 мин): `podman build -f
+   containers/Containerfile.essentia -t madok-media:essentia .`
 
 ## YAML-конфигурация (план — пока не реализовано)
 

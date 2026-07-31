@@ -1,0 +1,52 @@
+# ── ОПЦИОНАЛЬНО: образ Madok с бинарём Essentia для аудио-дескрипторов ──
+#
+# Madok сам по себе НЕ требует Essentia: анализатор дескрипторов
+# (danceability / тональность / громкость) авто-детектит бинарник
+# `essentia_streaming_extractor_music` и тихо простаивает, если его нет.
+# Этот файл — для тех, кто хочет включить анализ, собрав экстрактор из
+# исходников (AGPLv3, вызывается как ОТДЕЛЬНЫЙ процесс — как ffmpeg/aubio,
+# поэтому лицензия остаётся «на расстоянии вытянутой руки»).
+#
+# Сборка (нужно ~15–25 мин и несколько ГБ на диск):
+#   podman build -f containers/Containerfile.essentia -t madok-media:essentia .
+# Затем в compose.yml для сервиса app: image: madok-media:essentia
+# (или соберите основной образ и укажите его как BASE_IMAGE ниже).
+#
+# Проще, если не хотите собирать C++: MTG публикует статические бинарники
+# экстракторов и образ docker.io/mtgupf/essentia — можно взять готовый бинарь
+# оттуда и примонтировать его в PATH контейнера (EXTRA_MOUNT_* / ESSENTIA_BIN),
+# тогда этот Dockerfile не нужен вовсе.
+
+# ── Stage: сборка статического экстрактора из исходников MTG/essentia ──
+FROM debian:bookworm-slim AS essentia-builder
+
+# Пин на релизный тег — не master (воспроизводимость).
+ARG ESSENTIA_REF=v2.1_beta5
+
+RUN apt-get update && apt-get install -y --no-install-recommends \
+        git build-essential python3 python3-dev python3-numpy pkg-config \
+        libeigen3-dev libyaml-dev libfftw3-dev libsamplerate0-dev libtag1-dev \
+        libavcodec-dev libavformat-dev libavutil-dev libswresample-dev libchromaprint-dev \
+    && rm -rf /var/lib/apt/lists/*
+
+WORKDIR /src
+RUN git clone --depth 1 --branch "${ESSENTIA_REF}" https://github.com/MTG/essentia.git .
+# --build-static + --with-static-examples → build/src/examples/essentia_streaming_extractor_music
+RUN python3 waf configure --build-static --with-static-examples --lightweight= --fft=FFTW && \
+    python3 waf && \
+    cp build/src/examples/essentia_streaming_extractor_music /essentia_streaming_extractor_music
+
+# ── Stage: основной рантайм Madok + бинарь и его runtime-библиотеки ──
+# BASE_IMAGE — уже собранный основной образ Madok (см. Containerfile).
+ARG BASE_IMAGE=madok-media:latest
+FROM ${BASE_IMAGE}
+
+USER root
+# Экстрактор слинкован с системными libav/fftw/taglib/samplerate/chromaprint —
+# их нужно доставить в рантайм (ffmpeg тянет часть, но не все).
+RUN apt-get update && apt-get install -y --no-install-recommends \
+        libfftw3-single3 libsamplerate0 libtag1v5 libyaml-0-2 libchromaprint1 \
+        libavcodec59 libavformat59 libavutil57 libswresample4 \
+    && rm -rf /var/lib/apt/lists/*
+COPY --from=essentia-builder /essentia_streaming_extractor_music /usr/local/bin/essentia_streaming_extractor_music
+USER appuser
