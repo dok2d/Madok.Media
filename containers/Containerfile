@@ -49,6 +49,42 @@ RUN apt-get update && \
 RUN groupadd -g 1000 appuser && \
     useradd -u 1000 -g appuser -s /bin/sh -m appuser
 
+# ── Опциональные аудио-анализаторы (ANALYZERS=none|essentia|full) ──────
+# Управляется из containers/.env (compose пробрасывает build-arg):
+#   none     — лёгкий образ, анализаторы отключены (по умолчанию);
+#   essentia — +статический экстрактор дескрипторов (~60 МБ, готовый бинарь
+#              с essentia.upf.edu, без компиляции): danceability/тональность/
+#              replay gain → нормализация громкости и умная волна;
+#   full     — + python3 + essentia-tensorflow + модель MusiCNN (~1 ГБ):
+#              ML-похожесть по звучанию (волна от трека, /tracks/{id}/similar).
+# ⚠ Модели MTG (full) — CC BY-NC-SA 4.0, некоммерческое использование.
+ARG ANALYZERS=none
+ENV MADOK_ML_MODELS=/opt/essentia-models
+# Скрипт лежит вне PATH; в PATH попадает только при full — иначе сервер счёл
+# бы ML-анализатор «доступным» без python/TF и падал бы на каждом треке.
+COPY tools/madok-ml-analyze /opt/madok/tools/madok-ml-analyze
+RUN set -e; \
+    if [ "$ANALYZERS" = "essentia" ] || [ "$ANALYZERS" = "full" ]; then \
+        apt-get update && \
+        apt-get install -y --no-install-recommends ca-certificates && \
+        rm -rf /var/lib/apt/lists/* && \
+        wget -qO /tmp/ess.tar.gz https://essentia.upf.edu/extractors/essentia-extractors-v2.1_beta2-linux-x86_64.tar.gz && \
+        tar -xzf /tmp/ess.tar.gz -C /tmp && \
+        find /tmp -name 'streaming_extractor_music' -type f \
+            -exec install -m 0755 {} /usr/local/bin/essentia_streaming_extractor_music \; && \
+        rm -rf /tmp/ess.tar.gz /tmp/essentia-extractors*; \
+    fi; \
+    if [ "$ANALYZERS" = "full" ]; then \
+        apt-get update && \
+        apt-get install -y --no-install-recommends python3 python3-pip ca-certificates && \
+        rm -rf /var/lib/apt/lists/* && \
+        pip3 install --no-cache-dir --break-system-packages essentia-tensorflow && \
+        mkdir -p /opt/essentia-models && \
+        wget -qO /opt/essentia-models/msd-musicnn-1.pb https://essentia.upf.edu/models/feature-extractors/musicnn/msd-musicnn-1.pb && \
+        wget -qO /opt/essentia-models/msd-musicnn-1.json https://essentia.upf.edu/models/autotagging/msd/msd-musicnn-1.json && \
+        install -m 0755 /opt/madok/tools/madok-ml-analyze /usr/local/bin/madok-ml-analyze; \
+    fi
+
 WORKDIR /app
 COPY --from=gobuilder /madok-media /usr/local/bin/madok-media
 COPY migrations /app/migrations

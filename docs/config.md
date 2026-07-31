@@ -93,14 +93,14 @@ EXTRA_MOUNT_MODE=ro
 (`/api/v1/admin/essentia/analyze` и `…/status`). Essentia вызывается как
 ОТДЕЛЬНЫЙ процесс (как ffmpeg), поэтому её AGPLv3 не «заражает» сервер.
 
-Как включить (любой из способов), затем указать путь в `ESSENTIA_BIN`:
-1. **Готовый статический бинарник** MTG (проще всего) — со страницы
-   extractors Essentia; положить в PATH контейнера или примонтировать
-   (`EXTRA_MOUNT_*`), задать `ESSENTIA_BIN`.
-2. **Официальный образ** `docker.io/mtgupf/essentia` — взять бинарь оттуда.
-3. **Собрать из исходников** — `containers/Containerfile.essentia`
-   (тяжёлая C++-сборка, ~15–25 мин): `podman build -f
-   containers/Containerfile.essentia -t madok-media:essentia .`
+**Включение — одна переменная в `containers/.env`:**
+```
+ANALYZERS=essentia   # или full (см. ниже), затем podman-compose up -d --build
+```
+При сборке образа скачивается готовый статический экстрактор (~60 МБ,
+без компиляции). Альтернативы: свой бинарь в PATH/`ESSENTIA_BIN`
+(например, из образа `docker.io/mtgupf/essentia`) или сборка из исходников —
+`containers/Containerfile.essentia`.
 
 ## ML-похожесть по звучанию (MusiCNN) — опционально
 
@@ -115,15 +115,15 @@ EXTRA_MOUNT_MODE=ro
 близости, ~миллисекунды даже на 100k треков) — **pgvector не нужен**.
 Как и все анализаторы — опционально: нет бинарника → фича тихо выключена.
 
-Включение:
+**Включение — одна переменная в `containers/.env`:**
 ```
-pip install essentia-tensorflow
-mkdir -p /opt/essentia-models && cd /opt/essentia-models
-wget https://essentia.upf.edu/models/feature-extractors/musicnn/msd-musicnn-1.pb
-wget https://essentia.upf.edu/models/autotagging/msd/msd-musicnn-1.json
-# tools/madok-ml-analyze в PATH (или ML_BIN=/путь/к/скрипту), chmod +x
+ANALYZERS=full       # затем podman-compose up -d --build (образ +~1 ГБ)
 ```
-Затем в админке «ML-эмбеддинги» (или фоновый метацикл сам подхватит).
+При сборке ставятся python3 + essentia-tensorflow + модель MusiCNN и скрипт
+`tools/madok-ml-analyze` попадает в PATH. (Вне контейнера то же самое руками:
+pip install essentia-tensorflow, две модели в `MADOK_ML_MODELS`, скрипт в
+PATH/`ML_BIN`.) Затем в админке «ML-эмбеддинги» — или фоновый метацикл сам
+подхватит.
 Ресурсы: ~5–15 с/трек на ядро CPU, ~2 ГБ RAM во время анализа, ~5 КБ/трек в БД.
 
 ⚠️ Лицензии: essentia — AGPLv3 (вызывается отдельным процессом); готовые

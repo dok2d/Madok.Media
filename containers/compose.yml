@@ -24,6 +24,10 @@ services:
     build:
       context: ..
       dockerfile: containers/Containerfile
+      args:
+        # none | essentia | full — опциональные аудио-анализаторы, см.
+        # Containerfile и docs/config.md. Меняется в .env + пересборка.
+        ANALYZERS: "${ANALYZERS:-none}"
     restart: unless-stopped
     environment:
       LISTEN_ADDR: ":8080"
