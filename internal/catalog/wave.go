@@ -307,7 +307,8 @@ func (s *Store) pickSeededTrack(
 	}
 	rows, err := s.pool.Query(r.Context(), `
 		WITH seed AS (
-			SELECT artist_id, genre_id, year, bpm FROM tracks WHERE id = $2::uuid
+			SELECT artist_id, genre_id, year, bpm, danceability, music_key, music_scale
+			FROM tracks WHERE id = $2::uuid
 		), seed_sim AS (
 			SELECT similar_id AS id FROM artist_similar
 			WHERE artist_id = (SELECT artist_id FROM seed)
@@ -366,6 +367,15 @@ func (s *Store) pickSeededTrack(
 			       THEN 0.8 * (1 - LEAST(abs(t.year - (SELECT year FROM seed)), 20)::float / 20.0) ELSE 0 END
 			+ CASE WHEN t.bpm IS NULL OR (SELECT bpm FROM seed) IS NULL THEN -0.2
 			       ELSE -abs(t.bpm - (SELECT bpm FROM seed))::float / 40.0 END
+			-- Танцевальность как у seed — «похожесть по ощущению», не только темп.
+			+ CASE WHEN t.danceability IS NULL OR (SELECT danceability FROM seed) IS NULL THEN 0
+			       ELSE -abs(t.danceability - (SELECT danceability FROM seed)) / 1.5 END
+			-- Общая тоника с seed — гармонически близкий кандидат.
+			+ CASE WHEN t.music_key IS NOT NULL AND (SELECT music_key FROM seed) IS NOT NULL
+			        AND t.music_key = (SELECT music_key FROM seed)
+			       THEN CASE WHEN t.music_scale IS NOT DISTINCT FROM (SELECT music_scale FROM seed)
+			                 THEN 0.4 ELSE 0.2 END
+			       ELSE 0 END
 			+ COALESCE(aa.score / NULLIF(am.m, 0), 0) * 0.8
 			+ COALESCE(ga.score / NULLIF(gm.m, 0), 0) * 0.5
 			+ CASE WHEN f.track_id IS NOT NULL THEN 0.3 ELSE 0 END

@@ -10,6 +10,8 @@
     genre: { label: 'Жанр', ops: ['in'], kind: 'list' },
     year: { label: 'Год', ops: ['between', 'gte', 'lte', 'eq'], kind: 'range' },
     bpm: { label: 'BPM', ops: ['between', 'gte', 'lte', 'eq'], kind: 'range' },
+    danceability: { label: 'Танцевальность (0–3)', ops: ['between', 'gte', 'lte'], kind: 'range' },
+    music_key: { label: 'Тональность', ops: ['in'], kind: 'list' },
     duration_seconds: { label: 'Длительность (с)', ops: ['between', 'gte', 'lte'], kind: 'range' },
     added_at: { label: 'Добавлено', ops: ['newer_than_days'], kind: 'num' },
     last_played_at: { label: 'Последнее прослушивание', ops: ['older_than_days'], kind: 'num' },
@@ -127,12 +129,12 @@
       {#if FIELDS[c.field].kind === 'bool'}
         <label><input type="checkbox" bind:checked={c.b} /> да</label>
       {:else if FIELDS[c.field].kind === 'list'}
-        <input placeholder="через запятую" bind:value={c.v} />
+        <input placeholder={c.field === 'music_key' ? 'напр. C, A minor, F# major' : 'через запятую'} bind:value={c.v} />
       {:else if c.op === 'between'}
-        <input type="number" placeholder="от" bind:value={c.v} />
-        <input type="number" placeholder="до" bind:value={c.v2} />
+        <input type="number" step="any" placeholder="от" bind:value={c.v} />
+        <input type="number" step="any" placeholder="до" bind:value={c.v2} />
       {:else}
-        <input type="number" bind:value={c.v} />
+        <input type="number" step="any" bind:value={c.v} />
       {/if}
       <button class="x" on:click={() => removeCond(i)} aria-label="Удалить"><Icon name="trash" size={16} /></button>
     </div>
@@ -145,6 +147,7 @@
       <option value="title">Название</option>
       <option value="year">Год</option>
       <option value="bpm">BPM</option>
+      <option value="danceability">Танцевальность</option>
       <option value="recently_added">Недавно добавленные</option>
       <option value="most_played">Часто играемые</option>
       <option value="random">Случайно</option>

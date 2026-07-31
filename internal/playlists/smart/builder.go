@@ -137,8 +137,35 @@ func buildCondition(n Node, uid string, a *argList) (string, error) {
 				p, p), nil
 		}
 		return fmt.Sprintf("t.%s = ANY(%s)", n.Field, a.add(vals)), nil
-	case "year", "bpm", "duration_seconds":
+	case "year", "bpm", "duration_seconds", "danceability":
 		return numericCondition("t."+n.Field, n, a)
+	case "music_key":
+		// Тональность (Essentia): значение "C"/"F#" или "C minor" (тоника+лад).
+		if n.Op != "in" {
+			return "", fmt.Errorf("music_key supports only 'in'")
+		}
+		vals, err := decodeStrings(n.Value)
+		if err != nil {
+			return "", err
+		}
+		keys, scales := []string{}, []string{}
+		for _, v := range vals {
+			parts := strings.Fields(v)
+			if len(parts) == 0 {
+				continue
+			}
+			keys = append(keys, parts[0])
+			if len(parts) > 1 {
+				scales = append(scales, strings.ToLower(parts[1]))
+			} else {
+				scales = append(scales, "") // любой лад
+			}
+		}
+		// Пары (key, scale); пустой scale матчит любой лад.
+		return fmt.Sprintf(
+			`EXISTS (SELECT 1 FROM unnest(%s::text[], %s::text[]) AS mk(k, sc)
+			 WHERE t.music_key = mk.k AND (mk.sc = '' OR t.music_scale = mk.sc))`,
+			a.add(keys), a.add(scales)), nil
 	case "added_at":
 		if n.Op != "newer_than_days" {
 			return "", fmt.Errorf("added_at supports only 'newer_than_days'")
@@ -225,6 +252,8 @@ func buildSort(sort, order, uid string) string {
 		return "t.year " + dir + " NULLS LAST"
 	case "bpm":
 		return "t.bpm " + dir + " NULLS LAST"
+	case "danceability":
+		return "t.danceability " + dir + " NULLS LAST"
 	case "most_played":
 		return fmt.Sprintf("(SELECT count(*) FROM listening_events le WHERE le.track_id=t.id AND le.user_id=%s) %s", uid, dir)
 	default:

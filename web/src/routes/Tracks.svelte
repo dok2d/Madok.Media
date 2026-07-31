@@ -31,11 +31,13 @@
   // Only offer filters that actually match data (no dead filters).
   let genres: Genre[] = [];
   let hasBpm = false;
+  let hasDance = false;
   onMount(async () => {
     try {
-      const f = await api.get<{ genres: Genre[]; has_bpm: boolean }>('/catalog/facets');
+      const f = await api.get<{ genres: Genre[]; has_bpm: boolean; has_danceability?: boolean }>('/catalog/facets');
       genres = f.genres ?? [];
       hasBpm = !!f.has_bpm;
+      hasDance = !!f.has_danceability;
     } catch {
       /* facets are optional */
     }
@@ -130,6 +132,7 @@
       <option value="title">По названию</option>
       <option value="recently_added">Недавно добавленные</option>
       {#if hasBpm}<option value="bpm">По BPM</option>{/if}
+      {#if hasDance}<option value="danceability">По танцевальности</option>{/if}
     </select>
     <button
       class="ord"

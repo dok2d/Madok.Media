@@ -339,6 +339,9 @@ type PlaylistTrack struct {
 	AlbumID         *string  `json:"album_id,omitempty"`
 	AlbumTitle      *string  `json:"album_title,omitempty"`
 	DurationSeconds *float64 `json:"duration_seconds,omitempty"`
+	// ReplayGain для нормализации громкости в плеере (тег, иначе Essentia).
+	ReplayGainTrack *float64 `json:"replaygain_track,omitempty"`
+	ReplayGainAlbum *float64 `json:"replaygain_album,omitempty"`
 	Favorite        bool     `json:"favorite"`
 }
 
@@ -374,7 +377,8 @@ func (s *Store) markFavorites(ctx context.Context, uid string, tracks []Playlist
 
 func (s *Store) tracks(ctx context.Context, plID string) ([]PlaylistTrack, error) {
 	rows, err := s.pool.Query(ctx, `
-		SELECT t.id, t.title, t.artist_id, ar.name, t.album_id, al.title, t.duration_seconds
+		SELECT t.id, t.title, t.artist_id, ar.name, t.album_id, al.title, t.duration_seconds,
+			COALESCE(t.replaygain_track, t.replay_gain), t.replaygain_album
 		FROM playlist_tracks pt
 		JOIN tracks t ON t.id = pt.track_id
 		LEFT JOIN artists ar ON ar.id = t.artist_id
@@ -388,7 +392,8 @@ func (s *Store) tracks(ctx context.Context, plID string) ([]PlaylistTrack, error
 	out := []PlaylistTrack{}
 	for rows.Next() {
 		var t PlaylistTrack
-		if err := rows.Scan(&t.ID, &t.Title, &t.ArtistID, &t.ArtistName, &t.AlbumID, &t.AlbumTitle, &t.DurationSeconds); err != nil {
+		if err := rows.Scan(&t.ID, &t.Title, &t.ArtistID, &t.ArtistName, &t.AlbumID, &t.AlbumTitle, &t.DurationSeconds,
+			&t.ReplayGainTrack, &t.ReplayGainAlbum); err != nil {
 			return nil, err
 		}
 		out = append(out, t)

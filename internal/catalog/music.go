@@ -27,7 +27,7 @@ const catalogArtistFilter = ` AND (EXISTS (SELECT 1 FROM tracks t WHERE t.artist
 
 var artistSort = map[string]string{"name": "sort_name", "recently_added": "created_at", "": "sort_name"}
 var albumSort = map[string]string{"title": "title", "year": "year", "recently_added": "created_at", "": "title"}
-var trackSort = map[string]string{"title": "t.title", "recently_added": "t.created_at", "bpm": "t.bpm", "": "t.title"}
+var trackSort = map[string]string{"title": "t.title", "recently_added": "t.created_at", "bpm": "t.bpm", "danceability": "t.danceability", "": "t.title"}
 
 // ── Artists ────────────────────────────────────────────────────────
 
@@ -512,7 +512,9 @@ const trackSelect = `
 	SELECT t.id, COALESCE(o.title, t.title), t.artist_id, COALESCE(o.artist, ar.name),
 		t.album_id, COALESCE(o.album, al.title),
 		COALESCE(o.track_no, t.track_no), COALESCE(o.disc_no, t.disc_no), COALESCE(o.year, t.year),
-		t.genre_id, t.duration_seconds, t.bitrate, t.format, t.bpm, t.replaygain_track, t.replaygain_album,
+		t.genre_id, t.duration_seconds, t.bitrate, t.format, t.bpm,
+		COALESCE(t.replaygain_track, t.replay_gain), t.replaygain_album,
+		t.danceability, t.music_key, t.music_scale,
 		(t.lyrics IS NOT NULL AND t.lyrics <> ''), t.created_at,
 		` + trackArtistsAgg + `
 	FROM tracks t
@@ -646,9 +648,10 @@ func (s *Store) listGenres(w http.ResponseWriter, r *http.Request) {
 func (s *Store) catalogFacets(w http.ResponseWriter, r *http.Request) {
 	ctx := r.Context()
 	out := struct {
-		Genres []Genre `json:"genres"`
-		Years  []int   `json:"years"`
-		HasBPM bool    `json:"has_bpm"`
+		Genres          []Genre `json:"genres"`
+		Years           []int   `json:"years"`
+		HasBPM          bool    `json:"has_bpm"`
+		HasDanceability bool    `json:"has_danceability"`
 	}{Genres: []Genre{}, Years: []int{}}
 
 	if rows, err := s.pool.Query(ctx, `SELECT id, name FROM genres g
@@ -674,6 +677,8 @@ func (s *Store) catalogFacets(w http.ResponseWriter, r *http.Request) {
 	}
 	_ = s.pool.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM tracks
 		WHERE bpm IS NOT NULL AND section_id IS NULL AND deleted_at IS NULL)`).Scan(&out.HasBPM)
+	_ = s.pool.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM tracks
+		WHERE danceability IS NOT NULL AND section_id IS NULL AND deleted_at IS NULL)`).Scan(&out.HasDanceability)
 
 	writeJSON(w, http.StatusOK, out)
 }
@@ -836,7 +841,8 @@ func scanTracks(rows interface {
 		var artistsJSON []byte
 		if err := rows.Scan(&t.ID, &t.Title, &t.ArtistID, &t.ArtistName, &t.AlbumID, &t.AlbumTitle,
 			&t.TrackNo, &t.DiscNo, &t.Year, &t.GenreID, &t.DurationSeconds, &t.Bitrate, &t.Format, &t.BPM,
-			&t.ReplayGainTrack, &t.ReplayGainAlbum, &t.HasLyrics, &t.CreatedAt, &artistsJSON); err != nil {
+			&t.ReplayGainTrack, &t.ReplayGainAlbum, &t.Danceability, &t.MusicKey, &t.MusicScale,
+			&t.HasLyrics, &t.CreatedAt, &artistsJSON); err != nil {
 			return nil, err
 		}
 		_ = json.Unmarshal(artistsJSON, &t.Artists)

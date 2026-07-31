@@ -93,7 +93,8 @@ func (s *Store) trackDetails(ctx context.Context, ids []string) ([]PlaylistTrack
 		return []PlaylistTrack{}, nil
 	}
 	rows, err := s.pool.Query(ctx, `
-		SELECT t.id, t.title, t.artist_id, ar.name, t.album_id, al.title, t.duration_seconds
+		SELECT t.id, t.title, t.artist_id, ar.name, t.album_id, al.title, t.duration_seconds,
+			COALESCE(t.replaygain_track, t.replay_gain), t.replaygain_album
 		FROM unnest($1::uuid[]) WITH ORDINALITY AS u(id, ord)
 		JOIN tracks t ON t.id = u.id
 		LEFT JOIN artists ar ON ar.id = t.artist_id
@@ -106,7 +107,8 @@ func (s *Store) trackDetails(ctx context.Context, ids []string) ([]PlaylistTrack
 	out := []PlaylistTrack{}
 	for rows.Next() {
 		var t PlaylistTrack
-		if err := rows.Scan(&t.ID, &t.Title, &t.ArtistID, &t.ArtistName, &t.AlbumID, &t.AlbumTitle, &t.DurationSeconds); err != nil {
+		if err := rows.Scan(&t.ID, &t.Title, &t.ArtistID, &t.ArtistName, &t.AlbumID, &t.AlbumTitle, &t.DurationSeconds,
+			&t.ReplayGainTrack, &t.ReplayGainAlbum); err != nil {
 			return nil, err
 		}
 		out = append(out, t)

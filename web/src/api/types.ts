@@ -127,6 +127,9 @@ export interface Track {
   bpm?: number;
   replaygain_track?: number;
   replaygain_album?: number;
+  danceability?: number;
+  music_key?: string;
+  music_scale?: string;
   has_lyrics?: boolean;
   favorite?: boolean;
 }
