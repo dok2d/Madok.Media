@@ -63,25 +63,34 @@ ENV MADOK_ML_MODELS=/opt/essentia-models
 # Скрипт лежит вне PATH; в PATH попадает только при full — иначе сервер счёл
 # бы ML-анализатор «доступным» без python/TF и падал бы на каждом треке.
 COPY tools/madok-ml-analyze /opt/madok/tools/madok-ml-analyze
+# Шаги разбиты на отдельные слои, чтобы обрыв сети на одном (сервер MTG
+# бывает медленным) не перечёркивал уже скачанное; wget — с ретраями.
 RUN set -e; \
     if [ "$ANALYZERS" = "essentia" ] || [ "$ANALYZERS" = "full" ]; then \
         apt-get update && \
         apt-get install -y --no-install-recommends ca-certificates && \
         rm -rf /var/lib/apt/lists/* && \
-        wget -qO /tmp/ess.tar.gz https://essentia.upf.edu/extractors/essentia-extractors-v2.1_beta2-linux-x86_64.tar.gz && \
+        wget --tries=5 --timeout=60 --waitretry=10 --retry-connrefused -qO /tmp/ess.tar.gz \
+            https://essentia.upf.edu/extractors/essentia-extractors-v2.1_beta2-linux-x86_64.tar.gz && \
         tar -xzf /tmp/ess.tar.gz -C /tmp && \
         find /tmp -name 'streaming_extractor_music' -type f \
             -exec install -m 0755 {} /usr/local/bin/essentia_streaming_extractor_music \; && \
         rm -rf /tmp/ess.tar.gz /tmp/essentia-extractors*; \
-    fi; \
+    fi
+RUN set -e; \
     if [ "$ANALYZERS" = "full" ]; then \
         apt-get update && \
         apt-get install -y --no-install-recommends python3 python3-pip ca-certificates && \
         rm -rf /var/lib/apt/lists/* && \
-        pip3 install --no-cache-dir --break-system-packages essentia-tensorflow && \
+        pip3 install --no-cache-dir --break-system-packages essentia-tensorflow; \
+    fi
+RUN set -e; \
+    if [ "$ANALYZERS" = "full" ]; then \
         mkdir -p /opt/essentia-models && \
-        wget -qO /opt/essentia-models/msd-musicnn-1.pb https://essentia.upf.edu/models/feature-extractors/musicnn/msd-musicnn-1.pb && \
-        wget -qO /opt/essentia-models/msd-musicnn-1.json https://essentia.upf.edu/models/autotagging/msd/msd-musicnn-1.json && \
+        wget --tries=10 --timeout=60 --waitretry=15 --retry-connrefused -qO /opt/essentia-models/msd-musicnn-1.pb \
+            https://essentia.upf.edu/models/feature-extractors/musicnn/msd-musicnn-1.pb && \
+        wget --tries=10 --timeout=60 --waitretry=15 --retry-connrefused -qO /opt/essentia-models/msd-musicnn-1.json \
+            https://essentia.upf.edu/models/autotagging/msd/msd-musicnn-1.json && \
         install -m 0755 /opt/madok/tools/madok-ml-analyze /usr/local/bin/madok-ml-analyze; \
     fi
 
