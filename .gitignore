@@ -28,3 +28,7 @@ Thumbs.db
 android-app/
 # Scratch/third-party clones for research (e.g. temp/essentia) — never vendored.
 temp/
+
+# Prefetched analyzer artifacts for image build (containers/downloads/README).
+containers/downloads/*
+!containers/downloads/.gitkeep
