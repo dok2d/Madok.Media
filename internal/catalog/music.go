@@ -514,7 +514,7 @@ const trackSelect = `
 		COALESCE(o.track_no, t.track_no), COALESCE(o.disc_no, t.disc_no), COALESCE(o.year, t.year),
 		t.genre_id, t.duration_seconds, t.bitrate, t.format, t.bpm,
 		COALESCE(t.replaygain_track, t.replay_gain), t.replaygain_album,
-		t.danceability, t.music_key, t.music_scale,
+		t.danceability, t.music_key, t.music_scale, t.ml_tags,
 		(t.lyrics IS NOT NULL AND t.lyrics <> ''), t.created_at,
 		` + trackArtistsAgg + `
 	FROM tracks t
@@ -529,6 +529,15 @@ func (s *Store) listTracks(w http.ResponseWriter, r *http.Request) {
 
 	where := "WHERE t.deleted_at IS NULL AND t.section_id IS NULL"
 	args := []interface{}{}
+	// Батч по id (до 200): клиент освежает мету оффлайн-кэша одним запросом.
+	if v := q.Get("ids"); v != "" {
+		ids := strings.Split(v, ",")
+		if len(ids) > 200 {
+			ids = ids[:200]
+		}
+		args = append(args, ids)
+		where += fmt.Sprintf(" AND t.id = ANY($%d::uuid[])", len(args))
+	}
 	if v := q.Get("artist_id"); v != "" {
 		args = append(args, v)
 		where += fmt.Sprintf(" AND t.artist_id = $%d", len(args))
@@ -838,14 +847,17 @@ func scanTracks(rows interface {
 	out := []Track{}
 	for rows.Next() {
 		var t Track
-		var artistsJSON []byte
+		var artistsJSON, mlTagsJSON []byte
 		if err := rows.Scan(&t.ID, &t.Title, &t.ArtistID, &t.ArtistName, &t.AlbumID, &t.AlbumTitle,
 			&t.TrackNo, &t.DiscNo, &t.Year, &t.GenreID, &t.DurationSeconds, &t.Bitrate, &t.Format, &t.BPM,
-			&t.ReplayGainTrack, &t.ReplayGainAlbum, &t.Danceability, &t.MusicKey, &t.MusicScale,
+			&t.ReplayGainTrack, &t.ReplayGainAlbum, &t.Danceability, &t.MusicKey, &t.MusicScale, &mlTagsJSON,
 			&t.HasLyrics, &t.CreatedAt, &artistsJSON); err != nil {
 			return nil, err
 		}
 		_ = json.Unmarshal(artistsJSON, &t.Artists)
+		if len(mlTagsJSON) > 0 {
+			_ = json.Unmarshal(mlTagsJSON, &t.MLTags)
+		}
 		out = append(out, t)
 	}
 	return out, rows.Err()

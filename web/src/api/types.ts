@@ -130,6 +130,7 @@ export interface Track {
   danceability?: number;
   music_key?: string;
   music_scale?: string;
+  ml_tags?: Record<string, number>;
   has_lyrics?: boolean;
   favorite?: boolean;
 }

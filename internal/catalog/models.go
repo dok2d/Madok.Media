@@ -56,6 +56,9 @@ type Track struct {
 	Danceability    *float64    `json:"danceability,omitempty"`
 	MusicKey        *string     `json:"music_key,omitempty"`
 	MusicScale      *string     `json:"music_scale,omitempty"`
+	// MLTags: авто-теги MusiCNN {тег: вероятность} — жанр/настроение трека
+	// (питает подбор пресетов визуализатора и будущие фичи).
+	MLTags map[string]float64 `json:"ml_tags,omitempty"`
 	HasLyrics       bool        `json:"has_lyrics"`
 	CreatedAt       time.Time   `json:"created_at"`
 	// Favorite: залайкан ли трек текущим пользователем. Заполняется

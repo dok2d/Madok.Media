@@ -16,8 +16,44 @@
 
   const dispatch = createEventDispatcher<{ close: void }>();
 
-  const PRESET_SECONDS = 25; // auto-rotate cadence
+  const PRESET_SECONDS = 25; // fallback cadence when the track has no BPM
   const BLEND_SECONDS = 2.7;
+
+  // ── Настроение: трек → категория пресетов ────────────────────────────
+  // Дескрипторы Essentia/MusiCNN знают характер трека; пресеты MilkDrop —
+  // по именам (сцена даёт выразительные названия). Совпадение неточное, но
+  // смещает ротацию: на балладе не полыхает кислотный стробоскоп.
+  type Mood = 'calm' | 'mid' | 'energetic';
+  const CALM_TAGS = ['chillout', 'chill', 'ambient', 'mellow', 'easy listening', 'acoustic', 'classical', 'soft', 'quiet', 'sad', 'slow', 'jazz', 'folk', 'ballad', 'instrumental piano'];
+  const ENERGETIC_TAGS = ['dance', 'electronic', 'electro', 'techno', 'house', 'trance', 'rock', 'hard rock', 'metal', 'heavy metal', 'punk', 'party', 'club', 'drum and bass', 'rap', 'hip-hop'];
+  function trackMood(t: { ml_tags?: Record<string, number>; danceability?: number } | null): Mood {
+    if (!t) return 'mid';
+    let calm = 0;
+    let energetic = 0;
+    for (const [tag, p] of Object.entries(t.ml_tags ?? {})) {
+      const lc = tag.toLowerCase();
+      if (CALM_TAGS.some((w) => lc.includes(w))) calm += p;
+      if (ENERGETIC_TAGS.some((w) => lc.includes(w))) energetic += p;
+    }
+    // Танцевальность — второй голос, когда теги молчат или спорят.
+    const d = t.danceability;
+    if (d !== undefined && d !== null) {
+      if (d >= 1.25) energetic += 0.5;
+      else if (d <= 0.85) calm += 0.5;
+    }
+    if (energetic > calm + 0.25) return 'energetic';
+    if (calm > energetic + 0.25) return 'calm';
+    return 'mid';
+  }
+
+  const CALM_PRESET_WORDS = ['aqua', 'calm', 'drift', 'slow', 'soft', 'dream', 'flow', 'liquid', 'zen', 'ocean', 'water', 'cloud', 'gentle', 'ambient', 'moon', 'aurora', 'mystic'];
+  const ENERGETIC_PRESET_WORDS = ['storm', 'fire', 'hyper', 'acid', 'rave', 'electric', 'chaos', 'warp', 'speed', 'dance', 'disco', 'flash', 'pulse', 'bomb', 'explos', 'inferno', 'laser', 'strobe'];
+  function presetMood(name: string): Mood {
+    const lc = name.toLowerCase();
+    if (ENERGETIC_PRESET_WORDS.some((w) => lc.includes(w))) return 'energetic';
+    if (CALM_PRESET_WORDS.some((w) => lc.includes(w))) return 'calm';
+    return 'mid'; // нейтральные подходят всем
+  }
 
   let canvas: HTMLCanvasElement;
   let error = '';
@@ -89,8 +125,26 @@
       if (rotate) clearInterval(rotate);
       rotate = null;
     } else {
-      rotate = setInterval(() => nextPreset(), PRESET_SECONDS * 1000);
+      scheduleRotate();
     }
+  }
+
+  // Смена пресета — по музыкальной сетке, а не по секундомеру: интервал =
+  // 32 бита трека (кламп в разумные секунды), отсчёт с начала трека. Без
+  // BPM — прежний таймер. Точная фаза бита не хранится, но перезапуск сетки
+  // на смене трека держит переключения «в такт» достаточно убедительно.
+  function rotateMs(): number {
+    const bpm = track?.bpm;
+    if (!bpm || bpm < 40 || bpm > 300) return PRESET_SECONDS * 1000;
+    let ms = (60_000 / bpm) * 32;
+    while (ms < 14_000) ms *= 2; // очень быстрый темп — 64 бита
+    while (ms > 50_000) ms /= 2; // очень медленный — 16 битов
+    return ms;
+  }
+  function scheduleRotate() {
+    if (rotate) clearInterval(rotate);
+    rotate = null;
+    if (!rotatePaused) rotate = setInterval(() => nextPreset(), rotateMs());
   }
 
   function flashName(name: string) {
@@ -107,6 +161,16 @@
     if (usable.length === 0) {
       error = 'Ни один пресет не загрузился.';
       return;
+    }
+    // Настроение трека сужает пул: энергичный трек — энергичные+нейтральные
+    // пресеты, спокойный — спокойные+нейтральные. Пусто → без фильтра.
+    const mood = trackMood(track);
+    if (mood !== 'mid') {
+      const fit = usable.filter((k) => {
+        const m = presetMood(k);
+        return m === mood || m === 'mid';
+      });
+      if (fit.length >= 5) usable = fit;
     }
     // Random rotation leans toward liked presets without looping only them.
     const likedPool = usable.filter((k) => likedPresets.has(k));
@@ -162,7 +226,7 @@
         visualizer!.connectAudio(tap.node);
         resize();
         nextPreset();
-        rotate = setInterval(() => nextPreset(), PRESET_SECONDS * 1000);
+        scheduleRotate();
         const loop = () => {
           if (!alive) return;
           try {
@@ -224,6 +288,21 @@
   });
 
   $: track = $player.queue[$player.activeIndex] ?? null;
+
+  // Смена трека: пересброс бит-сетки ротации; если настроение изменилось —
+  // мягко уводим в подходящий пресет (долгий бленд, без рывка).
+  let lastTrackId = '';
+  let lastMood: Mood = 'mid';
+  $: if (track && track.id !== lastTrackId) {
+    const first = lastTrackId === '';
+    lastTrackId = track.id;
+    const m = trackMood(track);
+    if (visualizer) {
+      scheduleRotate();
+      if (!first && m !== lastMood) nextPreset(true, BLEND_SECONDS * 1.6);
+    }
+    lastMood = m;
+  }
 </script>
 
 <div class="vis" role="presentation">
