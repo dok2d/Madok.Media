@@ -647,12 +647,25 @@ func runMetadataLoop(ctx context.Context, log *slog.Logger, interval time.Durati
 		if _, err := bpm.RunOnce(ctx); err != nil && !errors.Is(err, metadata.ErrBusy) {
 			log.Warn("bpm analysis run failed", "error", err)
 		}
-		if _, err := essentia.RunOnce(ctx); err != nil && !errors.Is(err, metadata.ErrEssentiaBusy) {
-			log.Warn("essentia analysis run failed", "error", err)
-		}
-		if _, err := ml.RunOnce(ctx); err != nil && !errors.Is(err, metadata.ErrMLBusy) {
-			log.Warn("ml analysis run failed", "error", err)
-		}
+		// Essentia и ML — ПАРАЛЛЕЛЬНО: на большой библиотеке полный проход
+		// дескрипторов занимает недели, и последовательный порядок означал бы,
+		// что ML-эмбеддинги не начнутся вовсе. Анализаторы независимы (свои
+		// guard'ы), у каждого свой пул воркеров.
+		var wgA sync.WaitGroup
+		wgA.Add(2)
+		go func() {
+			defer wgA.Done()
+			if _, err := essentia.RunOnce(ctx); err != nil && !errors.Is(err, metadata.ErrEssentiaBusy) {
+				log.Warn("essentia analysis run failed", "error", err)
+			}
+		}()
+		go func() {
+			defer wgA.Done()
+			if _, err := ml.RunOnce(ctx); err != nil && !errors.Is(err, metadata.ErrMLBusy) {
+				log.Warn("ml analysis run failed", "error", err)
+			}
+		}()
+		wgA.Wait()
 		if err := enricher.RunOnce(ctx); err != nil {
 			log.Warn("enrichment run failed", "error", err)
 		}

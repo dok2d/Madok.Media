@@ -57,6 +57,12 @@ services:
       LASTFM_API_SECRET: "${LASTFM_API_SECRET:-}"
       METRICS_TOKEN: "${METRICS_TOKEN:-}"
       SHUTDOWN_TIMEOUT: "${SHUTDOWN_TIMEOUT:-30s}"
+      # Аудио-анализаторы: путь/имя бинарей и параллелизм (см. docs/config.md).
+      # На большой библиотеке поднимите воркеров до ~половины ядер CPU.
+      ESSENTIA_BIN: "${ESSENTIA_BIN:-essentia_streaming_extractor_music}"
+      ESSENTIA_WORKERS: "${ESSENTIA_WORKERS:-1}"
+      ML_BIN: "${ML_BIN:-madok-ml-analyze}"
+      ML_WORKERS: "${ML_WORKERS:-1}"
     volumes:
       # Host media roots are configurable; defaults match a single /opt/media tree.
       # Mode ro/rw is per-root (default ro). Set rw only if you use the in-app
