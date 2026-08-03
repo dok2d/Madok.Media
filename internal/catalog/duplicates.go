@@ -104,6 +104,10 @@ func (s *Store) adminDuplicates(w http.ResponseWriter, r *http.Request) {
 	if offset < 0 {
 		offset = 0
 	}
+	voffset := atoiOr(r.URL.Query().Get("voffset"), 0)
+	if voffset < 0 {
+		voffset = 0
+	}
 	sum, err := s.duplicateSummary(r.Context())
 	if err != nil {
 		writeErr(w, http.StatusInternalServerError, "db_error", err.Error())
@@ -116,11 +120,27 @@ func (s *Store) adminDuplicates(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
+	vsum, err := s.videoDuplicateSummary(r.Context())
+	if err != nil {
+		writeErr(w, http.StatusInternalServerError, "db_error", err.Error())
+		return
+	}
+	vgroups := []DupVideoGroup{}
+	if vsum.Groups > 0 && voffset < vsum.Groups {
+		if vgroups, err = s.listVideoDuplicateGroups(r.Context(), limit, voffset); err != nil {
+			writeErr(w, http.StatusInternalServerError, "db_error", err.Error())
+			return
+		}
+	}
 	writeJSON(w, http.StatusOK, map[string]interface{}{
 		"data":         groups,
 		"total_groups": sum.Groups,
 		"extra_tracks": sum.ExtraTracks,
 		"extra_bytes":  sum.ExtraBytes,
+		"video_data":         vgroups,
+		"video_total_groups": vsum.Groups,
+		"video_extra_items":  vsum.ExtraTracks,
+		"video_extra_bytes":  vsum.ExtraBytes,
 	})
 }
 
@@ -201,18 +221,174 @@ func (s *Store) CleanupDuplicates(ctx context.Context, hashes []string) (cleaned
 	return cleaned, removed, tx.Commit(ctx)
 }
 
-// adminDuplicatesCleanup — synchronous per-group cleanup ({"hashes": [...]}).
-// Bulk "clean everything" goes through the job queue instead (kind=dedupe).
+// ── Видео-дубликаты ────────────────────────────────────────────────────────
+// Та же механика для video_item: группы по (hash_head, size) — равенство
+// размера добавлено для строгости (hash_head покрывает только первый 1 МБ).
+// Битрейта у видео в БД нет: keeper — самая ранняя запись. Пользовательские
+// данные (просмотрено/позиция/«смотреть позже») перевешиваются на keeper.
+
+type DupVideo struct {
+	ID        string    `json:"id"`
+	Path      string    `json:"path"`
+	Title     string    `json:"title"`
+	SizeBytes int64     `json:"size_bytes"`
+	CreatedAt time.Time `json:"created_at"`
+}
+
+type DupVideoGroup struct {
+	Hash  string     `json:"hash"`
+	Items []DupVideo `json:"items"`
+}
+
+func (s *Store) videoDuplicateSummary(ctx context.Context) (dupSummary, error) {
+	var sum dupSummary
+	err := s.pool.QueryRow(ctx, `
+		SELECT count(*)::int,
+		       COALESCE(sum(cnt - 1), 0)::int,
+		       COALESCE(sum(total_size - grp_size), 0)::bigint
+		FROM (
+			SELECT count(*) AS cnt, sum(size) AS total_size, size AS grp_size
+			FROM video_item
+			WHERE deleted_at IS NULL AND hash_head IS NOT NULL
+			GROUP BY hash_head, size HAVING count(*) > 1
+		) g`).Scan(&sum.Groups, &sum.ExtraTracks, &sum.ExtraBytes)
+	return sum, err
+}
+
+func (s *Store) listVideoDuplicateGroups(ctx context.Context, limit, offset int) ([]DupVideoGroup, error) {
+	rows, err := s.pool.Query(ctx, `
+		WITH page AS (
+			SELECT hash_head, size FROM video_item
+			WHERE deleted_at IS NULL AND hash_head IS NOT NULL
+			GROUP BY hash_head, size HAVING count(*) > 1
+			ORDER BY sum(size) DESC, hash_head
+			LIMIT $1 OFFSET $2
+		)
+		SELECT encode(v.hash_head, 'hex'), v.id, v.path, v.title, v.size, v.created_at
+		FROM video_item v
+		JOIN page p ON p.hash_head = v.hash_head AND p.size = v.size
+		WHERE v.deleted_at IS NULL
+		ORDER BY v.hash_head, v.created_at, v.id`, limit, offset)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+
+	var groups []DupVideoGroup
+	idx := map[string]int{}
+	for rows.Next() {
+		var h string
+		var v DupVideo
+		if err := rows.Scan(&h, &v.ID, &v.Path, &v.Title, &v.SizeBytes, &v.CreatedAt); err != nil {
+			return nil, err
+		}
+		i, ok := idx[h]
+		if !ok {
+			i = len(groups)
+			idx[h] = i
+			groups = append(groups, DupVideoGroup{Hash: h})
+		}
+		groups[i].Items = append(groups[i].Items, v)
+	}
+	return groups, rows.Err()
+}
+
+// CleanupVideoDuplicates — видео-аналог CleanupDuplicates: keeper по ранней
+// дате, watched_items / video_resume_positions / watch_later переезжают на
+// keeper, копии мягко скрываются. Файлы на диске не трогаются.
+func (s *Store) CleanupVideoDuplicates(ctx context.Context, hashes []string) (cleaned, removed int, err error) {
+	tx, err := s.pool.Begin(ctx)
+	if err != nil {
+		return 0, 0, err
+	}
+	defer tx.Rollback(ctx) //nolint:errcheck
+
+	var hs interface{}
+	if len(hashes) > 0 {
+		hs = hashes
+	}
+	if _, err = tx.Exec(ctx, `
+		CREATE TEMP TABLE vdup_map ON COMMIT DROP AS
+		SELECT id AS dup, keeper FROM (
+			SELECT id,
+			       first_value(id) OVER w AS keeper,
+			       row_number()    OVER w AS rn
+			FROM video_item
+			WHERE deleted_at IS NULL AND hash_head IS NOT NULL
+			  AND ($1::text[] IS NULL OR encode(hash_head, 'hex') = ANY($1))
+			WINDOW w AS (PARTITION BY hash_head, size ORDER BY created_at, id)
+		) x WHERE rn > 1`, hs); err != nil {
+		return 0, 0, err
+	}
+	if err = tx.QueryRow(ctx,
+		`SELECT count(DISTINCT keeper)::int, count(*)::int FROM vdup_map`).Scan(&cleaned, &removed); err != nil {
+		return 0, 0, err
+	}
+	if removed == 0 {
+		return 0, 0, tx.Commit(ctx)
+	}
+
+	steps := []string{
+		`INSERT INTO watched_items (user_id, item_id, position_seconds, watched_at)
+			SELECT w.user_id, m.keeper, max(w.position_seconds), max(w.watched_at)
+			FROM watched_items w JOIN vdup_map m ON m.dup = w.item_id
+			GROUP BY w.user_id, m.keeper
+			ON CONFLICT (user_id, item_id) DO NOTHING`,
+		`DELETE FROM watched_items w USING vdup_map m WHERE w.item_id = m.dup`,
+		// Позиция просмотра: самая свежая из копий.
+		`INSERT INTO video_resume_positions (user_id, media_type, media_id, position_seconds, updated_at)
+			SELECT DISTINCT ON (r.user_id, m.keeper)
+			       r.user_id, 'item', m.keeper, r.position_seconds, r.updated_at
+			FROM video_resume_positions r
+			JOIN vdup_map m ON m.dup = r.media_id AND r.media_type = 'item'
+			ORDER BY r.user_id, m.keeper, r.updated_at DESC
+			ON CONFLICT (user_id, media_type, media_id) DO NOTHING`,
+		`DELETE FROM video_resume_positions r USING vdup_map m
+			WHERE r.media_id = m.dup AND r.media_type = 'item'`,
+		`INSERT INTO watch_later (user_id, item_id)
+			SELECT DISTINCT wl.user_id, m.keeper
+			FROM watch_later wl JOIN vdup_map m ON m.dup = wl.item_id
+			ON CONFLICT DO NOTHING`,
+		`DELETE FROM watch_later wl USING vdup_map m WHERE wl.item_id = m.dup`,
+		`UPDATE video_item SET deleted_at = now(), updated_at = now()
+			FROM vdup_map m WHERE video_item.id = m.dup`,
+	}
+	for _, sql := range steps {
+		if _, err = tx.Exec(ctx, sql); err != nil {
+			return 0, 0, err
+		}
+	}
+	return cleaned, removed, tx.Commit(ctx)
+}
+
+// adminDuplicatesCleanup — synchronous per-group cleanup: {"hashes": [...]} для
+// аудио и/или {"video_hashes": [...]} для видео. Bulk "clean everything" goes
+// through the job queue instead (kind=dedupe).
 func (s *Store) adminDuplicatesCleanup(w http.ResponseWriter, r *http.Request) {
 	var req struct {
-		Hashes []string `json:"hashes"`
+		Hashes      []string `json:"hashes"`
+		VideoHashes []string `json:"video_hashes"`
 	}
 	_ = json.NewDecoder(r.Body).Decode(&req) // empty body = clean all groups
 
-	cleaned, removed, err := s.CleanupDuplicates(r.Context(), req.Hashes)
-	if err != nil {
-		writeErr(w, http.StatusInternalServerError, "db_error", err.Error())
-		return
+	cleaned, removed := 0, 0
+	if len(req.VideoHashes) == 0 || len(req.Hashes) > 0 {
+		var err error
+		if cleaned, removed, err = s.CleanupDuplicates(r.Context(), req.Hashes); err != nil {
+			writeErr(w, http.StatusInternalServerError, "db_error", err.Error())
+			return
+		}
 	}
-	writeJSON(w, http.StatusOK, map[string]int{"groups_cleaned": cleaned, "tracks_removed": removed})
+	vCleaned, vRemoved := 0, 0
+	if len(req.VideoHashes) > 0 {
+		var err error
+		if vCleaned, vRemoved, err = s.CleanupVideoDuplicates(r.Context(), req.VideoHashes); err != nil {
+			writeErr(w, http.StatusInternalServerError, "db_error", err.Error())
+			return
+		}
+	}
+	writeJSON(w, http.StatusOK, map[string]int{
+		"groups_cleaned": cleaned, "tracks_removed": removed,
+		"video_groups_cleaned": vCleaned, "video_removed": vRemoved,
+	})
 }

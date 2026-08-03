@@ -20,6 +20,16 @@
     hash: string;
     tracks: DupTrack[];
   }
+  interface DupVideo {
+    id: string;
+    path: string;
+    title: string;
+    size_bytes: number;
+  }
+  interface DupVideoGroup {
+    hash: string;
+    items: DupVideo[];
+  }
 
   // The list is paged and the header numbers come from the server: with tens
   // of thousands of duplicate groups a full listing froze the page (and the
@@ -30,6 +40,11 @@
   let totalGroups = 0;
   let extraTracks = 0;
   let extraBytes = 0;
+  let vgroups: DupVideoGroup[] = [];
+  let vpage = 0;
+  let vTotalGroups = 0;
+  let vExtraItems = 0;
+  let vExtraBytes = 0;
   let loading = true;
   let error = '';
   let cleaning = false;
@@ -42,11 +57,19 @@
         total_groups: number;
         extra_tracks: number;
         extra_bytes: number;
-      }>('/admin/duplicates', { limit: LIMIT, offset: page * LIMIT });
+        video_data: DupVideoGroup[];
+        video_total_groups: number;
+        video_extra_items: number;
+        video_extra_bytes: number;
+      }>('/admin/duplicates', { limit: LIMIT, offset: page * LIMIT, voffset: vpage * LIMIT });
       groups = r.data ?? [];
       totalGroups = r.total_groups ?? 0;
       extraTracks = r.extra_tracks ?? 0;
       extraBytes = r.extra_bytes ?? 0;
+      vgroups = r.video_data ?? [];
+      vTotalGroups = r.video_total_groups ?? 0;
+      vExtraItems = r.video_extra_items ?? 0;
+      vExtraBytes = r.video_extra_bytes ?? 0;
     } catch (e) {
       error = (e as Error).message;
     } finally {
@@ -57,6 +80,26 @@
     page = e.detail;
     load();
     window.scrollTo(0, 0);
+  }
+  function onVPage(e: CustomEvent<number>) {
+    vpage = e.detail;
+    load();
+  }
+
+  async function cleanupVideoGroup(g: DupVideoGroup) {
+    if (
+      !(await confirmModal(
+        `Оставить «${baseName(g.items[0].path)}» и скрыть остальные ${g.items.length - 1}? История просмотра и «смотреть позже» переедут на оставшуюся копию.`,
+        { ok: 'Вычистить' },
+      ))
+    )
+      return;
+    try {
+      await api.post('/admin/duplicates/cleanup', { video_hashes: [g.hash] });
+      await load();
+    } catch (e) {
+      await alertModal('Ошибка: ' + (e as Error).message);
+    }
   }
 
   function fmtSize(n: number): string {
@@ -71,8 +114,8 @@
   async function cleanupAll() {
     if (
       !(await confirmModal(
-        `Вычистить все дубли: ${extraTracks} лишних записей будут скрыты из базы (мягкое удаление, файлы на диске не трогаются). ` +
-          'В каждой группе останется копия с лучшим битрейтом; лайки и плейлисты переедут на неё.',
+        `Вычистить все дубли (аудио: ${extraTracks}, видео: ${vExtraItems}) — лишние записи будут скрыты из базы (мягкое удаление, файлы на диске не трогаются). ` +
+          'В каждой группе останется лучшая копия; лайки, плейлисты и история просмотра переедут на неё.',
         { ok: 'В очередь', danger: true },
       ))
     )
@@ -172,7 +215,49 @@
   <Pager {page} limit={LIMIT} total={totalGroups} on:page={onPage} />
 {/if}
 
+<div class="head vhead">
+  <h1>Дубликаты видео {#if vTotalGroups}<span class="count">{vTotalGroups} групп</span>{/if}</h1>
+</div>
+<p class="muted subtitle">
+  Побайтово одинаковые видеофайлы (хеш + размер) в разных папках. В группе остаётся самая ранняя
+  копия; отметки «просмотрено», позиции и «смотреть позже» переезжают на неё.
+  {#if vExtraItems}Лишних: {vExtraItems} · {fmtSize(vExtraBytes)}.{/if}
+</p>
+{#if !loading && !vTotalGroups}
+  <p class="muted empty">Видео-дубликатов не найдено.</p>
+{:else if !loading}
+  {#each vgroups as g (g.hash)}
+    <div class="group card">
+      <div class="ghead">
+        <span class="gtitle">{g.items[0].title}</span>
+        <button class="link" on:click={() => cleanupVideoGroup(g)}>Вычистить группу</button>
+      </div>
+      <table>
+        <tbody>
+          {#each g.items as v, i (v.id)}
+            <tr class:keeper={i === 0}>
+              <td class="file" title={v.path}>
+                <span class="fname">{baseName(v.path)}</span>
+                <span class="fdir muted">{dirName(v.path)}</span>
+              </td>
+              <td class="muted nowrap">{fmtSize(v.size_bytes)}</td>
+              <td class="nowrap">
+                {#if i === 0}<span class="pill keep">останется</span>
+                {:else}<span class="pill drop">будет скрыт</span>{/if}
+              </td>
+            </tr>
+          {/each}
+        </tbody>
+      </table>
+    </div>
+  {/each}
+  <Pager page={vpage} limit={LIMIT} total={vTotalGroups} on:page={onVPage} />
+{/if}
+
 <style>
+  .vhead {
+    margin-top: var(--space-6);
+  }
   .head {
     display: flex;
     justify-content: space-between;

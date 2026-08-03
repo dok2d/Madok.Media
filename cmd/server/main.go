@@ -350,7 +350,12 @@ func main() {
 		if err != nil {
 			return err
 		}
-		j.Note = fmt.Sprintf("групп: %d, скрыто копий: %d", cleaned, removed)
+		vCleaned, vRemoved, err := catalogStore.CleanupVideoDuplicates(ctx, nil)
+		if err != nil {
+			return err
+		}
+		j.Note = fmt.Sprintf("аудио: групп %d, скрыто %d · видео: групп %d, скрыто %d",
+			cleaned, removed, vCleaned, vRemoved)
 		return nil
 	})
 	jobQueue.Register(jobs.KindCleanup, func(ctx context.Context, j *jobs.Job) error {
