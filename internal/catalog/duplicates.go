@@ -11,7 +11,10 @@ import (
 	"context"
 	"encoding/json"
 	"net/http"
+	"os"
 	"time"
+
+	"github.com/jackc/pgx/v5"
 )
 
 type DupTrack struct {
@@ -156,10 +159,10 @@ func (s *Store) adminDuplicates(w http.ResponseWriter, r *http.Request) {
 // playlist_tracks has UNIQUE(playlist_id, position), so inserting the keeper
 // at the duplicate's position while the duplicate row still exists would
 // conflict and be silently dropped by ON CONFLICT DO NOTHING.
-func (s *Store) CleanupDuplicates(ctx context.Context, hashes []string) (cleaned, removed int, err error) {
+func (s *Store) CleanupDuplicates(ctx context.Context, hashes []string) (cleaned, removed int, dupPaths []string, err error) {
 	tx, err := s.pool.Begin(ctx)
 	if err != nil {
-		return 0, 0, err
+		return 0, 0, nil, err
 	}
 	defer tx.Rollback(ctx) //nolint:errcheck
 
@@ -179,14 +182,18 @@ func (s *Store) CleanupDuplicates(ctx context.Context, hashes []string) (cleaned
 			  AND ($1::text[] IS NULL OR encode(hash_head, 'hex') = ANY($1))
 			WINDOW w AS (PARTITION BY hash_head ORDER BY bitrate DESC NULLS LAST, created_at, id)
 		) x WHERE rn > 1`, hs); err != nil {
-		return 0, 0, err
+		return 0, 0, nil, err
 	}
 	if err = tx.QueryRow(ctx,
 		`SELECT count(DISTINCT keeper)::int, count(*)::int FROM dup_map`).Scan(&cleaned, &removed); err != nil {
-		return 0, 0, err
+		return 0, 0, nil, err
 	}
 	if removed == 0 {
-		return 0, 0, tx.Commit(ctx)
+		return 0, 0, nil, tx.Commit(ctx)
+	}
+	// Пути копий — для опционального удаления файлов ПОСЛЕ коммита.
+	if dupPaths, err = collectPaths(ctx, tx, `SELECT t.path FROM tracks t JOIN dup_map m ON m.dup = t.id`); err != nil {
+		return 0, 0, nil, err
 	}
 
 	steps := []string{
@@ -215,10 +222,30 @@ func (s *Store) CleanupDuplicates(ctx context.Context, hashes []string) (cleaned
 	}
 	for _, sql := range steps {
 		if _, err = tx.Exec(ctx, sql); err != nil {
-			return 0, 0, err
+			return 0, 0, nil, err
 		}
 	}
-	return cleaned, removed, tx.Commit(ctx)
+	return cleaned, removed, dupPaths, tx.Commit(ctx)
+}
+
+// collectPaths читает список путей одним столбцом (внутри транзакции дедупа).
+func collectPaths(ctx context.Context, tx interface {
+	Query(ctx context.Context, sql string, args ...any) (pgx.Rows, error)
+}, sql string) ([]string, error) {
+	rows, err := tx.Query(ctx, sql)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []string
+	for rows.Next() {
+		var p string
+		if err := rows.Scan(&p); err != nil {
+			return nil, err
+		}
+		out = append(out, p)
+	}
+	return out, rows.Err()
 }
 
 // ── Видео-дубликаты ────────────────────────────────────────────────────────
@@ -296,10 +323,10 @@ func (s *Store) listVideoDuplicateGroups(ctx context.Context, limit, offset int)
 // CleanupVideoDuplicates — видео-аналог CleanupDuplicates: keeper по ранней
 // дате, watched_items / video_resume_positions / watch_later переезжают на
 // keeper, копии мягко скрываются. Файлы на диске не трогаются.
-func (s *Store) CleanupVideoDuplicates(ctx context.Context, hashes []string) (cleaned, removed int, err error) {
+func (s *Store) CleanupVideoDuplicates(ctx context.Context, hashes []string) (cleaned, removed int, dupPaths []string, err error) {
 	tx, err := s.pool.Begin(ctx)
 	if err != nil {
-		return 0, 0, err
+		return 0, 0, nil, err
 	}
 	defer tx.Rollback(ctx) //nolint:errcheck
 
@@ -318,14 +345,17 @@ func (s *Store) CleanupVideoDuplicates(ctx context.Context, hashes []string) (cl
 			  AND ($1::text[] IS NULL OR encode(hash_head, 'hex') = ANY($1))
 			WINDOW w AS (PARTITION BY hash_head, size ORDER BY created_at, id)
 		) x WHERE rn > 1`, hs); err != nil {
-		return 0, 0, err
+		return 0, 0, nil, err
 	}
 	if err = tx.QueryRow(ctx,
 		`SELECT count(DISTINCT keeper)::int, count(*)::int FROM vdup_map`).Scan(&cleaned, &removed); err != nil {
-		return 0, 0, err
+		return 0, 0, nil, err
 	}
 	if removed == 0 {
-		return 0, 0, tx.Commit(ctx)
+		return 0, 0, nil, tx.Commit(ctx)
+	}
+	if dupPaths, err = collectPaths(ctx, tx, `SELECT v.path FROM video_item v JOIN vdup_map m ON m.dup = v.id`); err != nil {
+		return 0, 0, nil, err
 	}
 
 	steps := []string{
@@ -355,10 +385,10 @@ func (s *Store) CleanupVideoDuplicates(ctx context.Context, hashes []string) (cl
 	}
 	for _, sql := range steps {
 		if _, err = tx.Exec(ctx, sql); err != nil {
-			return 0, 0, err
+			return 0, 0, nil, err
 		}
 	}
-	return cleaned, removed, tx.Commit(ctx)
+	return cleaned, removed, dupPaths, tx.Commit(ctx)
 }
 
 // adminDuplicatesCleanup — synchronous per-group cleanup: {"hashes": [...]} для
@@ -368,13 +398,17 @@ func (s *Store) adminDuplicatesCleanup(w http.ResponseWriter, r *http.Request) {
 	var req struct {
 		Hashes      []string `json:"hashes"`
 		VideoHashes []string `json:"video_hashes"`
+		// true — после скрытия в базе удалить файлы-копии и С ДИСКА
+		// (необратимо; keeper не трогается). Требует rw-монтирования медиа.
+		DeleteFiles bool `json:"delete_files"`
 	}
 	_ = json.NewDecoder(r.Body).Decode(&req) // empty body = clean all groups
 
 	cleaned, removed := 0, 0
+	var paths []string
 	if len(req.VideoHashes) == 0 || len(req.Hashes) > 0 {
 		var err error
-		if cleaned, removed, err = s.CleanupDuplicates(r.Context(), req.Hashes); err != nil {
+		if cleaned, removed, paths, err = s.CleanupDuplicates(r.Context(), req.Hashes); err != nil {
 			writeErr(w, http.StatusInternalServerError, "db_error", err.Error())
 			return
 		}
@@ -382,13 +416,31 @@ func (s *Store) adminDuplicatesCleanup(w http.ResponseWriter, r *http.Request) {
 	vCleaned, vRemoved := 0, 0
 	if len(req.VideoHashes) > 0 {
 		var err error
-		if vCleaned, vRemoved, err = s.CleanupVideoDuplicates(r.Context(), req.VideoHashes); err != nil {
+		var vPaths []string
+		if vCleaned, vRemoved, vPaths, err = s.CleanupVideoDuplicates(r.Context(), req.VideoHashes); err != nil {
 			writeErr(w, http.StatusInternalServerError, "db_error", err.Error())
 			return
 		}
+		paths = append(paths, vPaths...)
 	}
-	writeJSON(w, http.StatusOK, map[string]int{
+
+	filesDeleted, filesFailed := 0, 0
+	failMsg := ""
+	if req.DeleteFiles {
+		for _, p := range paths {
+			if err := os.Remove(p); err != nil {
+				filesFailed++
+				if failMsg == "" {
+					failMsg = err.Error() // первая причина (обычно read-only fs)
+				}
+			} else {
+				filesDeleted++
+			}
+		}
+	}
+	writeJSON(w, http.StatusOK, map[string]interface{}{
 		"groups_cleaned": cleaned, "tracks_removed": removed,
 		"video_groups_cleaned": vCleaned, "video_removed": vRemoved,
+		"files_deleted": filesDeleted, "files_failed": filesFailed, "files_error": failMsg,
 	})
 }

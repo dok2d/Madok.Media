@@ -346,11 +346,11 @@ func main() {
 		return nil
 	})
 	jobQueue.Register(jobs.KindDedupe, func(ctx context.Context, j *jobs.Job) error {
-		cleaned, removed, err := catalogStore.CleanupDuplicates(ctx, nil)
+		cleaned, removed, _, err := catalogStore.CleanupDuplicates(ctx, nil)
 		if err != nil {
 			return err
 		}
-		vCleaned, vRemoved, err := catalogStore.CleanupVideoDuplicates(ctx, nil)
+		vCleaned, vRemoved, _, err := catalogStore.CleanupVideoDuplicates(ctx, nil)
 		if err != nil {
 			return err
 		}

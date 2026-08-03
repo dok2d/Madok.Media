@@ -86,16 +86,22 @@
     load();
   }
 
-  async function cleanupVideoGroup(g: DupVideoGroup) {
-    if (
-      !(await confirmModal(
-        `Оставить «${baseName(g.items[0].path)}» и скрыть остальные ${g.items.length - 1}? История просмотра и «смотреть позже» переедут на оставшуюся копию.`,
-        { ok: 'Вычистить' },
-      ))
-    )
-      return;
+  async function cleanupVideoGroup(g: DupVideoGroup, delFiles: boolean) {
+    const n = g.items.length - 1;
+    const msg = delFiles
+      ? `Оставить «${baseName(g.items[0].path)}», остальные ${n} УДАЛИТЬ С ДИСКА и скрыть из базы? Файлы будут удалены безвозвратно.`
+      : `Оставить «${baseName(g.items[0].path)}» и скрыть остальные ${n} из базы? История просмотра и «смотреть позже» переедут на оставшуюся копию, файлы на диске останутся.`;
+    if (!(await confirmModal(msg, { ok: delFiles ? 'Удалить с диска' : 'Вычистить', danger: delFiles }))) return;
     try {
-      await api.post('/admin/duplicates/cleanup', { video_hashes: [g.hash] });
+      const r = await api.post<{ files_deleted: number; files_failed: number; files_error: string }>(
+        '/admin/duplicates/cleanup',
+        { video_hashes: [g.hash], delete_files: delFiles },
+      );
+      if (delFiles && r.files_failed > 0)
+        await alertModal(
+          `Скрыто из базы, но ${r.files_failed} файл(ов) удалить не удалось: ${r.files_error}. ` +
+            'Если это read-only — медиа смонтировано без записи (MEDIA_*_MODE=rw в .env).',
+        );
       await load();
     } catch (e) {
       await alertModal('Ошибка: ' + (e as Error).message);
@@ -131,16 +137,22 @@
     }
   }
 
-  async function cleanupGroup(g: DupGroup) {
-    if (
-      !(await confirmModal(
-        `Оставить «${g.tracks[0].path.split('/').pop()}» и скрыть остальные ${g.tracks.length - 1}?`,
-        { ok: 'Вычистить' },
-      ))
-    )
-      return;
+  async function cleanupGroup(g: DupGroup, delFiles: boolean) {
+    const n = g.tracks.length - 1;
+    const msg = delFiles
+      ? `Оставить «${baseName(g.tracks[0].path)}», остальные ${n} УДАЛИТЬ С ДИСКА и скрыть из базы? Файлы будут удалены безвозвратно.`
+      : `Оставить «${baseName(g.tracks[0].path)}» и скрыть остальные ${n} из базы? Файлы на диске останутся.`;
+    if (!(await confirmModal(msg, { ok: delFiles ? 'Удалить с диска' : 'Вычистить', danger: delFiles }))) return;
     try {
-      await api.post('/admin/duplicates/cleanup', { hashes: [g.hash] });
+      const r = await api.post<{ files_deleted: number; files_failed: number; files_error: string }>(
+        '/admin/duplicates/cleanup',
+        { hashes: [g.hash], delete_files: delFiles },
+      );
+      if (delFiles && r.files_failed > 0)
+        await alertModal(
+          `Скрыто из базы, но ${r.files_failed} файл(ов) удалить не удалось: ${r.files_error}. ` +
+            'Если это read-only — медиа смонтировано без записи (MEDIA_*_MODE=rw в .env).',
+        );
       await load(); // totals changed too — refresh the page slice
     } catch (e) {
       await alertModal('Ошибка: ' + (e as Error).message);
@@ -162,7 +174,7 @@
 
 <Crumbs items={[{ title: 'Админка', href: '#/admin' }]} current="Дубликаты" />
 <div class="head">
-  <h1>Дубликаты файлов {#if totalGroups}<span class="count">{totalGroups} групп</span>{/if}</h1>
+  <h1>Дубликаты аудио {#if totalGroups}<span class="count">{totalGroups} групп</span>{/if}</h1>
   {#if totalGroups}
     <button class="primary" on:click={cleanupAll} disabled={cleaning}>
       {cleaning ? 'Вычистка…' : `Вычистить все (${extraTracks}, ${fmtSize(extraBytes)})`}
@@ -185,7 +197,10 @@
     <div class="group card">
       <div class="ghead">
         <span class="gtitle">{g.tracks[0].title}{#if g.tracks[0].artist} — {g.tracks[0].artist}{/if}</span>
-        <button class="link" on:click={() => cleanupGroup(g)}>Вычистить группу</button>
+        <span class="gacts">
+          <button class="link" on:click={() => cleanupGroup(g, false)}>Удалить дубли из базы</button>
+          <button class="link danger" on:click={() => cleanupGroup(g, true)}>Удалить с диска и из базы</button>
+        </span>
       </div>
       <table>
         <tbody>
@@ -230,7 +245,10 @@
     <div class="group card">
       <div class="ghead">
         <span class="gtitle">{g.items[0].title}</span>
-        <button class="link" on:click={() => cleanupVideoGroup(g)}>Вычистить группу</button>
+        <span class="gacts">
+          <button class="link" on:click={() => cleanupVideoGroup(g, false)}>Удалить дубли из базы</button>
+          <button class="link danger" on:click={() => cleanupVideoGroup(g, true)}>Удалить с диска и из базы</button>
+        </span>
       </div>
       <table>
         <tbody>
@@ -255,6 +273,14 @@
 {/if}
 
 <style>
+  .gacts {
+    display: inline-flex;
+    gap: 0.9rem;
+    flex: 0 0 auto;
+  }
+  .link.danger {
+    color: var(--danger);
+  }
   .vhead {
     margin-top: var(--space-6);
   }
