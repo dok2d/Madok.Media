@@ -103,6 +103,7 @@ func (a *MLAnalyzer) RunOnce(ctx context.Context, pathPrefix ...string) (int, er
 	rows, err := a.pool.Query(ctx, `
 		SELECT id, path FROM tracks
 		WHERE ml_analyzed_at IS NULL AND deleted_at IS NULL
+		  AND section_id IS NULL -- только музыка (см. essentia.go)
 		  AND ($1 = '' OR path = $1 OR path LIKE $1 || '/%')
 		ORDER BY created_at`, prefix)
 	if err != nil {

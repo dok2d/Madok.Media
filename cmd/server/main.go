@@ -405,7 +405,7 @@ func main() {
 		})
 		r.Get("/api/v1/admin/essentia/status", func(w http.ResponseWriter, req *http.Request) {
 			running, done, total, available := essentiaAnalyzer.Status()
-			pending := countQuery(req.Context(), appDB.Pool(), `SELECT count(*) FROM tracks WHERE descriptors_analyzed_at IS NULL AND deleted_at IS NULL`)
+			pending := countQuery(req.Context(), appDB.Pool(), `SELECT count(*) FROM tracks WHERE descriptors_analyzed_at IS NULL AND deleted_at IS NULL AND section_id IS NULL`)
 			w.Header().Set("Content-Type", "application/json")
 			_ = json.NewEncoder(w).Encode(map[string]interface{}{
 				"running": running, "done": done, "total": total, "available": available, "pending": pending,
@@ -419,7 +419,7 @@ func main() {
 		})
 		r.Get("/api/v1/admin/ml/status", func(w http.ResponseWriter, req *http.Request) {
 			running, done, total, available := mlAnalyzer.Status()
-			pending := countQuery(req.Context(), appDB.Pool(), `SELECT count(*) FROM tracks WHERE ml_analyzed_at IS NULL AND deleted_at IS NULL`)
+			pending := countQuery(req.Context(), appDB.Pool(), `SELECT count(*) FROM tracks WHERE ml_analyzed_at IS NULL AND deleted_at IS NULL AND section_id IS NULL`)
 			embedded := countQuery(req.Context(), appDB.Pool(), `SELECT count(*) FROM track_embeddings`)
 			w.Header().Set("Content-Type", "application/json")
 			_ = json.NewEncoder(w).Encode(map[string]interface{}{
@@ -478,7 +478,7 @@ func main() {
 		})
 		r.Get("/api/v1/admin/bpm/status", func(w http.ResponseWriter, req *http.Request) {
 			running, done, total, available := bpmAnalyzer.Status()
-			pending := countQuery(req.Context(), appDB.Pool(), `SELECT count(*) FROM tracks WHERE bpm IS NULL AND deleted_at IS NULL`)
+			pending := countQuery(req.Context(), appDB.Pool(), `SELECT count(*) FROM tracks WHERE bpm IS NULL AND deleted_at IS NULL AND section_id IS NULL`)
 			w.Header().Set("Content-Type", "application/json")
 			_ = json.NewEncoder(w).Encode(map[string]interface{}{
 				"running": running, "done": done, "total": total, "available": available, "pending": pending,
@@ -573,7 +573,7 @@ func main() {
 			return countQuery(c, appDB.Pool(), `SELECT count(*) FROM lastfm_pending_scrobbles WHERE failed=false`)
 		},
 		BPMPending: func(c context.Context) int64 {
-			return countQuery(c, appDB.Pool(), `SELECT count(*) FROM tracks WHERE bpm IS NULL AND deleted_at IS NULL`)
+			return countQuery(c, appDB.Pool(), `SELECT count(*) FROM tracks WHERE bpm IS NULL AND deleted_at IS NULL AND section_id IS NULL`)
 		},
 		HLSSessions: streamStore.HLSSessionCount,
 	})

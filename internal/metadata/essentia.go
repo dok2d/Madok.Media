@@ -114,6 +114,9 @@ func (a *EssentiaAnalyzer) RunOnce(ctx context.Context, pathPrefix ...string) (i
 	rows, err := a.pool.Query(ctx, `
 		SELECT id, path FROM tracks
 		WHERE descriptors_analyzed_at IS NULL AND deleted_at IS NULL
+		  -- Только музыка: секции (аудиокниги/подкасты) волной и похожестью
+		  -- не пользуются, а многочасовая глава книги съедает часы анализа.
+		  AND section_id IS NULL
 		  AND ($1 = '' OR path = $1 OR path LIKE $1 || '/%')
 		ORDER BY created_at`, prefix)
 	if err != nil {
