@@ -57,7 +57,14 @@ class AudioEngine {
   private fadeTimer: ReturnType<typeof setInterval> | null = null;
   private primary: HTMLAudioElement | null = null;
   private secondary: HTMLAudioElement | null = null;
-  private radioEl: HTMLAudioElement | null = null; // standalone, not in the graph
+  // Радио: основной элемент ПЫТАЕМСЯ завести в Web Audio граф с CORS
+  // (crossorigin=anonymous — рецепт nightride.fm/milkdrop): станции, отдающие
+  // Access-Control-Allow-Origin, получают EQ и визуализатор. Станции без CORS
+  // браузер режет error'ом → фолбэк на ОТДЕЛЬНЫЙ элемент вне графа
+  // (MediaElementSource «не отсоздать», а не-CORS поток через граф = тишина).
+  private radioEl: HTMLAudioElement | null = null; // graph-wired (CORS) attempt
+  private radioSrcNode: MediaElementAudioSourceNode | null = null;
+  private radioFallbackEl: HTMLAudioElement | null = null; // never in the graph
   private radioMetaTimer: ReturnType<typeof setInterval> | null = null; // ICY metadata poll
   private eventID: string | null = null; // active listening_events id
   private lastReport = 0; // ms timestamp of last 5s report
@@ -233,6 +240,7 @@ class AudioEngine {
     this.activeDeck()?.el.pause();
     this.idleDeck()?.el.pause();
     this.radioEl?.pause();
+    this.radioFallbackEl?.pause();
     if (this.eventID) {
       completeListening(this.eventID, get(player).position);
       this.eventID = null;
@@ -612,6 +620,9 @@ class AudioEngine {
       title: name,
       artist_name: 'Радио',
     } as Track;
+    // Попытка граф-пути возможна только при рабочем Web Audio.
+    this.ensureGraph();
+    const graphOK = !!this.ctx && !this.plain;
     player.update((s) => ({
       ...s,
       queue: [synthetic],
@@ -620,33 +631,89 @@ class AudioEngine {
       position: 0,
       duration: 0,
       liked: false,
-      radio: { id, name, url },
+      radio: { id, name, url, viaGraph: graphOK },
     }));
     this.startRadioMeta(id);
+    this.updateMediaSession(synthetic);
+
+    if (!graphOK) {
+      this.playRadioFallback(url);
+      return;
+    }
 
     if (!this.radioEl) {
       this.radioEl = new Audio();
       this.radioEl.preload = 'none';
+      this.radioEl.crossOrigin = 'anonymous'; // до src — иначе загрузка без CORS
       this.radioEl.addEventListener('playing', () =>
         player.update((s) => ({ ...s, isPlaying: true })),
       );
       this.radioEl.addEventListener('pause', () => player.update((s) => ({ ...s, isPlaying: false })));
+      // Станция не отдала CORS-заголовки (или поток умер): фолбэк на прямой
+      // не-CORS путь вне графа — визуализатор гаснет, звук остаётся.
+      this.radioEl.addEventListener('error', () => this.radioGraphFailed());
+    }
+    if (this.ctx && !this.radioSrcNode) {
+      // Ровно один раз на элемент (повторный вызов кидает исключение).
+      this.radioSrcNode = this.ctx.createMediaElementSource(this.radioEl);
+      const gain = this.ctx.createGain();
+      this.radioSrcNode.connect(gain);
+      gain.connect(this.eq[0]); // как деки: EQ → master → лимитер → визуализатор
     }
     this.applyRadioVolume();
     this.radioEl.src = url;
-    this.updateMediaSession(synthetic);
     try {
       await this.radioEl.play();
       player.update((s) => ({ ...s, isPlaying: true }));
-    } catch {
-      /* autoplay blocked until a gesture */
+    } catch (e) {
+      // NotAllowedError = нет жеста (ждём, как раньше); остальное — не-CORS/сеть.
+      if ((e as DOMException)?.name !== 'NotAllowedError') this.radioGraphFailed();
     }
   }
 
-  private applyRadioVolume(): void {
-    if (!this.radioEl) return;
+  // radioGraphFailed: CORS-попытка не удалась — тот же URL напрямую, вне графа.
+  private radioGraphFailed(): void {
     const s = get(player);
-    this.radioEl.volume = s.muted ? 0 : Math.max(0, Math.min(1, s.volume / 100));
+    if (!s.radio || !s.radio.viaGraph) return; // уже на фолбэке / радио выключено
+    player.update((st) => ({ ...st, radio: st.radio ? { ...st.radio, viaGraph: false } : null }));
+    if (this.radioEl) {
+      this.radioEl.pause();
+      this.radioEl.removeAttribute('src');
+    }
+    this.playRadioFallback(s.radio.url);
+  }
+
+  private playRadioFallback(url: string): void {
+    if (!this.radioFallbackEl) {
+      this.radioFallbackEl = new Audio();
+      this.radioFallbackEl.preload = 'none';
+      this.radioFallbackEl.addEventListener('playing', () =>
+        player.update((s) => ({ ...s, isPlaying: true })),
+      );
+      this.radioFallbackEl.addEventListener('pause', () =>
+        player.update((s) => ({ ...s, isPlaying: false })),
+      );
+      // Второй сбой — честный стоп, без пинг-понга ретраев.
+      this.radioFallbackEl.addEventListener('error', () =>
+        player.update((s) => ({ ...s, isPlaying: false })),
+      );
+    }
+    this.applyRadioVolume();
+    this.radioFallbackEl.src = url;
+    void this.radioFallbackEl.play().then(
+      () => player.update((s) => ({ ...s, isPlaying: true })),
+      () => {
+        /* autoplay blocked until a gesture */
+      },
+    );
+  }
+
+  private applyRadioVolume(): void {
+    const s = get(player);
+    const v = s.muted ? 0 : Math.max(0, Math.min(1, s.volume / 100));
+    // Граф-путь: громкостью/мьютом рулит мастер-гейн (как у треков), элементу — 1.
+    if (this.radioEl) this.radioEl.volume = s.radio?.viaGraph ? 1 : v;
+    if (this.radioFallbackEl) this.radioFallbackEl.volume = v;
   }
 
   // startRadioMeta polls the station's live ICY StreamTitle ("Artist - Track")
@@ -708,9 +775,11 @@ class AudioEngine {
   // stopRadio tears down radio playback when switching back to the queue.
   private stopRadio(): void {
     this.stopRadioMeta();
-    if (this.radioEl) {
-      this.radioEl.pause();
-      this.radioEl.removeAttribute('src');
+    for (const el of [this.radioEl, this.radioFallbackEl]) {
+      if (el) {
+        el.pause();
+        el.removeAttribute('src');
+      }
     }
     if (get(player).radio) player.update((s) => ({ ...s, radio: null }));
   }
@@ -806,13 +875,15 @@ class AudioEngine {
     crosstab.claimOwnership(); // resuming locally makes this tab the owner
     if (get(player).radio) {
       const r = get(player).radio!;
-      if (!this.radioEl || !this.radioEl.src) {
+      const el = r.viaGraph ? this.radioEl : this.radioFallbackEl;
+      if (!el || !el.src) {
         // Leader takeover mirrored a radio state without a live element — rebuild.
         await this.playRadio(r.id, r.name, r.url);
         return;
       }
+      if (r.viaGraph) await this.ctx?.resume(); // suspended context = тишина
       try {
-        await this.radioEl.play();
+        await el.play();
         player.update((s) => ({ ...s, isPlaying: true }));
       } catch {
         /* gesture required */
@@ -850,6 +921,7 @@ class AudioEngine {
     }
     if (get(player).radio) {
       this.radioEl?.pause();
+      this.radioFallbackEl?.pause();
       player.update((s) => ({ ...s, isPlaying: false }));
       return;
     }

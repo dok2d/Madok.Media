@@ -242,9 +242,9 @@
     {#if track}
       <button
         class="covbtn"
-        title={$player.radio ? '' : 'Визуализация (MilkDrop)'}
-        disabled={!!$player.radio}
-        on:click={() => ($player.radio ? null : (showVis = true))}
+        title={$player.radio && !$player.radio.viaGraph ? '' : 'Визуализация (MilkDrop)'}
+        disabled={!!$player.radio && !$player.radio.viaGraph}
+        on:click={() => ($player.radio && !$player.radio.viaGraph ? null : (showVis = true))}
       >
         {#if coverSrc && !coverErr}
           <img class="cover" src={coverSrc} alt="" on:error={() => (coverErr = true)} />

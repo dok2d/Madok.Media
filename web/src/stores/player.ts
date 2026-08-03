@@ -32,6 +32,9 @@ export interface PlayerState {
     id: string;
     name: string;
     url: string;
+    // Поток заведён в Web Audio граф (станция отдаёт CORS): работают EQ и
+    // визуализатор. false — прямой не-CORS поток вне графа (как раньше).
+    viaGraph?: boolean;
     nowPlaying?: string;
     npArtist?: string;
     npTitle?: string;
