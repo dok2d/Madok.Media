@@ -83,7 +83,9 @@
     if ($player.wave) void engine.playWave(m); // switch the running wave in place
   }
   function toggleWave() {
-    if ($player.wave) engine.stopWave();
+    // Иконка на тайле — play/pause, значит и действие такое: пауза/возврат
+    // играющей волны, а не сброс режима (выключить волну — чипом в плеере).
+    if ($player.wave) void engine.togglePlay();
     else void engine.playWave(mood);
   }
 

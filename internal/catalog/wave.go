@@ -19,18 +19,34 @@ type waveMood struct {
 	lo, hi int     // hard BPM window (NULL bpm always allowed, with a small penalty)
 	center float64 // soft target: score decays with distance from it
 	dc     float64 // danceability target (Essentia ~0..3); NULL descriptor = neutral
+	// Жанровая окраска (ILIKE-паттерны по имени жанра): работает сразу, ещё
+	// ДО анализа BPM/дескрипторов — иначе на свежей библиотеке все настроения
+	// звучали одинаково (BPM NULL пропускает окно, остальное нейтрально).
+	boost, avoid []string
 }
 
 // Mood presets. BPM windows overlap on purpose — the center steers the feel,
 // the window only cuts obvious outliers. dc adds a second, timbre-aware axis so
 // moods aren't BPM-only once Essentia descriptors are available.
 var waveMoods = map[string]waveMood{
-	"relax": {lo: 0, hi: 95, center: 68, dc: 0.7},    // сон, чтение, фон без ритма
-	"calm":  {lo: 0, hi: 115, center: 82, dc: 0.9},   // спокойное
-	"work":  {lo: 85, hi: 140, center: 112, dc: 1.1}, // рабочее
-	"party": {lo: 95, hi: 135, center: 122, dc: 1.5}, // танцевальный пульс
-	"drive": {lo: 110, hi: 1000, center: 142, dc: 1.3},
-	"sport": {lo: 125, hi: 1000, center: 165, dc: 1.4}, // бег/тренировка
+	"relax": {lo: 0, hi: 95, center: 68, dc: 0.7, // сон, чтение, фон без ритма
+		boost: []string{"%ambient%", "%chill%", "%classical%", "%instrumental%", "%acoustic%", "%jazz%", "%lo-fi%", "%lofi%", "%piano%", "%new age%", "%soundtrack%", "%meditat%", "%sleep%", "%downtempo%"},
+		avoid: []string{"%metal%", "%punk%", "%hardcore%", "%hard rock%", "%drum%", "%dance%", "%techno%", "%hardstyle%", "%rap%", "%hip%", "%edm%"}},
+	"calm": {lo: 0, hi: 115, center: 82, dc: 0.9, // спокойное
+		boost: []string{"%indie%", "%folk%", "%acoustic%", "%soul%", "%blues%", "%jazz%", "%downtempo%", "%chill%", "%singer%", "%soft%", "%dream%"},
+		avoid: []string{"%metal%", "%hardcore%", "%hardstyle%", "%techno%", "%punk%", "%edm%"}},
+	"work": {lo: 85, hi: 140, center: 112, dc: 1.1, // рабочее — ровный фон
+		boost: []string{"%electronic%", "%synth%", "%indie%", "%instrumental%", "%house%", "%pop%"},
+		avoid: []string{"%meditat%", "%sleep%", "%hardcore%", "%hardstyle%"}},
+	"party": {lo: 95, hi: 135, center: 122, dc: 1.5, // танцевальный пульс
+		boost: []string{"%dance%", "%disco%", "%house%", "%pop%", "%funk%", "%edm%", "%electro%", "%club%", "%party%", "%r&b%"},
+		avoid: []string{"%ambient%", "%classical%", "%folk%", "%meditat%", "%sleep%", "%acoustic%", "%doom%"}},
+	"drive": {lo: 110, hi: 1000, center: 142, dc: 1.3,
+		boost: []string{"%rock%", "%metal%", "%punk%", "%alternative%", "%grunge%", "%industrial%", "%garage%"},
+		avoid: []string{"%ambient%", "%classical%", "%jazz%", "%acoustic%", "%meditat%", "%sleep%", "%lounge%"}},
+	"sport": {lo: 125, hi: 1000, center: 165, dc: 1.4, // бег/тренировка
+		boost: []string{"%edm%", "%trance%", "%techno%", "%drum%", "%dnb%", "%hardstyle%", "%electro%", "%hip%", "%rap%", "%phonk%", "%breakbeat%"},
+		avoid: []string{"%ambient%", "%classical%", "%jazz%", "%acoustic%", "%folk%", "%sleep%", "%meditat%", "%lounge%"}},
 }
 
 type waveNextReq struct {
@@ -204,6 +220,7 @@ func (s *Store) pickWaveTrack(
 		LEFT JOIN bad_art ba ON ba.id = t.artist_id
 		LEFT JOIN sess_art sa ON sa.id = t.artist_id
 		LEFT JOIN recent_genres rg ON rg.id = t.genre_id
+		LEFT JOIN genres wg ON wg.id = t.genre_id
 		LEFT JOIN favorites f ON f.user_id = $1 AND f.track_id = t.id
 		CROSS JOIN art_max am CROSS JOIN gen_max gm CROSS JOIN dec_max dm
 		CROSS JOIN pop_max pm CROSS JOIN bad_max bm
@@ -231,6 +248,10 @@ func (s *Store) pickWaveTrack(
 			-- Танцевальность (Essentia): второй ориентир настроения, если есть.
 			+ CASE WHEN t.danceability IS NULL THEN 0
 			       ELSE -abs(t.danceability - $11::float) / 1.5 END
+			-- Жанровая окраска настроения: главный различитель, пока BPM и
+			-- дескрипторы ещё не посчитаны (и полезный сигнал после).
+			+ CASE WHEN wg.name ILIKE ANY($12::text[]) THEN 1.4 ELSE 0 END
+			- CASE WHEN wg.name ILIKE ANY($13::text[]) THEN 1.8 ELSE 0 END
 			-- Гармоничный переход: та же тоника, что у прошлого трака, звучит
 			-- слитно (та же лад-пара — сильнее, параллельная — слабее).
 			+ CASE WHEN t.music_key IS NOT NULL AND (SELECT music_key FROM last_track) IS NOT NULL
@@ -249,7 +270,7 @@ func (s *Store) pickWaveTrack(
 		) DESC
 		LIMIT 12`,
 		uid, mood.lo, mood.hi, mood.center, req.Exclude, lastID, artistShift, genreShift,
-		noRepeatHours, lastFew, mood.dc)
+		noRepeatHours, lastFew, mood.dc, mood.boost, mood.avoid)
 	if err != nil {
 		return nil, err
 	}
