@@ -16,7 +16,10 @@ func SecurityHeaders(next http.Handler) http.Handler {
 	// media is same-origin, covered by 'self'). connect-src stays 'self' — XHR
 	// never leaves the origin.
 	const csp = "default-src 'self'; " +
-		"img-src 'self' data:; " +
+		// https: — обложки радио-«сейчас играет» приходят прямыми URL с CDN
+		// Deezer/iTunes (серверное обогащение отдаёт ссылку, картинку грузит
+		// браузер); только изображения, скрипты/XHR этим не открываются.
+		"img-src 'self' data: https:; " +
 		"media-src 'self' blob: https: http:; " +
 		"style-src 'self' 'unsafe-inline'; " + // Svelte scoped styles inject <style>
 		"script-src 'self' 'wasm-unsafe-eval'; " + // wasm: Butterchurn v3 компилирует пресеты MilkDrop в WebAssembly

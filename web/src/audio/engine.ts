@@ -614,6 +614,14 @@ class AudioEngine {
     // Stop any queue playback on the decks.
     this.activeDeck()?.el.pause();
     if (this.eventID) this.eventID = null;
+    // И ОБА радио-элемента: смена станции перезаписывает src только одному из
+    // них — второй (граф/фолбэк) иначе продолжает эфир параллельно.
+    for (const el of [this.radioEl, this.radioFallbackEl]) {
+      if (el) {
+        el.pause();
+        el.removeAttribute('src');
+      }
+    }
 
     const synthetic: Track = {
       id: 'radio:' + url,
@@ -662,6 +670,7 @@ class AudioEngine {
     }
     this.applyRadioVolume();
     this.radioEl.src = url;
+    await this.ctx?.resume().catch(() => {}); // suspended context = тишина
     try {
       await this.radioEl.play();
       player.update((s) => ({ ...s, isPlaying: true }));
