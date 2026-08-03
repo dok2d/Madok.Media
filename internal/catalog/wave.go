@@ -28,25 +28,28 @@ type waveMood struct {
 // Mood presets. BPM windows overlap on purpose — the center steers the feel,
 // the window only cuts obvious outliers. dc adds a second, timbre-aware axis so
 // moods aren't BPM-only once Essentia descriptors are available.
+// Паттерны выверены по реальному словарю жанров (яндексовые слаги: rusrock,
+// estrada, phonkgenre, vgm, naturesounds…) — не по абстрактным англоязычным
+// тегам. %hard% сознательно широкий: hardcore + hard rock + hardrock.
 var waveMoods = map[string]waveMood{
 	"relax": {lo: 0, hi: 95, center: 68, dc: 0.7, // сон, чтение, фон без ритма
-		boost: []string{"%ambient%", "%chill%", "%classical%", "%instrumental%", "%acoustic%", "%jazz%", "%lo-fi%", "%lofi%", "%piano%", "%new age%", "%soundtrack%", "%meditat%", "%sleep%", "%downtempo%"},
-		avoid: []string{"%metal%", "%punk%", "%hardcore%", "%hard rock%", "%drum%", "%dance%", "%techno%", "%hardstyle%", "%rap%", "%hip%", "%edm%"}},
+		boost: []string{"%ambient%", "%classical%", "%instrumental%", "%jazz%", "%lounge%", "%meditat%", "%relax%", "%nature%", "%new age%", "%newage%", "%downtempo%", "%soundtrack%", "%score%", "%piano%"},
+		avoid: []string{"%metal%", "%punk%", "%hard%", "%drum%", "%dnb%", "%dance%", "%techno%", "%rap%", "%hip%", "%edm%", "%step%", "%phonk%", "%trance%", "%podcast%"}},
 	"calm": {lo: 0, hi: 115, center: 82, dc: 0.9, // спокойное
-		boost: []string{"%indie%", "%folk%", "%acoustic%", "%soul%", "%blues%", "%jazz%", "%downtempo%", "%chill%", "%singer%", "%soft%", "%dream%"},
-		avoid: []string{"%metal%", "%hardcore%", "%hardstyle%", "%techno%", "%punk%", "%edm%"}},
+		boost: []string{"%indie%", "%folk%", "%soul%", "%blues%", "%jazz%", "%downtempo%", "%bard%", "%country%", "%gospel%", "%celtic%", "%estrada%", "%vocal%"},
+		avoid: []string{"%metal%", "%hard%", "%techno%", "%punk%", "%edm%", "%dnb%", "%drum%", "%phonk%", "%step%", "%podcast%"}},
 	"work": {lo: 85, hi: 140, center: 112, dc: 1.1, // рабочее — ровный фон
-		boost: []string{"%electronic%", "%synth%", "%indie%", "%instrumental%", "%house%", "%pop%"},
-		avoid: []string{"%meditat%", "%sleep%", "%hardcore%", "%hardstyle%"}},
+		boost: []string{"%electro%", "%synth%", "%indie%", "%instrumental%", "%house%", "%idm%", "%triphop%", "%newwave%", "%soundtrack%", "%score%", "%vgm%", "%videogame%", "%downtempo%"},
+		avoid: []string{"%meditat%", "%nature%", "%hardcor%", "%deathmetal%", "%death metal%", "%blackmetal%", "%extrememetal%", "%fairytal%", "%children%", "%podcast%"}},
 	"party": {lo: 95, hi: 135, center: 122, dc: 1.5, // танцевальный пульс
-		boost: []string{"%dance%", "%disco%", "%house%", "%pop%", "%funk%", "%edm%", "%electro%", "%club%", "%party%", "%r&b%"},
-		avoid: []string{"%ambient%", "%classical%", "%folk%", "%meditat%", "%sleep%", "%acoustic%", "%doom%"}},
+		boost: []string{"%dance%", "%disco%", "%house%", "%pop%", "%funk%", "%edm%", "%electro%", "%rnb%", "%reggaeton%", "%ska%"},
+		avoid: []string{"%ambient%", "%classical%", "%folk%", "%meditat%", "%nature%", "%relax%", "%bard%", "%shanson%", "%fairytal%", "%children%", "%podcast%"}},
 	"drive": {lo: 110, hi: 1000, center: 142, dc: 1.3,
-		boost: []string{"%rock%", "%metal%", "%punk%", "%alternative%", "%grunge%", "%industrial%", "%garage%"},
-		avoid: []string{"%ambient%", "%classical%", "%jazz%", "%acoustic%", "%meditat%", "%sleep%", "%lounge%"}},
+		boost: []string{"%rock%", "%metal%", "%punk%", "%alternative%", "%industrial%", "%rnr%", "%grunge%"},
+		avoid: []string{"%ambient%", "%classical%", "%jazz%", "%meditat%", "%nature%", "%relax%", "%lounge%", "%estrada%", "%bard%", "%shanson%", "%newage%", "%new age%", "%fairytal%", "%children%", "%podcast%"}},
 	"sport": {lo: 125, hi: 1000, center: 165, dc: 1.4, // бег/тренировка
-		boost: []string{"%edm%", "%trance%", "%techno%", "%drum%", "%dnb%", "%hardstyle%", "%electro%", "%hip%", "%rap%", "%phonk%", "%breakbeat%"},
-		avoid: []string{"%ambient%", "%classical%", "%jazz%", "%acoustic%", "%folk%", "%sleep%", "%meditat%", "%lounge%"}},
+		boost: []string{"%edm%", "%trance%", "%techno%", "%dnb%", "%drum%", "%neurofunk%", "%liquid%", "%electro%", "%hip%", "%rap%", "%phonk%", "%breakbeat%", "%step%", "%bass%", "%halftime%", "%garage%"},
+		avoid: []string{"%ambient%", "%classical%", "%jazz%", "%folk%", "%meditat%", "%nature%", "%relax%", "%lounge%", "%bard%", "%shanson%", "%estrada%", "%newage%", "%new age%", "%fairytal%", "%children%", "%podcast%"}},
 }
 
 type waveNextReq struct {
