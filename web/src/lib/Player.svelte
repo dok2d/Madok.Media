@@ -148,6 +148,34 @@
     userPresets = next;
     localStorage.setItem('eqUserPresets', JSON.stringify(userPresets));
   }
+  // AutoEq: кривые коррекции под конкретные наушники (~6000 моделей на
+  // сервере, база github.com/jaakkopasanen/AutoEq, MIT). Полосы совпадают
+  // 1:1 (те же 31…16к), пик сдвигается в 0 — вместо преампа.
+  let autoeqOpen = false;
+  let autoeqQuery = '';
+  let autoeqResults: { n: string; s: string; p: number; g: number[] }[] = [];
+  let autoeqBusy = false;
+  let autoeqSearched = false;
+  async function autoeqSearch() {
+    if (autoeqQuery.trim().length < 2) return;
+    autoeqBusy = true;
+    try {
+      const r = await api.get<{ data: typeof autoeqResults }>(
+        `/eq/autoeq?q=${encodeURIComponent(autoeqQuery)}`,
+      );
+      autoeqResults = r.data ?? [];
+    } catch {
+      autoeqResults = [];
+    }
+    autoeqSearched = true;
+    autoeqBusy = false;
+  }
+  function autoeqApply(p: { n: string; g: number[] }) {
+    const peak = Math.max(0, ...p.g);
+    engine.setEq(p.g.map((g) => Math.round(Math.max(-12, Math.min(12, g - peak)))));
+    autoeqOpen = false;
+  }
+
   // Reflect the current bands against known presets (else "—" custom).
   $: currentPreset =
     Object.entries(allPresets).find(([, v]) =>
@@ -408,6 +436,40 @@
           >
         {/if}
       </label>
+      <div class="autoeq">
+        <button class="autoeqbtn" on:click={() => (autoeqOpen = !autoeqOpen)}>
+          AutoEq — подбор под наушники {autoeqOpen ? '▴' : '▾'}
+        </button>
+        {#if autoeqOpen}
+          <div class="autoeqrow">
+            <input
+              placeholder="Модель (например, WH-1000XM4)"
+              bind:value={autoeqQuery}
+              on:keydown={(e) => e.key === 'Enter' && autoeqSearch()}
+            />
+            <button on:click={autoeqSearch} disabled={autoeqBusy || autoeqQuery.trim().length < 2}>
+              {autoeqBusy ? '…' : 'Найти'}
+            </button>
+          </div>
+          {#if autoeqSearched && !autoeqResults.length}
+            <p class="eqhint">Не нашлось — попробуйте бренд и номер модели.</p>
+          {/if}
+          {#if autoeqResults.length}
+            <ul class="autoeqlist">
+              {#each autoeqResults as r}
+                <li>
+                  <button on:click={() => autoeqApply(r)} title="Применить кривую">
+                    {r.n} <span class="src">({r.s})</span>
+                  </button>
+                </li>
+              {/each}
+            </ul>
+          {/if}
+          <p class="eqhint">
+            База AutoEq (MIT). После применения сохраните «+» как пресет — он появится в «Мои».
+          </p>
+        {/if}
+      </div>
       <div class="bands">
         {#each EQ_BANDS as band, i}
           <label class="band">
@@ -829,5 +891,57 @@
     color: var(--text-secondary);
     max-width: 34ch;
     margin: 0 0 0.5rem;
+  }
+  .autoeq {
+    font-size: 0.8rem;
+  }
+  .autoeqbtn {
+    background: none;
+    border: none;
+    color: var(--text-secondary);
+    cursor: pointer;
+    padding: 0;
+    font-size: 0.8rem;
+  }
+  .autoeqbtn:hover {
+    color: var(--text-primary);
+  }
+  .autoeqrow {
+    display: flex;
+    gap: 0.4rem;
+    margin: 0.4rem 0;
+  }
+  .autoeqrow input {
+    flex: 1;
+    min-width: 0;
+  }
+  .autoeqlist {
+    list-style: none;
+    margin: 0;
+    padding: 0;
+    max-height: 180px;
+    overflow-y: auto;
+  }
+  .autoeqlist button {
+    background: none;
+    border: none;
+    color: var(--text-primary);
+    cursor: pointer;
+    padding: 0.25rem 0.2rem;
+    width: 100%;
+    text-align: left;
+  }
+  .autoeqlist button:hover {
+    background: var(--bg-hover, rgba(255, 255, 255, 0.06));
+  }
+  .autoeqlist .src {
+    color: var(--text-secondary);
+    font-size: 0.75rem;
+  }
+  .eqhint {
+    font-size: 0.72rem;
+    color: var(--text-secondary);
+    margin: 0.3rem 0 0;
+    max-width: 36ch;
   }
 </style>
