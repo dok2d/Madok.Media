@@ -1,0 +1,130 @@
+#!/usr/bin/env python3
+"""Выжимка базы AutoEq (github.com/jaakkopasanen/AutoEq, MIT) в компактный JSON.
+
+Из частичного клона (только *FixedBandEQ.txt) собирает по каждой модели
+наушников 10-полосную кривую (31…16000 Гц) с преампом. Одну модель меряют
+несколько источников — берётся лучший по приоритету AutoEq.
+
+Использование:
+  git clone --filter=blob:none --sparse --depth 1 \
+      https://github.com/jaakkopasanen/AutoEq.git /tmp/autoeq
+  cd /tmp/autoeq && git sparse-checkout set --no-cone '/results/**/*FixedBandEQ.txt'
+  tools/autoeq-extract /tmp/autoeq/results internal/catalog/data/autoeq.json \
+      android-app/app/src/main/assets/autoeq_top.json
+
+Выход: {"v":1,"source":"AutoEq (MIT)","profiles":[{"n":имя,"s":источник,
+"p":преамп дБ,"g":[10 усилений дБ]}]}; top-файл — подмножество популярных
+моделей для вшивания в APK (оффлайн).
+"""
+import json
+import os
+import re
+import sys
+
+BANDS = [31, 62, 125, 250, 500, 1000, 2000, 4000, 8000, 16000]
+
+# Приоритет источников — как рекомендует сам AutoEq.
+RANK = {
+    "oratory1990": 0,
+    "crinacle": 1,
+    "Rtings": 2,
+    "Innerfidelity": 3,
+    "Headphone.com Legacy": 4,
+}
+
+# Подстроки популярных потребительских моделей — что из найденного вшивается
+# в APK. Порядок не важен, сопоставление регистронезависимое.
+TOP_PATTERNS = [
+    # Apple / Beats
+    "AirPods Pro", "AirPods Max", "AirPods", "Beats Studio", "Beats Solo",
+    "Beats Fit Pro", "Powerbeats",
+    # Sony
+    "WH-1000XM3", "WH-1000XM4", "WH-1000XM5", "WF-1000XM3", "WF-1000XM4",
+    "WF-1000XM5", "WH-CH510", "WH-CH710", "WF-C500", "WF-C700", "MDR-7506",
+    "MDR-ZX110", "Sony LinkBuds",
+    # Samsung / Google / Xiaomi / Huawei / OnePlus / Nothing
+    "Galaxy Buds2 Pro", "Galaxy Buds2", "Galaxy Buds Pro", "Galaxy Buds Live",
+    "Galaxy Buds+", "Pixel Buds Pro", "Pixel Buds", "Redmi Buds",
+    "Xiaomi Mi True", "FreeBuds Pro", "FreeBuds", "OnePlus Buds",
+    "Nothing Ear",
+    # Bose
+    "QuietComfort 35", "QuietComfort 45", "QuietComfort Ultra",
+    "QuietComfort Earbuds", "Bose 700", "SoundLink",
+    # Sennheiser
+    "HD 560S", "HD 599", "HD 600", "HD 650", "HD 660", "HD 25", "HD 280",
+    "Momentum 4", "Momentum 3", "Momentum True Wireless",
+    # JBL
+    "JBL Tune", "JBL Live", "JBL Tour", "JBL Endurance",
+    # Аудиофильско-студийная классика
+    "ATH-M50x", "ATH-M40x", "ATH-M20x", "DT 770", "DT 990", "DT 900",
+    "K361", "K371", "K702", "HD 400S", "SHP9500", "Sundara", "HE400se",
+    "Aria", "Starfield", "Blessing2", "KZ ZS10 Pro", "KZ ZSN Pro",
+    "7Hz Timeless", "Truthear", "Moondrop Chu",
+    # Гейминг и прочее массовое
+    "HyperX Cloud", "SteelSeries Arctis", "Logitech G435", "Logitech G535",
+    "Logitech G Pro X", "Razer BlackShark", "Corsair HS", "Soundcore",
+    "Anker Soundcore Life", "Marshall Major", "Marshall Monitor",
+    "Jabra Elite", "Koss Porta Pro", "Koss KSC75",
+]
+
+RE_PREAMP = re.compile(r"Preamp:\s*(-?[\d.]+)\s*dB")
+RE_FILTER = re.compile(r"Filter\s+\d+:\s+ON\s+PK\s+Fc\s+([\d.]+)\s*Hz\s+Gain\s+(-?[\d.]+)\s*dB")
+
+
+def parse(path):
+    preamp, gains = 0.0, {}
+    with open(path, encoding="utf-8") as f:
+        for line in f:
+            m = RE_PREAMP.search(line)
+            if m:
+                preamp = float(m.group(1))
+                continue
+            m = RE_FILTER.search(line)
+            if m:
+                gains[int(round(float(m.group(1))))] = float(m.group(2))
+    if sorted(gains) != BANDS:
+        return None  # нестандартная сетка — пропускаем
+    return preamp, [gains[b] for b in BANDS]
+
+
+def main():
+    results_dir, out_full, out_top = sys.argv[1], sys.argv[2], sys.argv[3]
+    best = {}  # имя → (rank, source, preamp, gains)
+    total = 0
+    for root, _dirs, files in os.walk(results_dir):
+        for fn in files:
+            if not fn.endswith("FixedBandEQ.txt"):
+                continue
+            total += 1
+            parsed = parse(os.path.join(root, fn))
+            if parsed is None:
+                continue
+            model = os.path.basename(root)
+            source = os.path.relpath(root, results_dir).split(os.sep)[0]
+            rank = RANK.get(source, 9)
+            cur = best.get(model.lower())
+            if cur is None or rank < cur[0]:
+                best[model.lower()] = (rank, model, source, parsed[0], parsed[1])
+
+    profiles = [
+        {"n": m, "s": s, "p": round(p, 1), "g": [round(g, 1) for g in gs]}
+        for (_r, m, s, p, gs) in sorted(best.values(), key=lambda x: x[1].lower())
+    ]
+    doc = {"v": 1, "source": "AutoEq (github.com/jaakkopasanen/AutoEq, MIT)", "profiles": profiles}
+    os.makedirs(os.path.dirname(out_full), exist_ok=True)
+    with open(out_full, "w", encoding="utf-8") as f:
+        json.dump(doc, f, ensure_ascii=False, separators=(",", ":"))
+
+    pats = [p.lower() for p in TOP_PATTERNS]
+    top = [pr for pr in profiles if any(p in pr["n"].lower() for p in pats)]
+    doc_top = {"v": 1, "source": doc["source"], "profiles": top}
+    os.makedirs(os.path.dirname(out_top), exist_ok=True)
+    with open(out_top, "w", encoding="utf-8") as f:
+        json.dump(doc_top, f, ensure_ascii=False, separators=(",", ":"))
+
+    print(f"files={total} models={len(profiles)} top={len(top)} "
+          f"full={os.path.getsize(out_full)//1024}K top_size={os.path.getsize(out_top)//1024}K")
+
+
+if __name__ == "__main__":
+    main()

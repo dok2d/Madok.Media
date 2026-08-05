@@ -71,6 +71,7 @@ func (s *Store) Routes(r chi.Router) {
 	r.Delete("/api/v1/video/watch-later/{kind}/{id}", s.watchLaterRemove)
 	r.Get("/api/v1/tracks/{id}/lyrics", s.trackLyrics)
 	r.Get("/api/v1/tracks/{id}/similar", s.trackSimilar)
+	r.Get("/api/v1/eq/autoeq", s.autoeqSearch)
 	r.Post("/api/v1/wave/next", s.waveNext)
 	r.Get("/api/v1/music/wrapped", s.getWrapped)
 	r.Post("/api/v1/music/wrapped/save", s.saveWrapped)
