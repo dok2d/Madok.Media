@@ -304,6 +304,9 @@ func main() {
 	// is created unconditionally so the admin "recalculate BPM" action works even
 	// with the periodic metadata loop disabled.
 	bpmAnalyzer := metadata.NewBPMAnalyzer(appDB.Pool(), log, cfg.AubioTrackBin, cfg.BPMWorkers)
+	// ReplayGain через ffmpeg ebur128 — не зависит от опциональных анализаторов:
+	// без него библиотека без RG-тегов при ANALYZERS=none не выравнивается вовсе.
+	rgainAnalyzer := metadata.NewRGainAnalyzer(appDB.Pool(), log, cfg.BPMWorkers)
 	// Essentia descriptor analyzer — optional (no-ops if the extractor binary is
 	// absent), created unconditionally so the admin trigger works regardless.
 	essentiaAnalyzer := metadata.NewEssentiaAnalyzer(appDB.Pool(), log, cfg.EssentiaBin, cfg.EssentiaWorkers)
@@ -389,7 +392,7 @@ func main() {
 		jobQueue.Register(jobs.KindEnrich, func(ctx context.Context, _ *jobs.Job) error {
 			return enricher.RunOnce(ctx)
 		})
-		go runMetadataLoop(cleanupCtx, log, cfg.MetadataInterval, bpmAnalyzer, essentiaAnalyzer, mlAnalyzer, enricher, artistImages, containerCovers)
+		go runMetadataLoop(cleanupCtx, log, cfg.MetadataInterval, bpmAnalyzer, rgainAnalyzer, essentiaAnalyzer, mlAnalyzer, enricher, artistImages, containerCovers)
 	}
 	// Admin: on-demand BPM recalculation (fills tracks with NULL bpm) + progress,
 	// without needing a rescan.
@@ -644,11 +647,16 @@ func countQuery(ctx context.Context, pool *pgxpool.Pool, q string) int64 {
 
 // runMetadataLoop runs BPM analysis and external enrichment shortly after start
 // and then on a fixed interval, until the context is cancelled.
-func runMetadataLoop(ctx context.Context, log *slog.Logger, interval time.Duration, bpm *metadata.BPMAnalyzer, essentia *metadata.EssentiaAnalyzer, ml *metadata.MLAnalyzer, enricher *metadata.Enricher, artistImages *metadata.ArtistImages, containerCovers *metadata.ContainerCovers) {
+func runMetadataLoop(ctx context.Context, log *slog.Logger, interval time.Duration, bpm *metadata.BPMAnalyzer, rgain *metadata.RGainAnalyzer, essentia *metadata.EssentiaAnalyzer, ml *metadata.MLAnalyzer, enricher *metadata.Enricher, artistImages *metadata.ArtistImages, containerCovers *metadata.ContainerCovers) {
 	if interval <= 0 {
 		interval = 6 * time.Hour
 	}
 	run := func() {
+		// ReplayGain — ПЕРВЫМ: без него плейлисты скачут по громкости, а полный
+		// Essentia-проход (который тоже заполняет replay_gain) занимает недели.
+		if _, err := rgain.RunOnce(ctx); err != nil && !errors.Is(err, metadata.ErrRGainBusy) {
+			log.Warn("replaygain analysis run failed", "error", err)
+		}
 		if _, err := bpm.RunOnce(ctx); err != nil && !errors.Is(err, metadata.ErrBusy) {
 			log.Warn("bpm analysis run failed", "error", err)
 		}

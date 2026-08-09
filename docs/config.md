@@ -19,7 +19,7 @@
 | `INOTIFY_ENABLED` | `false` | `true` — включить inotify-наблюдение за медиа-корнями для near-real-time обновлений (работает только на локальных ФС; для сетевых ФС бесполезно, остаётся периодический скан). |
 | `METADATA_ENABLED` | `false` | `true` — включить фоновый BPM-анализ и обогащение из внешних API (этап 04). |
 | `METADATA_INTERVAL` | `6h` | Интервал фонового цикла метаданных (Go duration). |
-| `BPM_WORKERS` | `2` | Параллелизм BPM-анализа (essentia ресурсоёмка). |
+| `BPM_WORKERS` | `2` | Параллелизм BPM-анализа; тем же числом воркеров идёт и ReplayGain-анализ (ffmpeg ebur128) для треков без RG-тегов. |
 | `ESSENTIA_BIN` | `essentia_streaming_extractor_music` | Путь/имя бинарника Essentia music extractor для аудио-дескрипторов (danceability, тональность, replay gain, dynamic complexity). Если не найден — анализ дескрипторов тихо пропускается, каталог работает как прежде. |
 | `ESSENTIA_WORKERS` | `1` | Параллелизм анализа дескрипторов Essentia (экстрактор тяжёлый — по одному щадит сервер). |
 | `ML_BIN` | `madok-ml-analyze` | Путь/имя внешнего ML-анализатора (MusiCNN-эмбеддинги + авто-теги, см. tools/madok-ml-analyze). Не найден — ML-похожесть тихо отключена. |
