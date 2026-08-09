@@ -37,8 +37,42 @@
   // after the title, no album column. This is the standard list format across
   // the app; pass compact={false} for the legacy column layout.
   export let compact = true;
+  // reorderable: drag handle per row; on drop dispatches `reorder` with the new
+  // id order — persisting it is the parent's job (playlist page → PUT order).
+  export let reorderable = false;
 
-  const dispatch = createEventDispatcher<{ changed: void }>();
+  const dispatch = createEventDispatcher<{ changed: void; reorder: string[] }>();
+
+  // Pointer-based drag reorder (mouse + touch) — same approach as Queue.svelte.
+  let dragIndex = -1;
+  let dragMoved = false;
+  function startDrag(i: number, e: PointerEvent) {
+    dragIndex = i;
+    dragMoved = false;
+    (e.currentTarget as HTMLElement).setPointerCapture?.(e.pointerId);
+  }
+  function onDragMove(e: PointerEvent) {
+    if (dragIndex < 0) return;
+    const row = (document.elementFromPoint(e.clientX, e.clientY) as HTMLElement | null)?.closest(
+      'tr[data-idx]',
+    ) as HTMLElement | null;
+    if (!row) return;
+    const target = Number(row.dataset.idx);
+    if (!Number.isNaN(target) && target !== dragIndex) {
+      const next = tracks.slice();
+      const [moved] = next.splice(dragIndex, 1);
+      next.splice(target, 0, moved);
+      tracks = next;
+      dragIndex = target;
+      dragMoved = true;
+    }
+  }
+  function endDrag() {
+    if (dragIndex < 0) return;
+    dragIndex = -1;
+    if (dragMoved) dispatch('reorder', tracks.map((t) => t.id));
+    dragMoved = false;
+  }
   // The currently sounding track (any tab): its row gets the accent + animated
   // bars, so "what exactly is playing" is visible right in the list.
   $: nowId = $player.radio ? '' : ($player.queue[$player.activeIndex]?.id ?? '');
@@ -149,7 +183,20 @@
   <table class="tl">
     <tbody>
       {#each tracks as t, i (t.id)}
-        <tr id={'track-' + t.id} class:hl={t.id === highlight} class:playing={t.id === nowId}>
+        <tr id={'track-' + t.id} class:hl={t.id === highlight} class:playing={t.id === nowId} class:dragging={i === dragIndex} data-idx={i}>
+          {#if reorderable}
+            <td class="grip">
+              <button
+                class="griphandle"
+                title="Перетащите, чтобы изменить порядок"
+                aria-label="Переместить"
+                on:pointerdown={(e) => startDrag(i, e)}
+                on:pointermove={onDragMove}
+                on:pointerup={endDrag}
+                on:pointercancel={endDrag}>⠿</button
+              >
+            </td>
+          {/if}
           {#if compact}
             <td class="cov">
               <button
@@ -300,6 +347,24 @@
   .tl td {
     padding: 0.35rem 0.5rem;
     border-bottom: 1px solid var(--border);
+  }
+  .grip {
+    width: 1.6rem;
+  }
+  .griphandle {
+    border: none;
+    background: none;
+    color: var(--text-secondary);
+    cursor: grab;
+    touch-action: none; /* let us handle touch drag without the page scrolling */
+    padding: 0.3rem;
+    font-size: 1rem;
+  }
+  .griphandle:active {
+    cursor: grabbing;
+  }
+  tr.dragging {
+    background: color-mix(in srgb, var(--accent) 15%, transparent);
   }
   .num {
     width: 2rem;

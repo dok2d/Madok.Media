@@ -104,6 +104,20 @@
   function playAll() {
     engine.playQueue(tracks, 0);
   }
+  // Перетаскивание строк в TrackList уже поменяло локальный порядок —
+  // фиксируем его на сервере; не сохранилось — перечитываем фактический.
+  async function saveOrder(ids: string[]) {
+    if (!pl) return;
+    // TrackList менял свою копию prop — переставляем и родительский список,
+    // чтобы «Воспроизвести» сразу играл в новом порядке.
+    const byId = new Map(tracks.map((t) => [t.id, t]));
+    tracks = ids.map((tid) => byId.get(tid)).filter((t): t is Track => !!t);
+    try {
+      await api.put(`/playlists/${pl.id}/tracks/order`, { track_ids: ids });
+    } catch {
+      await load();
+    }
+  }
   function shuffleAll() {
     engine.playQueue(tracks, 0);
     engine.toggleShuffle();
@@ -183,7 +197,14 @@
     </div>
   </div>
 
-  <TrackList {tracks} compact context={{ type: 'playlist', id: pl.id }} on:changed={load} />
+  <TrackList
+    {tracks}
+    compact
+    context={{ type: 'playlist', id: pl.id }}
+    reorderable={editable && !pl.is_smart}
+    on:changed={load}
+    on:reorder={(e) => saveOrder(e.detail)}
+  />
 {/if}
 
 {#if showPick}
