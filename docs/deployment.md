@@ -51,6 +51,48 @@ podman-compose -f containers/compose.yml up -d
 > прервать аудио-стрим. Всегда открывайте UI по HTTPS. (Фронт дополнительно
 > коалесит одновременные одинаковые GET, уменьшая всплеск.)
 
+### 3а. GPU (NVENC) для конвертации видео — опционально, но важно
+
+Оффлайн-конвертация для мобильного клиента кодирует HEVC. С GPU это NVENC
+(минуты, CPU свободен); без GPU — фолбэк на libx265, который занимает CPU
+на **часы** (порогом отсечки служит nice + лимит в половину ядер, но на GPU
+всё равно на порядок быстрее).
+
+Однократно на хосте:
+
+```bash
+# 1) драйвер работает: nvidia-smi
+# 2) установлен nvidia-container-toolkit
+# 3) сгенерировать CDI-спеку (ПОВТОРЯТЬ после каждого обновления драйвера):
+sudo nvidia-ctk cdi generate --output=/etc/cdi/nvidia.yaml
+```
+
+Поднимать стек с оверлеем:
+
+```bash
+podman-compose -f containers/compose.yml -f containers/compose.gpu.yml up -d
+```
+
+`containers/redeploy.sh` подключает `compose.gpu.yml` автоматически, если
+`/etc/cdi/nvidia.yaml` существует (принудительно: `GPU=1` / `GPU=0`).
+**Подъём голым `compose.yml` отцепляет GPU от контейнера** — конвертация
+молча уйдёт на CPU (в логе: `NVENC недоступен, откат на CPU` /
+`Cannot load libcuda.so.1`).
+
+Проверка после старта:
+
+```bash
+podman exec madok-media_app_1 sh -c \
+  'ls /usr/lib/x86_64-linux-gnu/libcuda.so.1 && \
+   ffmpeg -hide_banner -f lavfi -i testsrc2=size=1280x720:rate=30 -t 2 \
+     -c:v hevc_nvenc -f null -' && echo NVENC OK
+```
+
+Замечание: NVENC-сессии нужна свободная VRAM (~300–500 МБ на 1080p). Если
+видеопамять занята (например, LLM-сервером), NVENC откажет — приложение
+откатится на CPU с кулдауном 10 минут и повторит попытку на следующих
+заданиях.
+
 ### 4. Проверить работоспособность
 
 ```bash

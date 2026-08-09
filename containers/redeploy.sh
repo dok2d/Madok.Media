@@ -27,11 +27,31 @@ if [ -f "$ENV_SRC" ]; then
   cp "$ENV_SRC" .env
 fi
 
+# GPU-оверлей (NVENC в оффлайн-конвертации) подключается автоматически, если
+# на хосте сгенерирована CDI-спека (см. compose.gpu.yml). Без этого каждый
+# редеплой молча отцеплял GPU от контейнера — даже если стек когда-то
+# поднимали с оверлеем — и конвертация падала на CPU, душив сервер.
+# Принудительно: GPU=0 ./redeploy.sh (без GPU) или GPU=1 (с GPU, даже если
+# спека лежит в нестандартном месте — тогда подключение может упасть на up).
+COMPOSE="-f compose.yml"
+case "${GPU:-auto}" in
+  0) echo "==> GPU: отключён (GPU=0)" ;;
+  1) COMPOSE="$COMPOSE -f compose.gpu.yml"
+     echo "==> GPU: включён принудительно (GPU=1)" ;;
+  *) if [ -f /etc/cdi/nvidia.yaml ]; then
+       COMPOSE="$COMPOSE -f compose.gpu.yml"
+       echo "==> GPU: найдена CDI-спека /etc/cdi/nvidia.yaml — подключаю compose.gpu.yml"
+     else
+       echo "==> GPU: CDI-спеки нет — конвертация будет на CPU."
+       echo "    Включить: nvidia-ctk cdi generate --output=/etc/cdi/nvidia.yaml"
+     fi ;;
+esac
+
 echo "==> Сборка образа app (сервис продолжает работать)…"
 # ID образа до/после: старые podman-compose умеют проглотить ошибку сборки и
 # молча перезапустить СТАРЫЙ образ — «обновил, а всё по-старому».
 img_before=$(podman images --format '{{.ID}}' --filter 'reference=*_app' | head -1 || true)
-podman-compose -f compose.yml build app
+podman-compose $COMPOSE build app
 img_after=$(podman images --format '{{.ID}}' --filter 'reference=*_app' | head -1 || true)
 
 if [ -z "$img_after" ]; then
@@ -48,7 +68,7 @@ echo "==> Образ app: $(podman images --format '{{.Repository}}:{{.Tag}} (с
 echo "==> Пересоздание контейнера app…"
 podman stop -t 15 madok-media_app_1 >/dev/null 2>&1 || true
 podman rm madok-media_app_1 >/dev/null 2>&1 || true
-podman-compose -f compose.yml up -d app
+podman-compose $COMPOSE up -d app
 
 echo "==> Готово. db / proxy / backup не перезапускались."
 echo "    Статус:  podman ps --format '{{.Names}}\t{{.Status}}'"

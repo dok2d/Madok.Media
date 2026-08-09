@@ -18,6 +18,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strconv"
 	"strings"
 	"time"
@@ -322,7 +323,11 @@ func (s *Store) runOfflineFfmpeg(
 	args := BuildOfflineArgs(p.Src, dst, probe, p.Req.MaxHeight, encoder, p.Req.AudioLangs)
 	s.log.Info("offline convert: start", "job", job.ID, "src", p.Src, "encoder", encoder)
 
-	cmd := exec.CommandContext(ctx, "ffmpeg", args...)
+	// nice 19: оффлайн-конвертация — фоновая пакетная работа; под нагрузкой
+	// она должна уступать CPU серверу (обслуживание API/стриминга), а на
+	// простое nice ничего не замедляет. nice заменяет себя ffmpeg'ом через
+	// exec (PID тот же), так что отмена ctx убивает именно ffmpeg.
+	cmd := exec.CommandContext(ctx, "nice", append([]string{"-n", "19", "ffmpeg"}, args...)...)
 	stdout, err := cmd.StdoutPipe()
 	if err != nil {
 		return err
@@ -471,6 +476,14 @@ func selectOfflineAudio(probe *ProbeResult, langs []string) []int {
 	return nil
 }
 
+// cpuEncodeThreads — потолок потоков CPU-кодирования: половина ядер, минимум 1.
+func cpuEncodeThreads() int {
+	if n := runtime.NumCPU() / 2; n > 1 {
+		return n
+	}
+	return 1
+}
+
 // BuildOfflineArgs — компактный MKV под профиль телефона: даунскейл до высоты
 // экрана, CRF-кодирование, выбранные аудио → стерео AAC, субтитры/шрифты/главы
 // переносятся все без изменений.
@@ -492,11 +505,16 @@ func BuildOfflineArgs(src, dst string, probe *ProbeResult, maxHeight int, encode
 	case "h264_nvenc":
 		args = append(args, "-c:v", "h264_nvenc", "-preset", "p5", "-tune", "hq",
 			"-rc", "vbr", "-cq", "24", "-b:v", "0", "-spatial-aq", "1", "-pix_fmt", "yuv420p")
+	// CPU-кодеки жёстко ограничены половиной ядер: без лимита libx265 на
+	// малом хосте съедает все ядра на часы, Go-сервер не успевает даже
+	// принять TCP-соединение и Caddy отвечает клиентам 502.
 	case "libx265":
-		args = append(args, "-c:v", "libx265", "-preset", "fast", "-crf", "24", "-pix_fmt", "yuv420p")
+		t := cpuEncodeThreads()
+		args = append(args, "-c:v", "libx265", "-preset", "fast", "-crf", "24", "-pix_fmt", "yuv420p",
+			"-threads", strconv.Itoa(t), "-x265-params", fmt.Sprintf("pools=%d", t))
 	default:
 		args = append(args, "-c:v", "libx264", "-preset", "fast", "-crf", "22",
-			"-profile:v", "high", "-pix_fmt", "yuv420p")
+			"-profile:v", "high", "-pix_fmt", "yuv420p", "-threads", strconv.Itoa(cpuEncodeThreads()))
 	}
 	for n, idx := range selectOfflineAudio(probe, langs) {
 		args = append(args, "-map", fmt.Sprintf("0:%d", idx),
