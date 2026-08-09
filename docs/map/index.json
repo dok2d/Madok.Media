@@ -1,0 +1,52 @@
+{
+  "domain": "index",
+  "nodes": [
+    {"path": "cmd/server", "role": "Composition root: весь роутер, воркеры, CLI bootstrap-admin", "anchors": ["cmd/server/main.go"]},
+    {"path": "internal", "role": "20+ пакетов сервера — таблица и граф в server.json"},
+    {"path": "migrations", "role": "55 пар up/down, авто-применение при старте; источник истины по схеме БД"},
+    {"path": "web", "role": "Svelte 4 + Vite SPA; билд web/dist раздаёт Go-сервер — web.json"},
+    {"path": "android-app", "role": "Kotlin/Compose клиент (телефон + Android TV, две Activity) — android.json"},
+    {"path": "containers", "role": "Деплой: podman compose.yml (+compose.gpu.yml — GPU/NVENC через CDI), Containerfile, Caddy, redeploy.sh"},
+    {"path": "tools", "role": "autoeq-extract (генерация internal/catalog/data/autoeq.json), madok-ml-analyze (ML-эмбеддинги), mapcheck (валидатор этой карты)"},
+    {"path": "docs", "role": "Операционка: config.md, deployment.md, operations.md, backup-restore.md, db-*.md, upgrade.md, video-redesign-plan.md"},
+    {"path": "prompts", "role": "История этапов 00–16"},
+    {"path": "SPEC.md", "role": "Требования продукта, единственный источник истины"},
+    {"path": "TODO.md", "role": "Карта этапов, актуальный статус"},
+    {"path": "CONTEXT.md", "role": "Правила для агентов; жёсткое правило актуализации этой карты"},
+    {"path": "Makefile", "role": "make build = web-билд + go build; make test; make test-integration; make map-check"},
+    {"path": "madok.apk", "role": "Собранный APK, кладётся в корень вручную коммитом; сервер раздаёт через /app/madok-media.apk"},
+    {"path": "1.md", "role": "Список жалоб на мобильный UX"},
+    {"path": "design-audit.md", "role": "Аудит дизайна (внедрён)"}
+  ],
+  "tasks": [
+    {"task": "Новый/изменённый API-endpoint", "see": ["docs/map/server.json", "cmd/server/main.go:115-301"]},
+    {"task": "Схема БД, миграция (следующий номер 00005x)", "see": ["docs/map/server.json", "migrations"]},
+    {"task": "Сканер, метаданные, обложки, BPM/Essentia/ML", "see": ["internal/scanner", "internal/metadata", "cmd/server/main.go:647"]},
+    {"task": "Стриминг, HLS, токены, конвертация", "see": ["internal/streaming", "internal/convert"]},
+    {"task": "Auth, сессии, инвайты, роли", "see": ["internal/auth"]},
+    {"task": "Эквалайзер / AutoEq / калибровки (полосы везде одни: 31…16000 Гц ×10)", "see": ["internal/catalog/autoeq.go", "tools/autoeq-extract", "web/src/lib/Player.svelte", "web/src/audio/engine.ts", "web/src/audio/volume.ts", "android-app/app/src/main/java/media/madok/app/ui/screens/EqualizerScreen.kt", "android-app/app/src/main/java/media/madok/app/playback/EqManager.kt"]},
+    {"task": "Web-страница / компонент / store", "see": ["docs/map/web.json", "web/src/routes.ts"]},
+    {"task": "Web-аудиоплеер (очередь, кроссфейд, волна, радио)", "see": ["web/src/audio/engine.ts", "docs/map/web.json"]},
+    {"task": "Видеоплеер web (единственный)", "see": ["web/src/video/VideoPlayer.svelte"]},
+    {"task": "Android-экран", "see": ["docs/map/android.json", "android-app/app/src/main/java/media/madok/app/ui/MainActivity.kt"]},
+    {"task": "Android-плеер / Cast / DLNA", "see": ["android-app/app/src/main/java/media/madok/app/playback/PlayerManager.kt", "android-app/app/src/main/java/media/madok/app/playback/PlaybackService.kt"]},
+    {"task": "LAN-пульт (телефон↔ТВ), «звук в наушниках» — Madok-сервер в протоколе не участвует", "see": ["android-app/app/src/main/java/media/madok/app/core/RemoteControlServer.kt", "android-app/app/src/main/java/media/madok/app/core/RemoteControlClient.kt", "android-app/app/src/main/java/media/madok/app/core/HeadphoneSync.kt", "android-app/docs/headphone-sync.md"]},
+    {"task": "Оффлайн-кэш / загрузки в клиенте", "see": ["android-app/app/src/main/java/media/madok/app/data/CacheStore.kt", "internal/convert/offline.go"]},
+    {"task": "Деплой, контейнеры, бэкапы", "see": ["containers", "docs/deployment.md", "docs/operations.md", "docs/backup-restore.md"]},
+    {"task": "Конфиг сервера (env)", "see": ["internal/config/config.go", "docs/config.md"]},
+    {"task": "Обновление APK у пользователей", "see": ["docs/map/android.json", "containers/compose.yml:81", "cmd/server/main.go:262-270"]}
+  ],
+  "invariants": [
+    {"text": "Клиенты парсят JSON с ignoreUnknownKeys — имя поля DTO обязано совпадать с json-тегом Go; расхождение даёт тихо пустое поле (полные списки провод-имён: dtos в android.json и web/src/api/types.ts)", "anchors": ["android-app/app/src/main/java/media/madok/app/data/Models.kt", "web/src/api/types.ts"]},
+    {"text": "Источник истины по схеме БД — migrations/; docs/db-schema.md заморожен на ≈000009", "anchors": ["migrations", "docs/db-schema.md"]},
+    {"text": "Актуальная модель видео — video_item/video_container (миграции 000029/000031); movies/series/episodes — legacy, но их маршруты и часть кода живы", "anchors": ["migrations"]},
+    {"text": "Сервер раздаёт web/dist с диска — бинарь, собранный без web-билда, везёт старый фронт (поэтому make build, не go build)", "anchors": ["internal/webui/webui.go", "Makefile"]},
+    {"text": "Streaming-маршруты регистрируются без RequireAuth — авторизация внутри resolveID: HMAC-токен ИЛИ сессия", "anchors": ["cmd/server/main.go:190", "internal/streaming/streaming.go:89"]},
+    {"text": "Android release собирается без R8: isMinifyEnabled = false (минификация ломает kotlinx.serialization DTO)", "anchors": ["android-app/app/build.gradle.kts"]},
+    {"text": "Resume видео пишется POST, не PUT (сервер отвечает 405 на PUT)", "anchors": ["android-app/app/src/main/java/media/madok/app/data/Repository.kt"]},
+    {"text": "Эквалайзер — три независимые реализации с общим контрактом «10 полос 31…16000 Гц»; правка кривых/пресетов затрагивает две-три сразу", "anchors": ["web/src/audio/engine.ts", "android-app/app/src/main/java/media/madok/app/playback/EqManager.kt", "internal/catalog/autoeq.go"]},
+    {"text": "internal/sessions и internal/users — пустые каталоги, весь код в internal/auth", "anchors": ["internal/auth"]},
+    {"text": "NVENC существует в контейнере app только при поднятии с оверлеем compose.gpu.yml (CDI-инжект); без него оффлайн-конвертация уходит в CPU-фолбэк", "anchors": ["containers/compose.gpu.yml", "internal/convert/offline.go:301"]},
+    {"text": "Корневой файл server — скомпилированный ELF-бинарь (gitignore), НЕ пакет; пакета server/ в репозитории нет", "anchors": [".gitignore"]}
+  ]
+}

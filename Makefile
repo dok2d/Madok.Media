@@ -1,4 +1,4 @@
-.PHONY: build build-web run test clean migrate-up migrate-down docker-build docker-up docker-down lint
+.PHONY: build build-web run test clean migrate-up migrate-down docker-build docker-up docker-down lint map-check
 
 APP_NAME := madok-media
 BUILD_DIR := /tmp/build
@@ -15,8 +15,11 @@ build-web: ## Build the frontend bundle (web/dist)
 run: build ## Run the application locally
 	$(BUILD_DIR)/$(APP_NAME)
 
-test: ## Run all unit tests
+test: map-check ## Run all unit tests (+ project map validation)
 	go test -race -count=1 ./...
+
+map-check: ## Validate the project map (docs/map/*.json): schema, limits, anchors
+	go run ./tools/mapcheck
 
 test-integration: ## Run integration tests (requires a UTF-8 PostgreSQL on localhost:5432)
 	# -p 1 serialises packages: they share one DB and TRUNCATE in setup.
