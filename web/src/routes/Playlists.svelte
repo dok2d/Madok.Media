@@ -154,6 +154,21 @@
 {:else}
   <p class="hint muted">Перетаскивайте, чтобы изменить порядок.</p>
   <div class="pls" class:grid={view === 'grid'} class:list={view === 'list'}>
+    <!-- «Избранное» — виртуальный плейлист лайкнутых, всегда первым. -->
+    <div class="pl" role="listitem">
+      <a class="open" href="#/favorites/tracks">
+        {#if view === 'grid'}
+          <div class="art fav-art">
+            <Icon name="heart" size={30} />
+            <span class="title">Избранное</span>
+          </div>
+        {:else}
+          <span class="grip fav-grip"><Icon name="heart" size={14} /></span>
+          <span>Избранное</span>
+          <span class="muted">лайкнутые треки</span>
+        {/if}
+      </a>
+    </div>
     {#each playlists as p, i (p.id)}
       <div
         class="pl"
@@ -333,6 +348,25 @@
     color: var(--accent);
   }
   .like.on :global(svg) {
+    fill: currentColor;
+  }
+  .fav-art {
+    background: linear-gradient(135deg, var(--accent), color-mix(in srgb, var(--accent) 40%, #7b2ff7));
+    position: relative;
+    color: #fff;
+  }
+  .fav-art :global(svg) {
+    position: absolute;
+    top: 50%;
+    left: 50%;
+    transform: translate(-50%, -60%);
+    fill: currentColor;
+  }
+  .fav-grip {
+    cursor: default;
+    color: var(--accent);
+  }
+  .fav-grip :global(svg) {
     fill: currentColor;
   }
 </style>

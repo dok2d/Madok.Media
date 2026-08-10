@@ -73,7 +73,7 @@
     {"route": "/favorites/tracks", "file": "src/routes/Favorites.svelte", "role": "Избранное"},
     {"route": "/history", "file": "src/routes/History.svelte", "role": "История"},
     {"route": "/dislikes/tracks", "file": "src/routes/Dislikes.svelte", "role": "Дизлайки"},
-    {"route": "/playlists", "file": "src/routes/Playlists.svelte", "role": "Плейлисты"},
+    {"route": "/playlists", "file": "src/routes/Playlists.svelte", "role": "Плейлисты; первым — виртуальная карточка «Избранное» → /favorites/tracks"},
     {"route": "/playlists/new-smart", "file": "src/routes/SmartBuilder.svelte", "role": "Конструктор smart-плейлиста"},
     {"route": "/playlists/:id", "file": "src/routes/PlaylistDetail.svelte", "role": "Детали (share/freeze/like/download); drag-порядок строк через TrackList reorderable → PUT tracks/order"},
     {"route": "/profile", "file": "src/routes/Profile.svelte", "role": "Тема, скраб, Last.fm, аватар, настройки плеера"},

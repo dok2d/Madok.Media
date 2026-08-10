@@ -143,7 +143,7 @@
       {"text": "Отдача: audioStream/videoRaw → http.ServeContent с Range; авторизация resolveID: валидный токен ИЛИ живая сессия", "anchor": "internal/streaming/streaming.go:89"},
       {"text": "Неиграбельный контейнер/кодек → HLS: hlsIndex (:357) синтетический VOD-плейлист; hlsSegment (:435) ffmpeg -ss по границе 6-сек сегментов, -c:v copy + AAC; HLSManager с idle-GC", "anchor": "internal/streaming/hls.go:357"},
       {"text": "Админский конвертер: convert_jobs → H.264+AAC MP4", "anchor": "internal/convert/convert.go"},
-      {"text": "Оффлайн-конвертация для телефона: NVENC (pickOfflineEncoder), при отказе CPU-фолбэк libx265/libx264 с nice и лимитом потоков cpuEncodeThreads", "anchor": "internal/convert/offline.go:301"}
+      {"text": "Оффлайн-конвертация для телефона: NVENC (pickOfflineEncoder), при отказе CPU-фолбэк libx265/libx264 с nice и лимитом потоков cpuEncodeThreads; сторож offlineStallTimeout убивает ffmpeg без продвижения позиции", "anchor": "internal/convert/offline.go:301"}
     ]},
     {"id": "autoeq", "title": "Эквалайзер / AutoEq", "steps": [
       {"text": "Генерация базы: tools/autoeq-extract (Python, вне Go-модуля) → internal/catalog/data/autoeq.json (6028 моделей, 10 полос + преамп); дедуп по приоритету oratory1990 > crinacle > Rtings", "anchor": "tools/autoeq-extract"},
