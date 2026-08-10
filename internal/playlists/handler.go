@@ -185,6 +185,7 @@ func (s *Store) handleGet(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	s.markFavorites(r.Context(), uid(r), tracks)
+	s.enqueueMissingGain(tracks)
 	editable, _ := s.isOwner(r.Context(), id, uid(r))
 	var liked bool
 	_ = s.pool.QueryRow(r.Context(),

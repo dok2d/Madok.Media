@@ -33,6 +33,8 @@ func (s *Store) listFavorites(w http.ResponseWriter, r *http.Request) {
 	for i := range out {
 		out[i].Favorite = true // избранное: все треки лайкнуты по определению
 	}
+	// «Избранное» играют как плейлист — ленивый ReplayGain и здесь.
+	s.enqueueMissingGain(out)
 	writeJSON(w, http.StatusOK, listResponse(out, total, p))
 }
 

@@ -17,10 +17,30 @@ type Store struct {
 	pool   *pgxpool.Pool
 	log    *slog.Logger
 	covers *metadata.CoverStore
+	rgain  *metadata.RGainAnalyzer // optional; set via SetRGain
 }
 
 func NewStore(pool *pgxpool.Pool, log *slog.Logger, covers *metadata.CoverStore) *Store {
 	return &Store{pool: pool, log: log, covers: covers}
+}
+
+// SetRGain подключает ленивый анализ громкости: открытие плейлиста ставит
+// треки без ReplayGain в очередь ffmpeg-анализа (ebur128).
+func (s *Store) SetRGain(r *metadata.RGainAnalyzer) { s.rgain = r }
+
+// enqueueMissingGain — треки открытого плейлиста без gain уходят в фоновую
+// очередь; значения появятся в базе к следующему открытию.
+func (s *Store) enqueueMissingGain(tracks []PlaylistTrack) {
+	if s.rgain == nil {
+		return
+	}
+	var ids []string
+	for _, t := range tracks {
+		if t.ReplayGainTrack == nil && t.ReplayGainAlbum == nil {
+			ids = append(ids, t.ID)
+		}
+	}
+	s.rgain.EnqueueIDs(ids)
 }
 
 type Playlist struct {

@@ -34,10 +34,32 @@ type Store struct {
 	covers    CoverSink      // optional; set via SetCovers
 	similar   SimilarFetcher // optional; set via SetSimilarFetcher
 	reindexer Reindexer      // optional; set via SetReindexer
+	rgain     RGainEnqueuer  // optional; set via SetRGain
 
 	// In-memory KNN index over track_embeddings (see similarity.go).
 	emb     *embIndex
 	embOnce sync.Once
+}
+
+// RGainEnqueuer — ленивый анализ громкости (metadata.RGainAnalyzer): треки
+// без ReplayGain уходят в фоновую очередь при открытии списков.
+type RGainEnqueuer interface{ EnqueueIDs(ids []string) }
+
+// SetRGain wires the on-demand loudness analyzer.
+func (s *Store) SetRGain(r RGainEnqueuer) { s.rgain = r }
+
+// enqueueMissingGain ставит треки списка без gain в очередь анализа.
+func (s *Store) enqueueMissingGain(tracks []Track) {
+	if s.rgain == nil {
+		return
+	}
+	var ids []string
+	for _, t := range tracks {
+		if t.ReplayGainTrack == nil && t.ReplayGainAlbum == nil {
+			ids = append(ids, t.ID)
+		}
+	}
+	s.rgain.EnqueueIDs(ids)
 }
 
 func NewStore(pool *pgxpool.Pool, log *slog.Logger) *Store {

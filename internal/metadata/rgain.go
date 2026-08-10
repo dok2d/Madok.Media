@@ -2,7 +2,6 @@ package metadata
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"log/slog"
 	"os/exec"
@@ -17,20 +16,23 @@ import (
 // no optional analyzers required (ffmpeg is already a runtime dependency).
 // Without it, libraries ripped without REPLAYGAIN_* tags and without the
 // Essentia analyzer (ANALYZERS=none) have NULL gain everywhere, so the players
-// have nothing to level and mixed-source playlists jump in loudness. The value
-// goes to tracks.replay_gain — the same column Essentia fills — and all track
-// queries already COALESCE(replaygain_track, replay_gain); an Essentia pass
-// simply overwrites it later with its own estimate.
+// have nothing to level and mixed-source playlists jump in loudness.
+//
+// Работает ПО ТРЕБОВАНИЮ, а не фоновым проходом по всей библиотеке: открытие
+// плейлиста ставит его треки без gain в очередь (EnqueueIDs), воркеры считают
+// громкость и пишут tracks.replay_gain — ту же колонку, что заполняет
+// Essentia; все выборки уже делают COALESCE(replaygain_track, replay_gain),
+// так что значения подхватываются следующим же запросом.
 type RGainAnalyzer struct {
 	pool    *pgxpool.Pool
 	log     *slog.Logger
 	ffmpeg  string
 	workers int
 
-	mu      sync.Mutex
-	running bool
-	done    int32
-	total   int
+	mu        sync.Mutex
+	queued    map[string]bool
+	ch        chan string
+	startOnce sync.Once
 }
 
 // NewRGainAnalyzer creates an analyzer; workers defaults to 2.
@@ -38,109 +40,71 @@ func NewRGainAnalyzer(pool *pgxpool.Pool, log *slog.Logger, workers int) *RGainA
 	if workers <= 0 {
 		workers = 2
 	}
-	return &RGainAnalyzer{pool: pool, log: log, ffmpeg: "ffmpeg", workers: workers}
+	return &RGainAnalyzer{
+		pool: pool, log: log, ffmpeg: "ffmpeg", workers: workers,
+		queued: map[string]bool{},
+		// Буфер с запасом на несколько больших плейлистов; переполнение не
+		// теряет данные — трек снова встанет в очередь при следующем
+		// открытии плейлиста.
+		ch: make(chan string, 4096),
+	}
 }
 
 // Available reports whether ffmpeg can be found.
 func (a *RGainAnalyzer) Available() bool { return lookable(a.ffmpeg) }
 
-// Status reports the current progress for the admin UI.
-func (a *RGainAnalyzer) Status() (running bool, done, total int, available bool) {
+// EnqueueIDs ставит треки в очередь анализа громкости (дёшево, неблокирующе).
+// Дубликаты и уже посчитанные треки отсеиваются: повторный вызов на тот же
+// плейлист — no-op.
+func (a *RGainAnalyzer) EnqueueIDs(ids []string) {
+	if len(ids) == 0 || !a.Available() {
+		return
+	}
+	a.startOnce.Do(func() {
+		for i := 0; i < a.workers; i++ {
+			go a.worker()
+		}
+	})
 	a.mu.Lock()
 	defer a.mu.Unlock()
-	return a.running, int(a.done), a.total, a.Available()
+	for _, id := range ids {
+		if id == "" || a.queued[id] {
+			continue
+		}
+		select {
+		case a.ch <- id:
+			a.queued[id] = true
+		default:
+			return // очередь полна — остальные догонят следующим открытием
+		}
+	}
 }
 
-// ErrRGainBusy is returned when a pass is already running.
-var ErrRGainBusy = errors.New("replaygain analysis already in progress")
-
-// RunOnce analyses tracks that have neither a ReplayGain tag nor a computed
-// replay_gain and returns how many were processed.
-func (a *RGainAnalyzer) RunOnce(ctx context.Context) (int, error) {
-	if !a.Available() {
-		a.log.Warn("ffmpeg not found; skipping replaygain analysis")
-		return 0, nil
-	}
-	a.mu.Lock()
-	if a.running {
-		a.mu.Unlock()
-		return 0, ErrRGainBusy
-	}
-	a.running = true
-	a.done = 0
-	a.total = 0
-	a.mu.Unlock()
-	defer func() {
+func (a *RGainAnalyzer) worker() {
+	for id := range a.ch {
+		a.processID(id)
 		a.mu.Lock()
-		a.running = false
+		delete(a.queued, id)
 		a.mu.Unlock()
-	}()
+	}
+}
 
-	rows, err := a.pool.Query(ctx, `
-		SELECT id, path FROM tracks
-		WHERE replaygain_track IS NULL AND replay_gain IS NULL AND deleted_at IS NULL
-		  AND section_id IS NULL -- только музыка: выравнивать аудиокниги незачем
-		ORDER BY created_at`)
+// processID перепроверяет, что gain всё ещё нужен (могли посчитать Essentia
+// или второй воркер), и считает его.
+func (a *RGainAnalyzer) processID(id string) {
+	ctx := context.Background()
+	p := pendingTrack{id: id}
+	err := a.pool.QueryRow(ctx, `
+		SELECT path FROM tracks
+		WHERE id = $1 AND deleted_at IS NULL
+		  AND replaygain_track IS NULL AND replay_gain IS NULL
+		  AND section_id IS NULL`, id).Scan(&p.path)
 	if err != nil {
-		return 0, fmt.Errorf("query pending replaygain tracks: %w", err)
+		return // уже посчитан, удалён или не музыка
 	}
-	var pending []pendingTrack
-	for rows.Next() {
-		var p pendingTrack
-		if err := rows.Scan(&p.id, &p.path); err != nil {
-			rows.Close()
-			return 0, fmt.Errorf("scan pending track: %w", err)
-		}
-		pending = append(pending, p)
+	if err := a.analyze(ctx, p); err != nil {
+		a.log.Warn("replaygain analysis failed", "path", p.path, "error", err)
 	}
-	rows.Close()
-	if err := rows.Err(); err != nil {
-		return 0, err
-	}
-	if len(pending) == 0 {
-		return 0, nil
-	}
-	a.mu.Lock()
-	a.total = len(pending)
-	a.mu.Unlock()
-	a.log.Info("starting replaygain analysis", "tracks", len(pending), "workers", a.workers)
-
-	jobs := make(chan pendingTrack)
-	var wg sync.WaitGroup
-	for i := 0; i < a.workers; i++ {
-		wg.Add(1)
-		go func() {
-			defer wg.Done()
-			for {
-				select {
-				case <-ctx.Done():
-					return
-				case p, ok := <-jobs:
-					if !ok {
-						return
-					}
-					if err := a.analyze(ctx, p); err != nil {
-						a.log.Warn("replaygain analysis failed", "path", p.path, "error", err)
-					}
-					a.mu.Lock()
-					a.done++
-					a.mu.Unlock()
-				}
-			}
-		}()
-	}
-	for _, p := range pending {
-		select {
-		case <-ctx.Done():
-			close(jobs)
-			wg.Wait()
-			return int(a.done), ctx.Err()
-		case jobs <- p:
-		}
-	}
-	close(jobs)
-	wg.Wait()
-	return int(a.done), nil
 }
 
 // ebur128Summary matches the integrated loudness line of ffmpeg's ebur128
