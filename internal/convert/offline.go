@@ -21,6 +21,7 @@ import (
 	"runtime"
 	"strconv"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	"bufio"
@@ -55,6 +56,10 @@ type offlineReq struct {
 }
 
 const offlineTTL = 24 * time.Hour
+
+// offlineStallTimeout: столько времени без продвижения позиции кодирования —
+// зависание; даже самый медленный CPU-кодек продвигается на порядки быстрее.
+const offlineStallTimeout = 10 * time.Minute
 
 func newID() string {
 	b := make([]byte, 16)
@@ -339,6 +344,32 @@ func (s *Store) runOfflineFfmpeg(
 	if err := cmd.Start(); err != nil {
 		return err
 	}
+	// Сторож зависания: ffmpeg жив, но позиция кодирования не движется
+	// (драйвер GPU встал, сетевой диск замер) — убиваем процесс, иначе
+	// задание висит «running» вечно и клиент ждёт всю ночь. Бьётся только
+	// ПРОДВИЖЕНИЕ out_time_ms: ffmpeg шлёт прогресс раз в ~полсекунды даже
+	// стоя на месте, так что «есть строки» ≠ «есть работа».
+	var lastAdvance atomic.Int64
+	lastAdvance.Store(time.Now().UnixNano())
+	var stalled atomic.Bool
+	stallStop := make(chan struct{})
+	defer close(stallStop)
+	go func() {
+		t := time.NewTicker(30 * time.Second)
+		defer t.Stop()
+		for {
+			select {
+			case <-stallStop:
+				return
+			case <-t.C:
+				if time.Since(time.Unix(0, lastAdvance.Load())) > offlineStallTimeout {
+					stalled.Store(true)
+					_ = cmd.Process.Kill()
+					return
+				}
+			}
+		}
+	}()
 	tail := make(chan string, 1)
 	go func() {
 		const keep = 4 * 1024
@@ -369,12 +400,19 @@ func (s *Store) runOfflineFfmpeg(
 				pr = 1
 			}
 			s.ojMu.Lock()
-			job.Progress = pr
+			if pr > job.Progress {
+				job.Progress = pr
+				lastAdvance.Store(time.Now().UnixNano())
+			}
 			s.ojMu.Unlock()
 		}
 	}()
 	err = cmd.Wait()
 	logTail := <-tail
+	if stalled.Load() {
+		_ = os.Remove(dst)
+		return fmt.Errorf("конвертация зависла: нет прогресса %s, процесс убит", offlineStallTimeout)
+	}
 	if err != nil {
 		_ = os.Remove(dst)
 		return fmt.Errorf("ffmpeg: %w\n%s", err, logTail)
