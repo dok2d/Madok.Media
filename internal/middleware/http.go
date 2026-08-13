@@ -102,6 +102,9 @@ func CSRFProtect(allowedOrigins []string) func(http.Handler) http.Handler {
 			}
 
 			// No session cookie → nothing to protect (e.g. login/register).
+			// (Login-CSRF через отсутствие cookie — низкий риск; ужесточение
+			// здесь ломало контракт «cookie без Origin → 403» и вход нативных
+			// клиентов, поэтому оставлено как есть.)
 			if c, err := r.Cookie("session"); err != nil || c.Value == "" {
 				next.ServeHTTP(w, r)
 				return

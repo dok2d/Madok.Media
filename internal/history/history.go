@@ -264,9 +264,13 @@ func (s *Store) listHistory(ctx context.Context, uid string, limit, offset int) 
 // tracks (audiobooks / podcasts); returns 0 when there is nothing to resume.
 func (s *Store) lastPosition(ctx context.Context, uid, trackID string) (float64, error) {
 	var pos float64
+	// Только НЕзавершённое прослушивание с осмысленным прогрессом: иначе
+	// дослушанная до конца аудиокнига (completed, played≈duration) отдавала
+	// позицию у самого конца → плеер стартовал с конца и мгновенно скипал.
 	err := s.pool.QueryRow(ctx, `
 		SELECT played_seconds FROM listening_events
 		WHERE user_id = $1 AND track_id = $2 AND started_at > now() - interval '180 days'
+		  AND completed = false AND played_seconds > 5
 		ORDER BY started_at DESC LIMIT 1`, uid, trackID).Scan(&pos)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return 0, nil

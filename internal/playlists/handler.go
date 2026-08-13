@@ -173,10 +173,15 @@ func (s *Store) handleGet(w http.ResponseWriter, r *http.Request) {
 	}
 	var tracks []PlaylistTrack
 	if pl.IsSmart {
-		// Smart playlists are recomputed on every open.
-		if rs, rerr := s.smartRules(r.Context(), id); rerr == nil {
-			tracks, err = s.evaluate(r.Context(), rs, uid(r))
+		// Smart playlists are recomputed on every open. Ошибку чтения правил
+		// НЕ глотаем: раньше при битых rules отдавался 200 с tracks:null
+		// («пустой плейлист» вместо честной ошибки).
+		rs, rerr := s.smartRules(r.Context(), id)
+		if rerr != nil {
+			writeErr(w, http.StatusInternalServerError, "db_error", rerr.Error())
+			return
 		}
+		tracks, err = s.evaluate(r.Context(), rs, uid(r))
 	} else {
 		tracks, err = s.tracks(r.Context(), id)
 	}
@@ -313,9 +318,12 @@ func (s *Store) handleDownload(w http.ResponseWriter, r *http.Request) {
 	}
 	var tracks []PlaylistTrack
 	if pl.IsSmart {
-		if rs, rerr := s.smartRules(ctx, id); rerr == nil {
-			tracks, err = s.evaluate(ctx, rs, uid(r))
+		rs, rerr := s.smartRules(ctx, id)
+		if rerr != nil {
+			writeErr(w, http.StatusInternalServerError, "db_error", rerr.Error())
+			return
 		}
+		tracks, err = s.evaluate(ctx, rs, uid(r))
 	} else {
 		tracks, err = s.tracks(ctx, id)
 	}

@@ -49,7 +49,7 @@ func (s *Store) duplicateSummary(ctx context.Context) (dupSummary, error) {
 		       COALESCE(sum(total_size - keeper_size), 0)::bigint
 		FROM (
 			SELECT count(*) AS cnt, sum(size) AS total_size,
-			       (array_agg(size ORDER BY bitrate DESC NULLS LAST, created_at, id))[1] AS keeper_size
+			       (array_agg(size ORDER BY size DESC NULLS LAST, bitrate DESC NULLS LAST, created_at, id))[1] AS keeper_size
 			FROM tracks
 			WHERE deleted_at IS NULL AND hash_head IS NOT NULL
 			GROUP BY hash_head HAVING count(*) > 1
@@ -72,7 +72,7 @@ func (s *Store) listDuplicateGroups(ctx context.Context, limit, offset int) ([]D
 		JOIN page p ON p.hash_head = t.hash_head
 		LEFT JOIN artists ar ON ar.id = t.artist_id
 		WHERE t.deleted_at IS NULL
-		ORDER BY t.hash_head, t.bitrate DESC NULLS LAST, t.created_at, t.id`, limit, offset)
+		ORDER BY t.hash_head, t.size DESC NULLS LAST, t.bitrate DESC NULLS LAST, t.created_at, t.id`, limit, offset)
 	if err != nil {
 		return nil, err
 	}
@@ -180,7 +180,7 @@ func (s *Store) CleanupDuplicates(ctx context.Context, hashes []string) (cleaned
 			FROM tracks
 			WHERE deleted_at IS NULL AND hash_head IS NOT NULL
 			  AND ($1::text[] IS NULL OR encode(hash_head, 'hex') = ANY($1))
-			WINDOW w AS (PARTITION BY hash_head ORDER BY bitrate DESC NULLS LAST, created_at, id)
+			WINDOW w AS (PARTITION BY hash_head ORDER BY size DESC NULLS LAST, bitrate DESC NULLS LAST, created_at, id)
 		) x WHERE rn > 1`, hs); err != nil {
 		return 0, 0, nil, err
 	}

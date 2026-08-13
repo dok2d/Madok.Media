@@ -152,8 +152,14 @@ func (s *Store) handleOfflineCreate(w http.ResponseWriter, r *http.Request) {
 		job.Status = "error"
 		job.Error = "очередь конвертации переполнена"
 		s.ojMu.Unlock()
+		writeErr(w, http.StatusServiceUnavailable, "queue_full", "очередь конвертации переполнена")
+		return
 	}
-	writeJSON(w, http.StatusOK, job)
+	// Снимок под локом: воркер мог уже начать писать job.Progress/Status.
+	s.ojMu.Lock()
+	snap := *job
+	s.ojMu.Unlock()
+	writeJSON(w, http.StatusOK, snap)
 }
 
 type offlineParams struct {
@@ -161,6 +167,9 @@ type offlineParams struct {
 	Req offlineReq
 }
 
+// offlineByID возвращает живой указатель на задание (для delete/cancel).
+// Держи ojMu при чтении/записи его полей — воркер и горутина прогресса
+// пишут их конкурентно.
 func (s *Store) offlineByID(w http.ResponseWriter, r *http.Request) *offlineJob {
 	s.offlineInit()
 	s.ojMu.Lock()
@@ -173,25 +182,40 @@ func (s *Store) offlineByID(w http.ResponseWriter, r *http.Request) *offlineJob 
 	return j
 }
 
+// offlineSnapshot копирует задание ПО ЗНАЧЕНИЮ под локом — чтобы читатели
+// (status/file) сериализовали/читали поля без гонки с воркером, который
+// пишет job.Progress/Status под тем же ojMu.
+func (s *Store) offlineSnapshot(w http.ResponseWriter, r *http.Request) (offlineJob, bool) {
+	s.offlineInit()
+	s.ojMu.Lock()
+	defer s.ojMu.Unlock()
+	j := s.ojobs[chi.URLParam(r, "id")]
+	if j == nil || j.UID != ouid(r) {
+		writeErr(w, http.StatusNotFound, "not_found", "job not found")
+		return offlineJob{}, false
+	}
+	return *j, true
+}
+
 func (s *Store) handleOfflineStatus(w http.ResponseWriter, r *http.Request) {
-	if j := s.offlineByID(w, r); j != nil {
-		writeJSON(w, http.StatusOK, j)
+	if snap, ok := s.offlineSnapshot(w, r); ok {
+		writeJSON(w, http.StatusOK, snap)
 	}
 }
 
 func (s *Store) handleOfflineFile(w http.ResponseWriter, r *http.Request) {
-	j := s.offlineByID(w, r)
-	if j == nil {
+	snap, ok := s.offlineSnapshot(w, r)
+	if !ok {
 		return
 	}
-	if j.Status != "done" || j.outPath == "" {
+	if snap.Status != "done" || snap.outPath == "" {
 		writeErr(w, http.StatusConflict, "not_ready", "конвертация не завершена")
 		return
 	}
-	if !j.Original {
+	if !snap.Original {
 		w.Header().Set("Content-Type", "video/x-matroska")
 	} // оригинал: тип по расширению файла определит ServeFile
-	http.ServeFile(w, r, j.outPath)
+	http.ServeFile(w, r, snap.outPath)
 }
 
 func (s *Store) handleOfflineDelete(w http.ResponseWriter, r *http.Request) {
@@ -203,13 +227,17 @@ func (s *Store) handleOfflineDelete(w http.ResponseWriter, r *http.Request) {
 	if j.cancel != nil {
 		j.cancel()
 	}
-	out := j.outPath
 	keep := j.Original // оригинал медиатеки не трогаем!
+	id := j.ID
 	delete(s.ojobs, j.ID)
 	delete(s.ojParams, j.ID)
 	s.ojMu.Unlock()
-	if out != "" && !keep {
-		_ = os.Remove(out)
+	// Удаляем по КОНВЕНЦИИ пути, а не по job.outPath: при удалении только что
+	// завершённого задания outPath мог быть ещё не записан воркером — тогда
+	// файл-сирота оставался навсегда (janitor обходит только активные job).
+	// Оригинал (keep) лежит вне offlineDir и здесь не трогается.
+	if !keep {
+		_ = os.Remove(filepath.Join(offlineDir(), id+".mkv"))
 	}
 	writeJSON(w, http.StatusOK, map[string]string{"status": "deleted"})
 }

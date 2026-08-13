@@ -138,6 +138,15 @@ func (rl *RateLimiter) sweepLocked(now time.Time) {
 			delete(rl.ipBuckets, ip)
 		}
 	}
+	// accountLock тоже растёт по одной записи на КАЖДЫЙ присланный username
+	// (включая несуществующие) — поток логинов со случайными именами
+	// неограниченно раздувал карту. Чистим записи вне окна блокировки и без
+	// свежих неудач.
+	for user, st := range rl.accountLock {
+		if st.lockUntil.Before(now) && now.Sub(st.lastFailTime) > stale {
+			delete(rl.accountLock, user)
+		}
+	}
 }
 
 // RecordFailedLogin records a failed login attempt and returns whether the account is locked.

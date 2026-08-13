@@ -223,6 +223,9 @@ func (s *Store) handleHistory(w http.ResponseWriter, r *http.Request) {
 		limit = 100
 	}
 	offset, _ := strconv.Atoi(r.URL.Query().Get("offset"))
+	if offset < 0 { // ?offset=-1 иначе → «OFFSET must not be negative» → 500
+		offset = 0
+	}
 	out, err := s.listHistory(r.Context(), uid(r), limit, offset)
 	if err != nil {
 		writeErr(w, http.StatusInternalServerError, "db_error", err.Error())

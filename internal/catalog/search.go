@@ -145,14 +145,17 @@ func (s *Store) searchSectionAudio(ctx context.Context, q, uid string, limit int
 	channel := map[string]bool{}
 	for rows.Next() {
 		var id, name, parser string
-		if rows.Scan(&id, &name, &parser) != nil {
+		if serr := rows.Scan(&id, &name, &parser); serr != nil {
 			rows.Close()
-			return nil, nil, err
+			return nil, nil, serr // раньше возвращали err==nil (от Query) — ошибка скана глоталась
 		}
 		secNames[id] = name
 		channel[id] = parser == "channel"
 	}
 	rows.Close()
+	if err := rows.Err(); err != nil {
+		return nil, nil, err
+	}
 	if len(secNames) == 0 {
 		return []MediaNode{}, []SectionTrackHit{}, nil
 	}

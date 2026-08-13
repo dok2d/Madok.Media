@@ -12,7 +12,12 @@ func (s *Store) listFavorites(w http.ResponseWriter, r *http.Request) {
 	ctx := r.Context()
 
 	var total int64
-	if err := s.pool.QueryRow(ctx, `SELECT count(*) FROM favorites WHERE user_id=$1`, uid).Scan(&total); err != nil {
+	// total должен фильтровать deleted_at так же, как страница — иначе после
+	// soft-delete/дедупликации трека счётчик больше числа реальных строк, и
+	// бесконечный скролл запрашивает фантомные страницы (вечный спиннер).
+	if err := s.pool.QueryRow(ctx,
+		`SELECT count(*) FROM favorites f JOIN tracks t ON t.id = f.track_id
+		 WHERE f.user_id=$1 AND t.deleted_at IS NULL`, uid).Scan(&total); err != nil {
 		writeErr(w, http.StatusInternalServerError, "db_error", err.Error())
 		return
 	}
@@ -165,7 +170,9 @@ func (s *Store) listDislikes(w http.ResponseWriter, r *http.Request) {
 	ctx := r.Context()
 
 	var total int64
-	if err := s.pool.QueryRow(ctx, `SELECT count(*) FROM dislikes WHERE user_id=$1`, uid).Scan(&total); err != nil {
+	if err := s.pool.QueryRow(ctx,
+		`SELECT count(*) FROM dislikes d JOIN tracks t ON t.id = d.track_id
+		 WHERE d.user_id=$1 AND t.deleted_at IS NULL`, uid).Scan(&total); err != nil {
 		writeErr(w, http.StatusInternalServerError, "db_error", err.Error())
 		return
 	}

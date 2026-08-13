@@ -22,7 +22,7 @@
     {"path": "core/Settings.kt", "role": "DataStore-настройки, секреты пульта по tvId"},
     {"path": "data/Models.kt", "role": "Все DTO сервера (см. dtos); Json { ignoreUnknownKeys; coerceInputValues }"},
     {"path": "data/Repository.kt", "role": "Единственный «интерфейс API» — тонкие suspend-обёртки; тела запросов вручную buildJsonObject (login, wave, плейлисты, resume/watched, watch-later, события)"},
-    {"path": "data/CacheStore.kt", "role": "Оффлайн-кэш: sanitize индекса при загрузке, воркер (конвертация ПАРАЛЛЕЛЬНА закачке треков; пауза стрима с потолком ~30 с; сторож латча), offline-jobs со сторожем, журнал, сущности из меты, дедуп идентичных файлов"},
+    {"path": "data/CacheStore.kt", "role": "Оффлайн-кэш: sanitize индекса на IO, воркер под @Synchronized-латчем (конвертация ∥ закачке, отмена Call при cancel), батч upsertTrackMetaMany, дедуп идентичных файлов, convLastChange=ConcurrentHashMap"},
     {"path": "playback/PlaybackService.kt", "role": "MediaSessionService; ResolvingDataSource: stream-URL кэшированного трека → файл в момент чтения; OkHttp+DefaultDataSource; буфер 50/600/2.5/5 с; BalanceProcessor → TeeAudioProcessor; eq.attach(audioSessionId)"},
     {"path": "playback/PlayerManager.kt", "role": "MediaController к сервису: очередь (оффлайн — только кэшированные), волна, сон-таймер, скорость, shuffle/repeat, ReplayGain (applyVolume), listening-отчёты, Cast, проксирование на LAN-пульт"},
     {"path": "playback/EqManager.kt", "role": "audiofx.Equalizer на сессиях музыки и видео; профили и привязки «выход → профиль» в DataStore (ключи bt:<имя>/wired/usb/hdmi/speaker); applyCurve() интерполирует 10 полос в лог-шкале на полосы железа, пик в 0"},

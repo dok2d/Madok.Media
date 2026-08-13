@@ -77,6 +77,21 @@ func (s *Store) waveNext(w http.ResponseWriter, r *http.Request) {
 	if req.SeedTrackID != "" && !uuidLikeRe.MatchString(req.SeedTrackID) {
 		req.SeedTrackID = ""
 	}
+	// LastTrackID и Exclude идут в SQL как ::uuid / ::uuid[] — один не-UUID
+	// от клиента давал 500 на КАЖДЫЙ запрос волны до конца сессии (exclude
+	// копится на клиенте). Чистим: невалидное — прочь.
+	if req.LastTrackID != "" && !uuidLikeRe.MatchString(req.LastTrackID) {
+		req.LastTrackID = ""
+	}
+	if len(req.Exclude) > 0 {
+		valid := req.Exclude[:0]
+		for _, id := range req.Exclude {
+			if uuidLikeRe.MatchString(id) {
+				valid = append(valid, id)
+			}
+		}
+		req.Exclude = valid
+	}
 	if len(req.Exclude) > 500 {
 		req.Exclude = req.Exclude[len(req.Exclude)-500:]
 	}

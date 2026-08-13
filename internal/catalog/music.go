@@ -613,7 +613,7 @@ func (s *Store) listTracks(w http.ResponseWriter, r *http.Request) {
 
 func (s *Store) getTrack(w http.ResponseWriter, r *http.Request) {
 	id := chi.URLParam(r, "id")
-	rows, err := s.pool.Query(r.Context(), trackSelect+` WHERE t.id = $1`, id)
+	rows, err := s.pool.Query(r.Context(), trackSelect+` WHERE t.id = $1 AND t.deleted_at IS NULL`, id)
 	if err != nil {
 		writeErr(w, http.StatusInternalServerError, "db_error", err.Error())
 		return

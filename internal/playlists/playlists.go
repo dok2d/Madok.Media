@@ -212,6 +212,14 @@ func (s *Store) reorder(ctx context.Context, plID string, trackIDs []string) err
 	}
 	defer tx.Rollback(ctx) //nolint:errcheck
 
+	// Замок на строку плейлиста — как в addTracks: иначе конкурентный
+	// addTracks между нашим SELECT и полным DELETE+reINSERT приводил к тихой
+	// потере только что добавленного трека (его нет в снапшоте → не попадёт
+	// в final, но DELETE его сносит).
+	if _, err := tx.Exec(ctx, `SELECT id FROM playlists WHERE id=$1 FOR UPDATE`, plID); err != nil {
+		return err
+	}
+
 	rows, err := tx.Query(ctx,
 		`SELECT track_id FROM playlist_tracks WHERE playlist_id=$1 ORDER BY position`, plID)
 	if err != nil {

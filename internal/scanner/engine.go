@@ -148,11 +148,16 @@ func (e *Engine) ScanPath(ctx context.Context, path string) error {
 // hash_head and is treated as a rename.
 func (e *Engine) markPathDeleted(ctx context.Context, path string) error {
 	dbPath := filepath.ToSlash(path)
+	// Каскад: событие может прийти на КАТАЛОГ (перенос/удаление папки даёт
+	// одно inotify-событие на неё, без per-file). Без `LIKE dir/%` вложенные
+	// треки/видео оставались «живыми» → дубликаты при реиндексации на новом
+	// месте + мёртвые строки (периодического скана-фолбэка нет).
+	like := escapeLike(dbPath) + "/%"
 	// tracks + video_item are the live catalog tables (movies/episodes are legacy).
 	for _, table := range []string{"tracks", "video_item"} {
 		if _, err := e.pool.Exec(ctx,
-			fmt.Sprintf(`UPDATE %s SET deleted_at=now(), updated_at=now() WHERE path=$1 AND deleted_at IS NULL`, table),
-			dbPath); err != nil {
+			fmt.Sprintf(`UPDATE %s SET deleted_at=now(), updated_at=now() WHERE (path=$1 OR path LIKE $2 ESCAPE '\') AND deleted_at IS NULL`, table),
+			dbPath, like); err != nil {
 			return fmt.Errorf("mark deleted in %s: %w", table, err)
 		}
 	}
