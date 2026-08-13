@@ -48,6 +48,8 @@ class AudioEngine {
   private master: GainNode | null = null;
   private active = 0; // index into decks
   private prefetched = -1; // queue index currently preloaded on the idle deck
+  private prefetchedId = ''; // id трека на idle-деке: индекс мог остаться тем же
+  // после мутации очереди (playNext/move/remove) — тогда играл бы СТАРЫЙ трек
   private prefetchedAt = 0; // ms timestamp the idle deck's src was (re)loaded
   private waveFetching = false; // wave next-pick request in flight (tail prefetch)
   private crossfading = false;
@@ -69,6 +71,10 @@ class AudioEngine {
   private eventID: string | null = null; // active listening_events id
   private lastReport = 0; // ms timestamp of last 5s report
   private pendingSeek = 0; // seek target applied once metadata loads (resume)
+  // Загрузка, которой принадлежит pendingSeek: onMeta применяет его ТОЛЬКО
+  // если seq совпадает с текущим loadSeq, иначе seek от прошлого трека
+  // перематывал бы следующий (запоздавший fetch last-position).
+  private pendingSeekSeq = -1;
   private loadSeq = 0; // guards loadActive against out-of-order URL resolutions
   private lastResumeQueue: Track[] | null = null; // queue ref of the last resume PUT
   private lastResumePut = 0; // ms timestamp of the last resume PUT
@@ -329,6 +335,10 @@ class AudioEngine {
     try {
       const r = await getAudioResume();
       if (!r.queue || r.queue.length === 0) return;
+      // Пользователь мог запустить трек, пока грузился resume (медленный
+      // бэкенд): не затираем начатое воспроизведение вчерашней сессией.
+      const cur = get(player);
+      if (cur.queue.length > 0 || cur.isPlaying || cur.radio || cur.wave) return;
       this.pendingSeek = r.position_seconds || 0;
       player.update((s) => ({
         ...s,
@@ -611,8 +621,12 @@ class AudioEngine {
       completeListening(this.eventID, get(player).position);
       this.eventID = null;
     }
-    // Stop any queue playback on the decks.
+    // Stop any queue playback on the decks. cancelCrossfade — иначе idle-дека
+    // (входящий трек с растущим гейном) продолжала играть параллельно с
+    // эфиром весь остаток окна кроссфейда.
+    this.cancelCrossfade();
     this.activeDeck()?.el.pause();
+    this.idleDeck()?.el.pause();
     if (this.eventID) this.eventID = null;
     // И ОБА радио-элемента: смена станции перезаписывает src только одному из
     // них — второй (граф/фолбэк) иначе продолжает эфир параллельно.
@@ -837,7 +851,9 @@ class AudioEngine {
       originalQueue: st.originalQueue.filter((x) => x.id !== removed.id),
       activeIndex: newIndex,
     }));
-    if (i === s.activeIndex) await this.loadActive(true); // active removed → load replacement
+    // active removed → load replacement, но НЕ навязываем воспроизведение,
+    // если плеер стоял на паузе (чистка очереди не должна начинать играть).
+    if (i === s.activeIndex) await this.loadActive(s.isPlaying);
   }
 
   async setActiveIndex(i: number): Promise<void> {
@@ -1206,6 +1222,10 @@ class AudioEngine {
     if (!t) return;
     const deck = this.activeDeck();
     const my = ++this.loadSeq;
+    // pendingSeek, выставленный перед этим вызовом (adopt/restore), принадлежит
+    // ИМЕННО этой загрузке; чужой (устаревший) сбрасываем.
+    if (this.pendingSeek > 0) this.pendingSeekSeq = my;
+    else this.pendingSeekSeq = -1;
     const url = await this.resolveURL(t.id);
     // A newer load started while we awaited the URL (rapid next/prev): drop this
     // one, otherwise the late response would put the WRONG track on the deck.
@@ -1226,7 +1246,17 @@ class AudioEngine {
         const r = await api.get<{ position_seconds: number }>(`/tracks/${t.id}/last-position`);
         if (my !== this.loadSeq) return; // superseded while fetching
         const pos = r.position_seconds ?? 0;
-        if (pos > 60 && pos < dur - 30) this.pendingSeek = pos;
+        if (pos > 60 && pos < dur - 30) {
+          this.pendingSeek = pos;
+          this.pendingSeekSeq = my;
+          // Метаданные могли прийти ДО этого ответа — тогда onMeta уже
+          // отработал и seek через событие не применится; ставим сразу.
+          if (deck.el.readyState >= 1 && this.activeDeck() === deck) {
+            deck.el.currentTime = pos;
+            this.pendingSeek = 0;
+            this.pendingSeekSeq = -1;
+          }
+        }
       } catch {
         /* best-effort */
       }
@@ -1267,8 +1297,13 @@ class AudioEngine {
     if (el !== this.activeDeck()?.el) return;
     player.update((s) => ({ ...s, duration: el.duration || 0 }));
     if (this.pendingSeek > 0) {
-      el.currentTime = this.pendingSeek;
+      // Применяем только «свой» seek (той же загрузки); иначе — устарел,
+      // просто снимаем, чтобы не мотать этот трек чужой позицией.
+      if (this.pendingSeekSeq === this.loadSeq) {
+        el.currentTime = this.pendingSeek;
+      }
       this.pendingSeek = 0;
+      this.pendingSeekSeq = -1;
     }
   }
 
@@ -1346,10 +1381,18 @@ class AudioEngine {
     // signed token may have expired (a long pause near the end of a track). Give
     // the deck a tick to begin buffering before we attempt the hand-off below.
     const stale = Date.now() - this.prefetchedAt > MAX_PREFETCH_AGE_MS;
-    if (upcoming !== this.prefetched || stale) {
+    const upcomingId = s.queue[upcoming].id;
+    // Ре-резолв не только при смене ИНДЕКСА, но и когда по тому же индексу
+    // теперь ДРУГОЙ трек (очередь мутировала) или токен протух.
+    if (upcoming !== this.prefetched || upcomingId !== this.prefetchedId || stale) {
       this.prefetched = upcoming;
+      this.prefetchedId = upcomingId;
       this.prefetchedAt = Date.now();
-      void this.resolveURL(s.queue[upcoming].id).then((url) => {
+      void this.resolveURL(upcomingId).then((url) => {
+        // Пока резолвили — очередь могла снова измениться: кладём на деку,
+        // только если этот трек всё ещё следующий.
+        const now = get(player);
+        if (now.queue[this.upcomingIndex(now)]?.id !== upcomingId) return;
         const idle = this.idleDeck();
         idle.el.src = url;
         idle.el.load();
@@ -1374,6 +1417,10 @@ class AudioEngine {
   }
 
   private startCrossfade(upcoming: number, s: PlayerState, cf: number): void {
+    // Idle-дека держит трек с prefetchedId; если по этому индексу теперь
+    // другой трек (очередь мутировала в окне префетча) — не начинаем
+    // кроссфейд со «старым» звуком, ждём повторный prefetch на следующем тике.
+    if (s.queue[upcoming]?.id !== this.prefetchedId) return;
     if (!this.ctx) {
       if (!this.plain) return;
       // plain-режим: та же механика двух дек, рампа — по el.volume.
@@ -1416,8 +1463,14 @@ class AudioEngine {
       return;
     }
     // Gapless / crossfade: if the idle deck already holds the next track, swap
-    // to it without a gap; otherwise fall back to a normal load.
-    if (this.prefetched >= 0 && this.prefetched < s.queue.length) {
+    // to it without a gap; otherwise fall back to a normal load. Swap ТОЛЬКО
+    // если на idle-деке действительно нужный трек (prefetchedId) — иначе
+    // очередь мутировала и swap отдал бы старый трек при новом activeIndex.
+    if (
+      this.prefetched >= 0 &&
+      this.prefetched < s.queue.length &&
+      s.queue[this.prefetched]?.id === this.prefetchedId
+    ) {
       this.swapToIdle(this.prefetched);
       return;
     }

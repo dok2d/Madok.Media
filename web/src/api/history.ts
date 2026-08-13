@@ -49,10 +49,20 @@ export function putAudioResume(
     position_seconds: positionSeconds,
   };
   if (beacon && navigator.sendBeacon) {
-    navigator.sendBeacon(
+    const ok = navigator.sendBeacon(
       '/api/v1/users/me/resume/audio',
       new Blob([JSON.stringify(state)], { type: 'application/json' }),
     );
+    // Очередь может быть в тысячи треков (>64КБ) — beacon-квота откажет и
+    // вернёт false; тогда fetch с keepalive, иначе резюм молча терялся.
+    if (ok) return;
+    void fetch('/api/v1/users/me/resume/audio', {
+      method: 'PUT',
+      body: JSON.stringify(state),
+      headers: { 'Content-Type': 'application/json' },
+      credentials: 'include',
+      keepalive: true,
+    }).catch(() => {});
     return;
   }
   void request('/users/me/resume/audio', { method: 'PUT', body: state, redirectOn401: false });

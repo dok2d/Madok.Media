@@ -101,7 +101,12 @@ export const player = writable<PlayerState>({
   position: 0,
   duration: 0,
   isPlaying: false,
-  volume: Number(localStorage.getItem(VOLUME_KEY) ?? '80'),
+  // Мусор в localStorage → NaN → masterGain(NaN)=NaN → полная тишина без
+  // индикации. Валидируем и клампим.
+  volume: (() => {
+    const v = Number(localStorage.getItem(VOLUME_KEY) ?? '80');
+    return Number.isFinite(v) ? Math.min(120, Math.max(0, v)) : 80;
+  })(),
   muted: false,
   repeatMode: persisted.repeatMode,
   shuffleMode: persisted.shuffleMode,

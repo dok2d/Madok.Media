@@ -10,12 +10,12 @@
   // Pointer-based drag reorder — works with mouse cursor AND touch.
   // With the sound in another tab this queue is a ~400 ms-delayed mirror, so
   // live dragging would fight the echoes; reorder in the owning tab.
+  //
+  // Слушаем move/up на WINDOW, а не через setPointerCapture на grip-кнопке:
+  // первый же moveInQueue меняет индекс строки → её ключ (t.id+'-'+i) → Svelte
+  // пересоздаёт кнопку, теряя capture, и drag «залипал». Window-слушатели
+  // переживают пересоздание строк.
   let dragIndex = -1;
-  function startDrag(i: number, e: PointerEvent) {
-    if ($remoteOwnerStore) return;
-    dragIndex = i;
-    (e.currentTarget as HTMLElement).setPointerCapture?.(e.pointerId);
-  }
   function onDrag(e: PointerEvent) {
     if (dragIndex < 0) return;
     const row = (document.elementFromPoint(e.clientX, e.clientY) as HTMLElement | null)?.closest(
@@ -30,6 +30,17 @@
   }
   function endDrag() {
     dragIndex = -1;
+    window.removeEventListener('pointermove', onDrag);
+    window.removeEventListener('pointerup', endDrag);
+    window.removeEventListener('pointercancel', endDrag);
+  }
+  function startDrag(i: number, e: PointerEvent) {
+    if ($remoteOwnerStore) return;
+    e.preventDefault();
+    dragIndex = i;
+    window.addEventListener('pointermove', onDrag);
+    window.addEventListener('pointerup', endDrag);
+    window.addEventListener('pointercancel', endDrag);
   }
 
 </script>
@@ -53,10 +64,7 @@
               class="griphandle"
               title="Перетащите, чтобы изменить порядок"
               aria-label="Переместить"
-              on:pointerdown={(e) => startDrag(i, e)}
-              on:pointermove={onDrag}
-              on:pointerup={endDrag}
-              on:pointercancel={endDrag}>⠿</button
+              on:pointerdown={(e) => startDrag(i, e)}>⠿</button
             >
           </td>
           <td class="cov">

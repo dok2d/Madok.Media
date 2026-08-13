@@ -51,14 +51,24 @@
     dragMoved = false;
     (e.currentTarget as HTMLElement).setPointerCapture?.(e.pointerId);
   }
+  let tbodyEl: HTMLElement | null = null;
   function onDragMove(e: PointerEvent) {
     if (dragIndex < 0) return;
+    // Проп tracks мог смениться извне (догоняющий load() от on:changed) —
+    // индекс мог выйти за границы; тогда прекращаем без коммита.
+    if (dragIndex >= tracks.length) {
+      dragIndex = -1;
+      dragMoved = false;
+      return;
+    }
     const row = (document.elementFromPoint(e.clientX, e.clientY) as HTMLElement | null)?.closest(
       'tr[data-idx]',
     ) as HTMLElement | null;
-    if (!row) return;
+    // Только строки СВОЕЙ таблицы: глобальный elementFromPoint иначе цеплял
+    // индексы чужого TrackList на странице.
+    if (!row || (tbodyEl && !tbodyEl.contains(row))) return;
     const target = Number(row.dataset.idx);
-    if (!Number.isNaN(target) && target !== dragIndex) {
+    if (!Number.isNaN(target) && target < tracks.length && target !== dragIndex) {
       const next = tracks.slice();
       const [moved] = next.splice(dragIndex, 1);
       next.splice(target, 0, moved);
@@ -181,7 +191,7 @@
   <p class="muted">Здесь пока ничего нет.</p>
 {:else}
   <table class="tl">
-    <tbody>
+    <tbody bind:this={tbodyEl}>
       {#each tracks as t, i (t.id)}
         <tr id={'track-' + t.id} class:hl={t.id === highlight} class:playing={t.id === nowId} class:dragging={i === dragIndex} data-idx={i}>
           {#if reorderable}

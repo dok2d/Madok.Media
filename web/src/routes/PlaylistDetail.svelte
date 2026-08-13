@@ -119,7 +119,10 @@
     }
   }
   function shuffleAll() {
-    engine.playQueue(tracks, 0);
+    // Случайный стартовый трек: playQueue(…, 0)+shuffleRest фиксировал первым
+    // всегда трек №1 — «Перемешать» звучало детерминированно.
+    const start = tracks.length ? Math.floor(Math.random() * tracks.length) : 0;
+    engine.playQueue(tracks, start);
     engine.toggleShuffle();
   }
 
