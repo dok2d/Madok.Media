@@ -22,7 +22,7 @@
     {"path": "core/Settings.kt", "role": "DataStore-настройки, секреты пульта по tvId"},
     {"path": "data/Models.kt", "role": "Все DTO сервера (см. dtos); Json { ignoreUnknownKeys; coerceInputValues }"},
     {"path": "data/Repository.kt", "role": "Единственный «интерфейс API» — тонкие suspend-обёртки; тела запросов вручную buildJsonObject (login, wave, плейлисты, resume/watched, watch-later, события)"},
-    {"path": "data/CacheStore.kt", "role": "Оффлайн-кэш: sanitize при загрузке индекса (запись без файла — не «скачанное»), загрузки, offline-jobs со сторожем, журнал, albumsOfCache/artistsOfCache, дедуп идентичных файлов (название+размер+MD5 головы)"},
+    {"path": "data/CacheStore.kt", "role": "Оффлайн-кэш: sanitize индекса при загрузке, воркер (конвертация ПАРАЛЛЕЛЬНА закачке треков; пауза стрима с потолком ~30 с; сторож латча), offline-jobs со сторожем, журнал, сущности из меты, дедуп идентичных файлов"},
     {"path": "playback/PlaybackService.kt", "role": "MediaSessionService; ResolvingDataSource: stream-URL кэшированного трека → файл в момент чтения; OkHttp+DefaultDataSource; буфер 50/600/2.5/5 с; BalanceProcessor → TeeAudioProcessor; eq.attach(audioSessionId)"},
     {"path": "playback/PlayerManager.kt", "role": "MediaController к сервису: очередь (оффлайн — только кэшированные), волна, сон-таймер, скорость, shuffle/repeat, ReplayGain (applyVolume), listening-отчёты, Cast, проксирование на LAN-пульт"},
     {"path": "playback/EqManager.kt", "role": "audiofx.Equalizer на сессиях музыки и видео; профили и привязки «выход → профиль» в DataStore (ключи bt:<имя>/wired/usb/hdmi/speaker); applyCurve() интерполирует 10 полос в лог-шкале на полосы железа, пик в 0"},
@@ -168,6 +168,7 @@
   "invariants": [
     {"text": "Retrofit не используется — ручной слой OkHttp + kotlinx.serialization; один httpClient на всё (API, Coil, Media3, загрузки)", "anchors": ["core/ServerManager.kt", "core/ApiClient.kt"]},
     {"text": "Мимо Repository ходят только: CacheStore (загрузки, offline-jobs), Updates (/app/version), SettingsScreen (/app/madok-media.apk), LocalStreamServer, MadokApp.coverUrl()", "anchors": ["data/Repository.kt", "data/CacheStore.kt"]},
+    {"text": "ВСЕ постановки видео в кэш идут через enqueueVideo (breadcrumb-фолбэк контейнера) или convertedVideo с явным контейнером; телеметрия плеера (events/resume) не взводит паузу загрузок (isTelemetryPath)", "anchors": ["ui/components/Menus.kt", "core/ServerManager.kt"]},
     {"text": "Пароли keystore лежат в build.gradle.kts осознанно (Play Protect на Google TV) — не «чинить»", "anchors": ["android-app/app/build.gradle.kts"]},
     {"text": "Баланс Л/П — НЕ через audiofx.Equalizer, а через BalanceProcessor в цепочке рендереров", "anchors": ["playback/BalanceProcessor.kt", "playback/PlaybackService.kt"]},
     {"text": "ТВ-экраны (ui/tv) используют тот же Repository, набор вызовов совпадает с телефонными аналогами", "anchors": ["ui/tv"]}
