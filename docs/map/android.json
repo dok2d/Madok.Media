@@ -26,7 +26,7 @@
     {"path": "playback/PlaybackService.kt", "role": "MediaSessionService; ResolvingDataSource: stream-URL кэшированного трека → файл в момент чтения; OkHttp+DefaultDataSource; буфер 50/600/2.5/5 с; BalanceProcessor → TeeAudioProcessor; eq.attach(audioSessionId)"},
     {"path": "playback/PlayerManager.kt", "role": "MediaController к сервису: очередь (оффлайн — только кэш; move/remove/shuffle/clearUpcoming), волна, сон-таймер, RG+фейд-аут хвоста (applyVolume), listening-отчёты, Cast, LAN-пульт"},
     {"path": "playback/EqManager.kt", "role": "audiofx.Equalizer на сессиях музыки и видео; профили и привязки «выход → профиль» в DataStore (ключи bt:<имя>/wired/usb/hdmi/speaker); applyCurve() интерполирует 10 полос в лог-шкале на полосы железа, пик в 0"},
-    {"path": "playback/BalanceProcessor.kt", "role": "Баланс Л/П: PCM 16-бит стерео, приглушается громкий канал, ±6 дБ"},
+    {"path": "playback/BalanceProcessor.kt", "role": "Баланс Л/П (PCM 16-бит стерео, приглушается громкий канал, ±6 дБ) + моно-режим BalanceState.mono: (L+R)/2 в оба канала, «одна гарнитура на двоих»"},
     {"path": "playback/HeadphoneSyncService.kt", "role": "Foreground + wakelock 8 ч + WIFI_MODE_FULL_HIGH_PERF; ACTION_AUDIO_BECOMING_NOISY → пауза на ТВ"},
     {"path": "playback/DownloadService.kt", "role": "Foreground-сервис загрузок кэша"},
     {"path": "playback/StreamProxyService.kt", "role": "Foreground для LocalStreamServer"},
