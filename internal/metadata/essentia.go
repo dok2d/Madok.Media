@@ -212,7 +212,9 @@ func (a *EssentiaAnalyzer) analyze(ctx context.Context, p pendingTrack) error {
 	out := filepath.Join(a.tmpDir, "ess-"+p.id+".json")
 	defer os.Remove(out)
 
-	cmd := exec.CommandContext(ctx, a.extractor, p.path, out)
+	// nice: фоновый пакетный анализ (на большой библиотеке — недели) не должен
+	// отбирать CPU у API и соседей по хосту (тот же принцип, что у RG/конвертации).
+	cmd := exec.CommandContext(ctx, "nice", "-n", "19", a.extractor, p.path, out)
 	if o, err := cmd.CombinedOutput(); err != nil {
 		return fmt.Errorf("extractor: %w [%s]", err, truncate(string(o), 200))
 	}

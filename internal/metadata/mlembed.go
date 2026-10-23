@@ -180,7 +180,8 @@ type mlResult struct {
 }
 
 func (a *MLAnalyzer) analyze(ctx context.Context, p pendingTrack) error {
-	out, err := exec.CommandContext(ctx, a.bin, p.path).Output()
+	// nice: TF-инференс многопоточный и тяжёлый — только свободный CPU (см. essentia.go).
+	out, err := exec.CommandContext(ctx, "nice", "-n", "19", a.bin, p.path).Output()
 	if err != nil {
 		var ee *exec.ExitError
 		if errors.As(err, &ee) {
