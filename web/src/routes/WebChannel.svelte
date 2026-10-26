@@ -77,7 +77,7 @@
         <tr>
           <td class="thumb">
             <a href={'#/video/movies/' + v.id}>
-              <img src={`/api/v1/covers/${v.id}?size=512`} alt="" loading="lazy" use:coverFallback={'film'} />
+              <img src={`/api/v1/covers/${v.id}?size=512&variant=wide`} alt="" loading="lazy" use:coverFallback={'film'} />
             </a>
           </td>
           <td><a href={'#/video/movies/' + v.id}>{v.title}</a></td>

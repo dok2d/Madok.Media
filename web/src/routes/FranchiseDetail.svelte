@@ -137,7 +137,7 @@
       <div class="cell">
         <a class="card" href={'#/video/items/' + m.id}>
           <span class="art">
-            <img src={`/api/v1/covers/${m.id}?size=512`} alt="" loading="lazy" use:coverFallback={'film'} />
+            <img src={`/api/v1/covers/${m.id}?size=512&variant=wide`} alt="" loading="lazy" use:coverFallback={'film'} />
             {#if m.year}<span class="ybadge">{m.year}</span>{/if}
           </span>
           <span class="cap">{m.title}</span>

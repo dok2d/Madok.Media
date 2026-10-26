@@ -17,7 +17,12 @@ import (
 // satisfies it; kept as an interface to avoid a catalog→metadata import cycle.
 type CoverSink interface {
 	Generate(id string, src []byte) error
+	Remove(id string)
 }
+
+// wideCoverSuffix mirrors metadata.WideSuffix: the landscape cover variant of a
+// video item is stored under id+wideCoverSuffix.
+const wideCoverSuffix = "_wide"
 
 // Reindexer re-parses the catalog rows under a directory in place after its
 // section assignment changed. *scanner.Engine satisfies it; kept as an interface

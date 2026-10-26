@@ -68,7 +68,7 @@
               href={href(n)}
               on:click={() => !href(n) && activate(n)}
             >
-              {#if nodeCover(n)}<img src={nodeCover(n)} alt="" loading="lazy" on:error={hideBroken} />{/if}
+              {#if nodeCover(n)}<img src={nodeCover(n, 512, true)} alt="" loading="lazy" on:error={hideBroken} />{/if}
             </svelte:element>
           </td>
           <td>
@@ -104,7 +104,7 @@
         on:click={() => !href(n) && activate(n)}
       >
         <div class="art" class:wide={display === 'tiles'} class:picked={selectableCell(n) && selected.has(n.id ?? '')}>
-          {#if nodeCover(n)}<img src={nodeCover(n)} alt="" loading="lazy" on:error={hideBroken} />{/if}
+          {#if nodeCover(n)}<img src={nodeCover(n, 512, display === 'tiles')} alt="" loading="lazy" on:error={hideBroken} />{/if}
           {#if n.kind === 'group'}<span class="badge"><Icon name="folder" size={14} /></span>{/if}
           {#if n.year}<span class="ybadge">{n.year}</span>{/if}
           {#if removable && n.id}

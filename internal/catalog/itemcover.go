@@ -112,6 +112,9 @@ func (s *Store) adminSetItemCoverFrame(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusBadRequest, "bad_image", err.Error())
 		return
 	}
+	// Ручная обложка заменяет и горизонтальный вариант (бэкдроп), иначе он
+	// продолжал бы перекрывать её в 16:9-превью.
+	s.covers.Remove(id + wideCoverSuffix)
 	s.stampItemPoster(r.Context(), id)
 	writeJSON(w, http.StatusOK, map[string]string{"status": "ok"})
 }
@@ -143,6 +146,9 @@ func (s *Store) adminSetItemCover(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusBadRequest, "bad_image", err.Error())
 		return
 	}
+	// Ручная обложка заменяет и горизонтальный вариант (бэкдроп), иначе он
+	// продолжал бы перекрывать её в 16:9-превью.
+	s.covers.Remove(id + wideCoverSuffix)
 	s.stampItemPoster(r.Context(), id)
 	writeJSON(w, http.StatusOK, map[string]string{"status": "ok"})
 }

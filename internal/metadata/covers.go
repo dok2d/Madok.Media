@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"strconv"
+	"strings"
 
 	"github.com/disintegration/imaging"
 	"github.com/go-chi/chi/v5"
@@ -69,6 +70,27 @@ func (c *CoverStore) Generate(id string, src []byte) error {
 	return nil
 }
 
+// Remove deletes every size of a cover (new and legacy format). Missing files
+// are not an error.
+func (c *CoverStore) Remove(id string) {
+	for _, size := range CoverSizes {
+		_ = os.Remove(c.Path(id, size))
+		_ = os.Remove(c.legacyPath(id, size))
+	}
+}
+
+// hasAny reports whether any size of a cover exists, new or legacy format.
+func (c *CoverStore) hasAny(id string) bool {
+	for _, size := range CoverSizes {
+		for _, p := range []string{c.Path(id, size), c.legacyPath(id, size)} {
+			if _, err := os.Stat(p); err == nil {
+				return true
+			}
+		}
+	}
+	return false
+}
+
 // Has reports whether a cover variant exists (new aspect-preserving format
 // only — so refetchers/scans regenerate legacy square files over time).
 func (c *CoverStore) Has(id string, size int) bool {
@@ -113,8 +135,20 @@ func (c *CoverStore) Routes(r chi.Router) {
 	r.Get("/api/v1/covers/{id}", c.serve)
 }
 
+// WideSuffix keys the optional landscape (16:9) variant of a cover: a film keeps
+// its 2:3 poster under {id} and a backdrop under {id}_wide for the views that
+// render previews horizontally (item hero, franchise cards, tiles).
+const WideSuffix = "_wide"
+
 func (c *CoverStore) serve(w http.ResponseWriter, r *http.Request) {
 	id := chi.URLParam(r, "id")
+	// ?variant=wide prefers the landscape variant and silently falls back to the
+	// regular cover, so clients may always ask for it on 16:9 slots.
+	if r.URL.Query().Get("variant") == "wide" && !strings.HasSuffix(id, WideSuffix) {
+		if wk := id + WideSuffix; c.hasAny(wk) {
+			id = wk
+		}
+	}
 	size := 512
 	if s := r.URL.Query().Get("size"); s != "" {
 		n, err := strconv.Atoi(s)

@@ -119,7 +119,7 @@
     </div>
     {#if heroOpen}
       <div class="heroinner">
-        <img class="art wide" src={`/api/v1/covers/${params.id}?size=512${coverBust ? '&v=' + coverBust : ''}`} alt="" use:coverFallback={'film'} />
+        <img class="art wide" src={`/api/v1/covers/${params.id}?size=512&variant=wide${coverBust ? '&v=' + coverBust : ''}`} alt="" use:coverFallback={'film'} />
         <div class="meta">
           <h1>{item.title}{#if item.year}&nbsp;<span class="year">({item.year})</span>{/if}</h1>
           {#if item.duration_seconds}

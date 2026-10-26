@@ -6,8 +6,9 @@
 import type { MediaNode, Track } from '../api/types';
 import { engine } from '../audio/engine';
 
-export function nodeCover(n: MediaNode, size = 512): string | undefined {
-  return n.cover ? `/api/v1/covers/${n.cover}?size=${size}` : undefined;
+// wide: a 16:9 slot — asks for the landscape variant (falls back server-side).
+export function nodeCover(n: MediaNode, size = 512, wide = false): string | undefined {
+  return n.cover ? `/api/v1/covers/${n.cover}?size=${size}${wide ? '&variant=wide' : ''}` : undefined;
 }
 
 // Cover-less placeholder icon (Icon name) appropriate to the node.

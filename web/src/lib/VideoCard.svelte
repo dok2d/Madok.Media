@@ -11,7 +11,7 @@
 <a class="card" href={'#/video/movies/' + id}>
   <div class="thumb">
     {#if !failed}
-      <img src={`/api/v1/covers/${id}?size=512`} alt="" loading="lazy" on:error={() => (failed = true)} />
+      <img src={`/api/v1/covers/${id}?size=512&variant=wide`} alt="" loading="lazy" on:error={() => (failed = true)} />
     {:else}
       <div class="placeholder"><Icon name="film" size={28} /></div>
     {/if}
