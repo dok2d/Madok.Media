@@ -12,6 +12,8 @@ import (
 	"strings"
 
 	"github.com/go-chi/chi/v5"
+
+	"github.com/dok/madok-media/internal/hdr"
 )
 
 // extractVideoFrame грабит один JPEG-кадр на atSeconds, масштабируя до ≤1280px
@@ -22,9 +24,11 @@ func extractVideoFrame(ctx context.Context, path string, atSeconds float64) ([]b
 		atSeconds = 0
 	}
 	var out, stderr bytes.Buffer
-	cmd := exec.CommandContext(ctx, "ffmpeg", "-v", "error",
-		"-ss", strconv.FormatFloat(atSeconds, 'f', 3, 64), "-i", path,
-		"-frames:v", "1", "-vf", "scale='min(1280,iw)':-2", "-f", "image2", "pipe:1")
+	hdrArgs, toSDR := hdr.ToSDR(hdr.Detect(ctx, path))
+	args := append([]string{"-v", "error"}, hdrArgs...)
+	args = append(args, "-ss", strconv.FormatFloat(atSeconds, 'f', 3, 64), "-i", path,
+		"-frames:v", "1", "-vf", hdr.Chain("scale='min(1280,iw)':-2", toSDR), "-f", "image2", "pipe:1")
+	cmd := exec.CommandContext(ctx, "ffmpeg", args...)
 	cmd.Stdout = &out
 	cmd.Stderr = &stderr
 	if err := cmd.Run(); err != nil {

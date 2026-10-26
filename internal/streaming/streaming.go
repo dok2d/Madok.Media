@@ -159,6 +159,7 @@ func (s *Store) videoPlayURL(w http.ResponseWriter, r *http.Request) {
 	ct := "video/mp4"
 	var size int64
 	var duration float64
+	progressive := false
 	if path, dur, err := s.videoPathAndDuration(r.Context(), mtype, id); err == nil {
 		if m := mime.TypeByExtension(filepath.Ext(path)); m != "" {
 			ct = m
@@ -166,6 +167,7 @@ func (s *Store) videoPlayURL(w http.ResponseWriter, r *http.Request) {
 		if fi, serr := os.Stat(path); serr == nil {
 			size = fi.Size()
 		}
+		progressive = progressiveOK(path)
 		duration = dur
 		s.thumbs.StartDetached(mtype, id, path, dur, func(gerr error) {
 			s.log.Warn("sprite pre-generation failed", "id", id, "error", gerr)
@@ -178,6 +180,9 @@ func (s *Store) videoPlayURL(w http.ResponseWriter, r *http.Request) {
 		// Размер файла — клиенту решать: большой (нередко без faststart) лучше
 		// сразу по HLS-сегментам, чем тянуть прогрессивно.
 		"size":       size,
+		// Тянется ли файл напрямую (faststart MP4, MKV) — тогда клиент играет
+		// raw и при большом размере: HLS (MPEG-TS) теряет Dolby Vision.
+		"progressive": progressive,
 		// Длительность из БД — клиент считает таймлайн/перемотку сразу, не ждёт
 		// разбора потока (у него duration приходит с задержкой/бесконечность).
 		"duration":   duration,

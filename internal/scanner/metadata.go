@@ -2,11 +2,14 @@ package scanner
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"fmt"
 	"os/exec"
 	"strconv"
 	"strings"
+
+	"github.com/dok/madok-media/internal/hdr"
 )
 
 // ──────────────── Data structures ────────────────
@@ -339,9 +342,12 @@ func ExtractVideoFrame(path string, atSeconds float64) ([]byte, error) {
 	if atSeconds < 0 {
 		atSeconds = 0
 	}
-	cmd := exec.Command("ffmpeg", "-v", "error",
-		"-ss", strconv.FormatFloat(atSeconds, 'f', 3, 64), "-i", path,
-		"-frames:v", "1", "-vf", "scale='min(1280,iw)':-2", "-f", "image2", "pipe:1")
+	// HDR/Dolby Vision → SDR, иначе постер блёклый или зелёный (см. пакет hdr).
+	hdrArgs, toSDR := hdr.ToSDR(hdr.Detect(context.Background(), path))
+	args := append([]string{"-v", "error"}, hdrArgs...)
+	args = append(args, "-ss", strconv.FormatFloat(atSeconds, 'f', 3, 64), "-i", path,
+		"-frames:v", "1", "-vf", hdr.Chain("scale='min(1280,iw)':-2", toSDR), "-f", "image2", "pipe:1")
+	cmd := exec.Command("ffmpeg", args...)
 	var stderr bytes.Buffer
 	cmd.Stderr = &stderr
 	out, err := cmd.Output()

@@ -12,6 +12,8 @@ import (
 	"time"
 
 	"github.com/go-chi/chi/v5"
+
+	"github.com/dok/madok-media/internal/hdr"
 )
 
 const (
@@ -107,7 +109,10 @@ func (t *ThumbStore) ensureSprite(ctx context.Context, mtype, id, srcPath string
 	if duration > 0 {
 		fps = float64(thumbCount) / duration
 	}
-	vf := fmt.Sprintf("fps=%.6f,scale=%d:%d,tile=%dx%d", fps, thumbWidth, thumbHeight, thumbCols, thumbRows)
+	// HDR/DV → SDR уже на 160×90 (тонмаппинг крошечного кадра почти бесплатен).
+	hdrArgs, toSDR := hdr.ToSDR(hdr.Detect(ctx, srcPath))
+	vf := hdr.Chain(fmt.Sprintf("fps=%.6f,scale=%d:%d", fps, thumbWidth, thumbHeight), toSDR,
+		fmt.Sprintf("tile=%dx%d", thumbCols, thumbRows))
 	tmp := out + ".tmp.jpg"
 
 	// Bound concurrency and runtime so detached pre-generation can't exhaust
@@ -125,8 +130,10 @@ func (t *ThumbStore) ensureSprite(ctx context.Context, mtype, id, srcPath string
 	// half-built sprite was discarded, and the next playback started the whole
 	// burn again (sprites never materialised, CPU/disk suffered on repeat).
 	// Keyframe previews are indistinguishable for a 160×90 scrub strip.
-	cmd := exec.CommandContext(runCtx, "ffmpeg", "-y", "-skip_frame", "nokey", "-i", srcPath,
+	args := append([]string{"-y"}, hdrArgs...)
+	args = append(args, "-skip_frame", "nokey", "-i", srcPath,
 		"-vf", vf, "-frames:v", "1", "-an", "-sn", tmp)
+	cmd := exec.CommandContext(runCtx, "ffmpeg", args...)
 	if combined, err := cmd.CombinedOutput(); err != nil {
 		_ = os.Remove(tmp)
 		return "", fmt.Errorf("ffmpeg sprite: %w [%s]", err, string(combined))

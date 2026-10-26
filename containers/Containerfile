@@ -42,8 +42,10 @@ FROM debian:bookworm-slim
 # aubiotrack). Tag-write is pure-Go, so taglib is NOT required.
 # postgresql-client: pg_dump for on-demand backups from the admin UI.
 # wget: HEALTHCHECK (в debian-slim его нет из коробки).
+# mesa-vulkan-drivers: программный Vulkan (lavapipe) для libplacebo — HDR/Dolby
+# Vision → SDR в постерах и спрайтах перемотки без GPU (см. internal/hdr).
 RUN apt-get update && \
-    apt-get install -y --no-install-recommends ffmpeg aubio-tools postgresql-client wget && \
+    apt-get install -y --no-install-recommends ffmpeg aubio-tools postgresql-client wget mesa-vulkan-drivers && \
     rm -rf /var/lib/apt/lists/*
 
 RUN groupadd -g 1000 appuser && \

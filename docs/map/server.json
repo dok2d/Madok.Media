@@ -17,7 +17,8 @@
     {"path": "internal/catalog/duplicates.go", "role": "adminDuplicates* — поиск и удаление дублей"},
     {"path": "internal/catalog/watchlater.go", "role": "watchLater* (/video/watch-later)"},
     {"path": "internal/catalog/wrapped.go", "role": "getWrapped — итоги года/сезона"},
-    {"path": "internal/streaming", "role": "Раздача аудио (Range) и видео (raw + on-the-fly HLS), подписанные HMAC-токены, субтитры→VTT, главы, thumbnail-спрайты", "anchors": ["internal/streaming/streaming.go", "internal/streaming/hls.go", "internal/streaming/token.go", "internal/streaming/thumbnails.go", "internal/streaming/subtitles.go"]},
+    {"path": "internal/streaming", "role": "Раздача аудио (Range) и видео (raw + on-the-fly HLS), подписанные HMAC-токены, субтитры→VTT, главы, thumbnail-спрайты", "anchors": ["internal/streaming/streaming.go", "internal/streaming/hls.go", "internal/streaming/token.go", "internal/streaming/thumbnails.go", "internal/streaming/subtitles.go", "internal/streaming/progressive.go"]},
+    {"path": "internal/hdr", "role": "HDR10/HLG/Dolby Vision → SDR для статичных превью (постер, кадр обложки, спрайт): libplacebo через Vulkan (lavapipe), запасной zscale+tonemap; на воспроизведение не влияет", "anchors": ["internal/hdr/hdr.go"]},
     {"path": "internal/convert", "role": "Админский конвертер видео в H.264+AAC MP4 (очередь convert_jobs + воркер) и оффлайн-конвертация для мобильного клиента", "anchors": ["internal/convert/convert.go", "internal/convert/offline.go", "internal/convert/handler.go"]},
     {"path": "internal/playlists", "role": "CRUD плейлистов, треки, порядок, шаринг, лайки, импорт/экспорт M3U, обложки, smart-плейлисты; открытие плейлиста ставит треки без ReplayGain в очередь анализа (SetRGain)", "anchors": ["internal/playlists/handler.go", "internal/playlists/playlists.go", "internal/playlists/smart_store.go"]},
     {"path": "internal/playlists/smart", "role": "Транслятор дерева правил smart-плейлиста в SQL", "anchors": ["internal/playlists/smart/builder.go"]},
@@ -141,7 +142,8 @@
     {"id": "streaming", "title": "Стриминг / транскодирование", "steps": [
       {"text": "Клиент: GET /audio/play-url/{id} или /video/play-url/{media_type}/{id} (сессия) → URL с HMAC-токеном id.exp.mac, TTL 12 ч", "anchor": "internal/streaming/token.go:16"},
       {"text": "Отдача: audioStream/videoRaw → http.ServeContent с Range; авторизация resolveID: валидный токен ИЛИ живая сессия", "anchor": "internal/streaming/streaming.go:89"},
-      {"text": "Неиграбельный контейнер/кодек → HLS: hlsIndex (:357) синтетический VOD-плейлист; hlsSegment (:435) ffmpeg -ss по границе 6-сек сегментов, -c:v copy + AAC; HLSManager с idle-GC", "anchor": "internal/streaming/hls.go:357"},
+      {"text": "Android: play-url отдаёт size и progressive (faststart MP4 / MKV) — большой непрогрессивный файл сразу в HLS, остальное raw (HLS-TS теряет Dolby Vision)", "anchor": "internal/streaming/streaming.go:170"},
+      {"text": "Неиграбельный контейнер/кодек → HLS: hlsIndex (:378) синтетический VOD-плейлист; hlsSegment (:456) ffmpeg -ss по границе 6-сек сегментов, -c:v copy (HEVC без NAL 62/63 DV) + AAC (аудио опционально); idle-GC", "anchor": "internal/streaming/hls.go:378"},
       {"text": "Админский конвертер: convert_jobs → H.264+AAC MP4", "anchor": "internal/convert/convert.go"},
       {"text": "Оффлайн-конвертация для телефона: NVENC (pickOfflineEncoder), при отказе CPU-фолбэк libx265/libx264 с nice и лимитом потоков cpuEncodeThreads; сторож offlineStallTimeout убивает ffmpeg без продвижения позиции", "anchor": "internal/convert/offline.go:301"}
     ]},

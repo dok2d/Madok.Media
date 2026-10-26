@@ -60,8 +60,17 @@ func hlsFFmpegSeg(ctx context.Context, srcPath, dir, baseURL string, audio, star
 	// доступна лишь первая). Все аудио перекодируются в AAC; ТВ выбирает
 	// нужную стандартным селектором дорожек. Субтитры оставляем клиенту
 	// (внешние VTT через /video/subtitles), в HLS не вшиваем.
-	args = append(args, "-map", "0:v:0", "-map", "0:a")
+	// "0:a?" — видео без звука тоже пакуется (с "0:a" ffmpeg падал сразу).
+	args = append(args, "-map", "0:v:0", "-map", "0:a?")
 	args = append(args, "-c:v", "copy", "-c:a", "aac")
+	// Dolby Vision в HEVC: RPU (NAL 62) и enhancement layer (63). В MPEG-TS DV
+	// не размечен — плеер всё равно декодирует поток как обычный HEVC, а NAL 62
+	// в конце кадра ломает разбор кадров в ExoPlayer (H265Reader: перекрытие
+	// сэмплов → IllegalArgumentException, плеер падал на первом сегменте).
+	// Без них остаётся базовый слой: HDR10/HLG для DV 8.x воспроизводится верно.
+	if probeVideoCodec(ctx, srcPath) == "hevc" {
+		args = append(args, "-bsf:v", "filter_units=remove_types=62|63")
+	}
 	if vod && startSeg > 0 {
 		args = append(args,
 			"-start_number", strconv.Itoa(startSeg),
@@ -79,6 +88,18 @@ func hlsFFmpegSeg(ctx context.Context, srcPath, dir, baseURL string, audio, star
 		"-hls_segment_filename", filepath.Join(dir, "seg%d.ts"),
 		filepath.Join(dir, "index.m3u8"))
 	return exec.CommandContext(ctx, "ffmpeg", args...)
+}
+
+// probeVideoCodec — codec_name первого видеопотока ("" при ошибке).
+func probeVideoCodec(ctx context.Context, path string) string {
+	ctx, cancel := context.WithTimeout(ctx, 15*time.Second)
+	defer cancel()
+	out, err := exec.CommandContext(ctx, "ffprobe", "-v", "error", "-select_streams", "v:0",
+		"-show_entries", "stream=codec_name", "-of", "csv=p=0", path).Output()
+	if err != nil {
+		return ""
+	}
+	return strings.TrimSpace(string(out))
 }
 
 // HLSManager runs one ffmpeg HLS packager per media id on tmpfs and garbage
