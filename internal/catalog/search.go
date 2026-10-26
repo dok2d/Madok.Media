@@ -298,7 +298,8 @@ func (s *Store) searchVideoItems(ctx context.Context, q string, limit int, exact
 func (s *Store) searchVideoContainers(ctx context.Context, q string, limit int) ([]VideoContainer, error) {
 	rows, err := s.pool.Query(ctx, `
 		SELECT id, parent_id, level, label, title, ordinal, cover_id FROM video_container
-		WHERE title ILIKE '%' || $1 || '%' ORDER BY title LIMIT $2`, q, limit)
+		WHERE title ILIKE '%' || $1 || '%' OR source_title ILIKE '%' || $1 || '%'
+		ORDER BY title LIMIT $2`, q, limit)
 	if err != nil {
 		return nil, err
 	}

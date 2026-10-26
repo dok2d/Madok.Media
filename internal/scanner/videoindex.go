@@ -19,12 +19,14 @@ func (e *Engine) upsertContainers(ctx context.Context, sectionID string, chain [
 		}
 		var id string
 		// The ON CONFLICT target must match uq_video_container's expression
-		// (000029) EXACTLY — a literal sentinel, not a bound parameter, or the
-		// index inference fails with 42P10.
+		// (000056) EXACTLY — a literal sentinel, not a bound parameter, or the
+		// index inference fails with 42P10. The key is source_title (the name
+		// parsed from the path); the displayed title is set only on insert, so
+		// a manual rename survives rescans and new episodes.
 		err := e.pool.QueryRow(ctx, `
-			INSERT INTO video_container (section_id, parent_id, level, label, title, ordinal)
-			VALUES ($1, NULLIF($2,'`+noParent+`')::uuid, $3, $4, $5, $6)
-			ON CONFLICT (section_id, COALESCE(parent_id, '`+noParent+`'::uuid), title)
+			INSERT INTO video_container (section_id, parent_id, level, label, title, source_title, ordinal)
+			VALUES ($1, NULLIF($2,'`+noParent+`')::uuid, $3, $4, $5, $5, $6)
+			ON CONFLICT (section_id, COALESCE(parent_id, '`+noParent+`'::uuid), source_title)
 			DO UPDATE SET level = EXCLUDED.level, label = EXCLUDED.label,
 			              ordinal = EXCLUDED.ordinal, updated_at = now()
 			RETURNING id`,
