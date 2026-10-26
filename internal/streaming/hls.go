@@ -22,6 +22,7 @@ var (
 	variantName = regexp.MustCompile(`^a-?\d+-(?:t\d+|vod)$`)
 	segmentRef  = regexp.MustCompile(`seg\d+\.ts`)
 	vodVariant  = regexp.MustCompile(`^a(-?\d+)-vod$`)
+	mediaIDDir  = regexp.MustCompile(`^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$`)
 )
 
 type hlsSession struct {
@@ -99,7 +100,17 @@ func probeVideoCodec(ctx context.Context, path string) string {
 	if err != nil {
 		return ""
 	}
-	return strings.TrimSpace(string(out))
+	return parseCodecCSV(out)
+}
+
+// parseCodecCSV — первое поле csv-вывода ffprobe. У DV-потока за кодеком идут
+// пустые поля side data ("hevc,\n\n"), так что TrimSpace недостаточно.
+func parseCodecCSV(out []byte) string {
+	s := strings.TrimSpace(string(out))
+	if i := strings.IndexAny(s, ",\n"); i >= 0 {
+		s = s[:i]
+	}
+	return strings.TrimSpace(s)
 }
 
 // HLSManager runs one ffmpeg HLS packager per media id on tmpfs and garbage
@@ -117,7 +128,30 @@ func NewHLSManager(baseDir string, log *slog.Logger, idle time.Duration) *HLSMan
 	if idle <= 0 {
 		idle = 5 * time.Minute
 	}
+	removeStaleSessions(baseDir, log)
 	return &HLSManager{baseDir: baseDir, log: log, idle: idle, sessions: make(map[string]*hlsSession)}
+}
+
+// removeStaleSessions чистит каталоги сессий от прошлого запуска процесса. В
+// compose каталог — том (переживает пересоздание контейнера), а hlsSegment
+// отдаёт уже лежащий сегмент как есть: после редеплоя плеер получал сегменты,
+// упакованные СТАРЫМ кодом. Трогаем только подкаталоги-UUID (id медиа).
+func removeStaleSessions(baseDir string, log *slog.Logger) {
+	entries, err := os.ReadDir(baseDir)
+	if err != nil {
+		return
+	}
+	n := 0
+	for _, e := range entries {
+		if e.IsDir() && mediaIDDir.MatchString(e.Name()) {
+			if os.RemoveAll(filepath.Join(baseDir, e.Name())) == nil {
+				n++
+			}
+		}
+	}
+	if n > 0 && log != nil {
+		log.Info("removed stale hls sessions", "count", n)
+	}
 }
 
 // hlsVariant names the (audio, start) packaging of a media id; each variant is
