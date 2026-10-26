@@ -94,7 +94,7 @@
     {"name": "SectionContent", "file": "data/Models.kt", "fields": ["section", "container", "title", "display", "breadcrumb", "groups", "leaves"]},
     {"name": "VideoAudioTrack", "file": "data/Models.kt", "fields": ["index", "language", "title"]},
     {"name": "ItemDetail", "file": "data/Models.kt", "fields": ["item", "audio_tracks", "next_id", "prev_id", "breadcrumb"]},
-    {"name": "PlayUrls", "file": "data/Models.kt", "fields": ["raw_url", "hls_url", "mime", "size", "duration", "expires_at"]},
+    {"name": "PlayUrls", "file": "data/Models.kt", "fields": ["raw_url", "hls_url", "mime", "size", "progressive", "duration", "expires_at"]},
     {"name": "AudioPlayUrl", "file": "data/Models.kt", "fields": ["url", "mime", "expires_at"]},
     {"name": "SubtitleTrack", "file": "data/Models.kt", "fields": ["id", "source", "language", "label"]},
     {"name": "SubtitleList", "file": "data/Models.kt", "fields": ["subtitles"]},
