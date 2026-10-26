@@ -142,7 +142,7 @@
     {"id": "streaming", "title": "Стриминг / транскодирование", "steps": [
       {"text": "Клиент: GET /audio/play-url/{id} или /video/play-url/{media_type}/{id} (сессия) → URL с HMAC-токеном id.exp.mac, TTL 12 ч", "anchor": "internal/streaming/token.go:16"},
       {"text": "Отдача: audioStream/videoRaw → http.ServeContent с Range; авторизация resolveID: валидный токен ИЛИ живая сессия", "anchor": "internal/streaming/streaming.go:89"},
-      {"text": "Android: play-url отдаёт size и progressive (faststart MP4 / MKV) — большой непрогрессивный файл сразу в HLS, остальное raw (HLS-TS теряет Dolby Vision)", "anchor": "internal/streaming/streaming.go:170"},
+      {"text": "play-url: size, progressive (faststart MP4/MKV), hdr + dv_profile (hdr.Detect) — клиенты сами решают raw/HLS/«не поддерживается» (HLS-TS теряет Dolby Vision)", "anchor": "internal/streaming/streaming.go:170"},
       {"text": "Неиграбельный контейнер/кодек → HLS: hlsIndex (:378) синтетический VOD-плейлист; hlsSegment (:456) ffmpeg -ss по границе 6-сек сегментов, -c:v copy (HEVC без NAL 62/63 DV) + AAC (аудио опционально); idle-GC", "anchor": "internal/streaming/hls.go:378"},
       {"text": "Админский конвертер: convert_jobs → H.264+AAC MP4", "anchor": "internal/convert/convert.go"},
       {"text": "Оффлайн-конвертация для телефона: NVENC (pickOfflineEncoder), при отказе CPU-фолбэк libx265/libx264 с nice и лимитом потоков cpuEncodeThreads; сторож offlineStallTimeout убивает ffmpeg без продвижения позиции", "anchor": "internal/convert/offline.go:301"}

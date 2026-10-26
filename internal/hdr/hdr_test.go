@@ -10,9 +10,9 @@ func TestParseProbe(t *testing.T) {
 		want Info
 	}{
 		{"dv5 без базового слоя", `{ "programs": [ ], "streams": [ { "side_data_list": [ { "dv_profile": 5 } ] } ]}`,
-			Info{Kind: DolbyVision, Base: SDR}},
+			Info{Kind: DolbyVision, Base: SDR, DVProfile: 5}},
 		{"dv8.1 с базой HDR10", `{ "programs": [ ], "streams": [ { "color_transfer": "smpte2084", "side_data_list": [ { "dv_profile": 8 } ] } ]}`,
-			Info{Kind: DolbyVision, Base: PQ}},
+			Info{Kind: DolbyVision, Base: PQ, DVProfile: 8}},
 		{"hdr10", `{ "programs": [ ], "streams": [ { "color_transfer": "smpte2084" } ]}`,
 			Info{Kind: PQ, Base: PQ}},
 		{"hlg", `{ "streams": [ { "color_transfer": "arib-std-b67" } ]}`,
@@ -40,5 +40,13 @@ func TestChain(t *testing.T) {
 	}
 	if got := Chain("", ""); got != "" {
 		t.Fatalf("got %q", got)
+	}
+}
+
+func TestKindName(t *testing.T) {
+	for k, want := range map[Kind]string{SDR: "sdr", PQ: "hdr10", HLG: "hlg", DolbyVision: "dv"} {
+		if got := k.Name(); got != want {
+			t.Errorf("%v: got %q, want %q", k, got, want)
+		}
 	}
 }
