@@ -10,6 +10,7 @@
   import { engine } from '../audio/engine';
   import Icon from '../lib/Icon.svelte';
   import { fmtDuration } from '../lib/format';
+  import { planPlayback, type MediaInfo } from './caps';
   import { push } from 'svelte-spa-router';
   import type HlsJs from 'hls.js';
 
@@ -36,6 +37,12 @@
   let rawUrl = '';
   let hlsUrl = '';
   let mode: 'raw' | 'hls' = (localStorage.getItem('videoMode') as 'raw' | 'hls') || 'raw';
+  // Решение для ТЕКУЩЕГО видео (Dolby Vision, фолбэк после ошибки) — поверх
+  // пользовательского режима и без записи в localStorage: раньше одна ошибка
+  // raw навсегда переводила в HLS все следующие видео.
+  let itemMode: 'raw' | 'hls' | null = null;
+  $: effMode = itemMode ?? mode;
+  let unsupported = ''; // устройство не покажет этот файл — объясняем почему
   let hls: HlsJs | null = null;
 
   let playing = false;
@@ -82,7 +89,7 @@
     // The five metadata requests are independent — fetch them concurrently
     // instead of a serial waterfall that delays playback start.
     const [urls, subsRes, chapRes, vttText, resume] = await Promise.all([
-      api.get<{ raw_url: string; hls_url: string }>(`/video/play-url/${mediaType}/${mediaId}`),
+      api.get<{ raw_url: string; hls_url: string } & MediaInfo>(`/video/play-url/${mediaType}/${mediaId}`),
       api
         .get<{ subtitles: typeof subtitles }>(`/video/subtitles/${mediaType}/${mediaId}`)
         .catch(() => ({ subtitles: [] as typeof subtitles })),
@@ -122,6 +129,15 @@
         probeOnce(0);
       }
     }
+    const plan = planPlayback(urls, (m) => video.canPlayType(m));
+    unsupported = plan.kind === 'unsupported' ? plan.message : '';
+    itemMode = plan.kind === 'raw' || plan.kind === 'hls' ? plan.kind : null;
+    if (unsupported) {
+      showResume = false;
+      video.removeAttribute('src');
+      video.load();
+      return;
+    }
     resumeAt = resume;
     showResume = resumeAt > 5;
     await attachSource();
@@ -157,6 +173,8 @@
     activeAudio = -1;
     spriteOk = false;
     hover = null;
+    itemMode = null;
+    unsupported = '';
     playOnLoad = true; // continue watching the next item automatically
     await loadData();
     switching = false;
@@ -208,7 +226,7 @@
     const qs = params.toString();
     const hlsSrc = qs ? `${hlsUrl}?${qs}` : hlsUrl;
     const nativeHls = video.canPlayType('application/vnd.apple.mpegurl') !== '';
-    if (mode === 'hls' && !nativeHls) {
+    if (effMode === 'hls' && !nativeHls) {
       const Hls = (await import('hls.js')).default;
       if (destroyed) return; // unmounted while the module loaded
       if (Hls.isSupported()) {
@@ -230,7 +248,7 @@
         return;
       }
     }
-    video.src = mode === 'hls' ? hlsSrc : rawUrl;
+    video.src = effMode === 'hls' ? hlsSrc : rawUrl;
   }
 
   function applyAudioPreference() {
@@ -301,9 +319,10 @@
       for (let k = 0; k < at.length; k++) at[k].enabled = k === pos;
       return;
     }
-    if (mode !== 'hls') {
-      mode = 'hls'; // raw can't switch audio; force server-side HLS
-      localStorage.setItem('videoMode', 'hls');
+    if (effMode !== 'hls') {
+      // raw can't switch audio — server-side HLS, but only for THIS video
+      // (раньше записывалось в localStorage и залипало для всех следующих).
+      itemMode = 'hls';
     }
     timeOffset = Math.floor(absPos); // re-package from here to keep the position
     playOnLoad = !video.paused;
@@ -332,7 +351,7 @@
     const seekEnd =
       video.seekable && video.seekable.length ? video.seekable.end(video.seekable.length - 1) : dur;
     const windowEnd = Math.max(dur, seekEnd);
-    if (mode === 'hls' && (local < 0 || local > windowEnd + 0.5)) {
+    if (effMode === 'hls' && (local < 0 || local > windowEnd + 0.5)) {
       timeOffset = Math.floor(target);
       playOnLoad = !video.paused;
       await attachSource();
@@ -394,7 +413,13 @@
 
   async function setMode(m: 'raw' | 'hls') {
     mode = m;
+    itemMode = null; // явный выбор пользователя важнее авто-решения
     localStorage.setItem('videoMode', m);
+    await attachSource();
+  }
+  // Исходник не открылся — HLS только для этого видео (не запоминаем).
+  async function fallbackToHls() {
+    itemMode = 'hls';
     await attachSource();
   }
 
@@ -660,7 +685,7 @@
     }}
     on:durationchange={updateDuration}
     on:ended={onEnded}
-    on:error={() => mode === 'raw' && setMode('hls')}
+    on:error={() => effMode === 'raw' && !unsupported && fallbackToHls()}
     class={'sub-' + subtitleSize.toLowerCase()}
   >
     {#each subtitles as s, i}
@@ -673,6 +698,14 @@
       />
     {/each}
   </video>
+
+  {#if unsupported}
+    <div class="resume">
+      <div class="resume-box card unsupported">
+        <p>{unsupported}</p>
+      </div>
+    </div>
+  {/if}
 
   {#if showResume}
     <div class="resume">
@@ -761,7 +794,7 @@
         <div class="settings card" use:clickOutside={() => (showSettings = false)}>
           <label
             >Режим
-            <select value={mode} on:change={onModeChange}>
+            <select value={effMode} on:change={onModeChange}>
               <option value="raw">Оригинал</option>
               <option value="hls">HLS</option>
             </select>
@@ -940,6 +973,10 @@
     display: grid;
     place-items: center;
     background: rgba(0, 0, 0, 0.4);
+  }
+  .unsupported {
+    max-width: 32rem;
+    line-height: 1.5;
   }
   .resume-actions {
     display: flex;

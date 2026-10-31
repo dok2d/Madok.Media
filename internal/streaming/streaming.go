@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/dok/madok-media/internal/download"
+	"github.com/dok/madok-media/internal/hdr"
 	"github.com/go-chi/chi/v5"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
@@ -160,6 +161,7 @@ func (s *Store) videoPlayURL(w http.ResponseWriter, r *http.Request) {
 	var size int64
 	var duration float64
 	progressive := false
+	var hinfo hdr.Info
 	if path, dur, err := s.videoPathAndDuration(r.Context(), mtype, id); err == nil {
 		if m := mime.TypeByExtension(filepath.Ext(path)); m != "" {
 			ct = m
@@ -168,6 +170,7 @@ func (s *Store) videoPlayURL(w http.ResponseWriter, r *http.Request) {
 			size = fi.Size()
 		}
 		progressive = progressiveOK(path)
+		hinfo = hdr.Detect(r.Context(), path)
 		duration = dur
 		s.thumbs.StartDetached(mtype, id, path, dur, func(gerr error) {
 			s.log.Warn("sprite pre-generation failed", "id", id, "error", gerr)
@@ -183,6 +186,11 @@ func (s *Store) videoPlayURL(w http.ResponseWriter, r *http.Request) {
 		// Тянется ли файл напрямую (faststart MP4, MKV) — тогда клиент играет
 		// raw и при большом размере: HLS (MPEG-TS) теряет Dolby Vision.
 		"progressive": progressive,
+		// Динамический диапазон и профиль Dolby Vision — клиент сам решает,
+		// потянет ли устройство (DV 5 без DV-декодера не показать: нет
+		// совместимого слоя; DV 8.x можно играть как HEVC/HDR10).
+		"hdr":        hinfo.Kind.Name(),
+		"dv_profile": hinfo.DVProfile,
 		// Длительность из БД — клиент считает таймлайн/перемотку сразу, не ждёт
 		// разбора потока (у него duration приходит с задержкой/бесконечность).
 		"duration":   duration,

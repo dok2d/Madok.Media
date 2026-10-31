@@ -31,8 +31,22 @@ const (
 // DV-поток несёт и базовый слой: для 8.1/8.4 он PQ/HLG — запасной путь ему
 // подходит; для 5 базового слоя нет (transfer не размечен).
 type Info struct {
-	Kind Kind
-	Base Kind // для DolbyVision — разметка базового слоя (SDR = нет совместимого)
+	Kind      Kind
+	Base      Kind // для DolbyVision — разметка базового слоя (SDR = нет совместимого)
+	DVProfile int  // профиль Dolby Vision (5, 7, 8…); 0 — не DV
+}
+
+// Name — короткое имя для API клиентов: "sdr" | "hdr10" | "hlg" | "dv".
+func (k Kind) Name() string {
+	switch k {
+	case PQ:
+		return "hdr10"
+	case HLG:
+		return "hlg"
+	case DolbyVision:
+		return "dv"
+	}
+	return "sdr"
 }
 
 // Detect читает разметку цвета и DOVI-конфигурацию первого видеопотока.
@@ -71,7 +85,7 @@ func parseProbe(out []byte) Info {
 	}
 	for _, sd := range st.SideData {
 		if sd.DVProfile != nil {
-			return Info{Kind: DolbyVision, Base: base}
+			return Info{Kind: DolbyVision, Base: base, DVProfile: *sd.DVProfile}
 		}
 	}
 	return Info{Kind: base, Base: base}

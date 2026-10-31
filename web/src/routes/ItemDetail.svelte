@@ -12,6 +12,7 @@
   import FileInfoModal from '../lib/FileInfoModal.svelte';
   import { confirmModal } from '../lib/modal';
   import { user } from '../stores/auth';
+  import ExpandableText from '../lib/ExpandableText.svelte';
 
   export let params: { id?: string } = {};
 
@@ -125,7 +126,7 @@
           {#if item.duration_seconds}
             <p class="stats muted">{fmtLen(item.duration_seconds)}</p>
           {/if}
-          {#if item.description}<p class="bio muted">{item.description}</p>{/if}
+          {#if item.description}<ExpandableText text={item.description} lines={3} />{/if}
           {#if isAdmin}
             <div class="heroactions">
               <button on:click={showInfo}>О файле</button>
@@ -263,16 +264,6 @@
   .stats {
     margin: 0 0 var(--space-2);
     font-size: var(--fs-sm);
-  }
-  .bio {
-    margin: 0 0 var(--space-2);
-    font-size: var(--fs-sm);
-    max-width: 64ch;
-    display: -webkit-box;
-    -webkit-line-clamp: 2;
-    line-clamp: 2;
-    -webkit-box-orient: vertical;
-    overflow: hidden;
   }
   .heroactions {
     display: flex;

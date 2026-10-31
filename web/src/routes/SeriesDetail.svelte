@@ -9,6 +9,7 @@
   import Icon from '../lib/Icon.svelte';
   import { confirmModal } from '../lib/modal';
   import { user } from '../stores/auth';
+  import ExpandableText from '../lib/ExpandableText.svelte';
 
   export let params: { id?: string } = {};
   let series: Series | null = null;
@@ -111,7 +112,7 @@
     {/if}
     <div class="meta">
       <h1>{series.title}</h1>
-      {#if series.description}<p class="muted">{series.description}</p>{/if}
+      {#if series.description}<ExpandableText text={series.description} lines={3} />{/if}
       {#if isAdmin}
         <div class="adminbtns">
           <button on:click={() => (editing = true)}>Редактировать</button>
@@ -205,16 +206,6 @@
     flex: 0 0 auto;
     box-shadow: var(--shadow-2);
   }
-  .titlebar .muted {
-    margin: 0 0 var(--space-3);
-    font-size: var(--fs-sm);
-    max-width: 64ch;
-    display: -webkit-box;
-    -webkit-line-clamp: 3;
-    line-clamp: 3;
-    -webkit-box-orient: vertical;
-    overflow: hidden;
-  }
   .adminbtns {
     display: flex;
     gap: 0.5rem;
@@ -223,9 +214,6 @@
   }
   .danger {
     color: var(--danger);
-  }
-  .muted {
-    color: var(--text-secondary);
   }
   .season-head {
     background: none;
