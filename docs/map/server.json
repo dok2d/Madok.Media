@@ -11,7 +11,9 @@
     {"path": "internal/metadata/external", "role": "Кэшируемые rate-limited клиенты MusicBrainz/TMDB (кэш в external_api_cache)", "anchors": ["internal/metadata/external/external.go", "internal/metadata/external/musicbrainz.go", "internal/metadata/external/tmdb.go"]},
     {"path": "internal/catalog", "role": "Самый большой пакет: read-API музыки/видео, поиск, секции, избранное, волна, радио, франшизы, дубли, AutoEq, весь админ-CRUD каталога", "anchors": ["internal/catalog/handler.go", "internal/catalog/admin.go", "internal/catalog/music.go", "internal/catalog/search.go", "internal/catalog/sections.go"]},
     {"path": "internal/catalog/musichome.go", "role": "хендлер musicHome (/music/home)"},
-    {"path": "internal/catalog/wave.go", "role": "waveNext — «волна» (/wave/next)"},
+    {"path": "internal/catalog/wave.go", "role": "«Моя волна» и волна по треку (/wave/next): пулы кандидатов (exploit/explore/genre/cold, KNN seed) → скоринг в Go (scoreMood/scoreSeeded) → взвешенный розыгрыш с долей исследования; настроения и веса — константы", "anchors": ["internal/catalog/wave.go:60", "internal/catalog/wave.go:118", "internal/catalog/wave.go:343", "internal/catalog/wave.go:705"]},
+    {"path": "internal/catalog/taste.go", "role": "Профиль вкуса для волны: события (скип в волне — минус и память 21 день), избранное, плейлисты (вес по размеру), дизлайки → нормированные аффинити, якорные треки; кэш 3 мин", "anchors": ["internal/catalog/taste.go:93", "internal/catalog/taste.go:155", "internal/catalog/taste.go:294"]},
+    {"path": "internal/catalog/similarity.go", "role": "In-memory индекс MusiCNN-эмбеддингов: соседи трека, якорный скан (explore), группы дублей одной записи, перезагрузка по изменению; /tracks/{id}/similar", "anchors": ["internal/catalog/similarity.go:64", "internal/catalog/similarity.go:190", "internal/catalog/similarity.go:408", "internal/catalog/similarity.go:482"]},
     {"path": "internal/catalog/radio.go", "role": "радио-станции (/radio*)"},
     {"path": "internal/catalog/autoeq.go", "role": "AutoEq-база и поиск (/eq/autoeq)"},
     {"path": "internal/catalog/duplicates.go", "role": "adminDuplicates* — поиск и удаление дублей"},
@@ -76,7 +78,8 @@
     {"text": "catalog получает metadata через сеттеры SetCovers/SetSimilarFetcher/SetReindexer — цикла нет", "anchors": ["cmd/server/main.go:199-202", "cmd/server/main.go:525"]},
     {"text": "internal/db читает свои env-переменные пула напрямую, мимо config.Config", "anchors": ["internal/db/db.go:159-168"]},
     {"text": "SESSION_COOKIE_SECRET используется и для HMAC стриминг-токенов, и для шифрования Last.fm-токенов", "anchors": ["internal/config/config.go", "internal/streaming/token.go", "internal/lastfm/crypto.go"]},
-    {"text": "Все ~230 маршрутов монтируются на один корневой chi-роутер полными путями (без Mount/Route)", "anchors": ["cmd/server/main.go:115-301"]}
+    {"text": "Все ~230 маршрутов монтируются на один корневой chi-роутер полными путями (без Mount/Route)", "anchors": ["cmd/server/main.go:115-301"]},
+    {"text": "Скоринг волны — чистые функции Go (scoreMood/scoreSeeded/buildTaste) с юнит-тестами; SQL только отдаёт пулы кандидатов. Копии одной записи (embIndex dup-группы) — одна сущность для similar/exclude/skip", "anchors": ["internal/catalog/wave.go:343", "internal/catalog/similarity.go:190", "internal/catalog/wave_test.go"]}
   ],
   "routes": [
     {"group": "health+metrics", "prefixes": ["/healthz", "/readyz", "/startup", "/metrics"], "count": 4, "anchor": "cmd/server/main.go:143-146", "access": "mixed"},
@@ -159,6 +162,13 @@
       {"text": "Хранение: в БД только SHA-256 хэш токена; клиенту HttpOnly-кука session", "anchor": "internal/auth/session.go:33"},
       {"text": "Проверка: Authenticate — кука ИЛИ Authorization: Bearer", "anchor": "internal/auth/handler.go:205"},
       {"text": "Уборка просроченных — часовой тикер; регистрация по инвайтам; первый админ — CLI bootstrap-admin или env BOOTSTRAP_ADMIN_*", "anchor": "cmd/server/main.go:495-508"}
+    ]},
+    {"id": "wave-pick", "title": "Волна: один запрос — один трек", "steps": [
+      {"text": "waveNext: валидация, профиль вкуса (кэш, пересчёт на старте сессии), picker.init — сдвиги по итогу прошлого трека, усталость сессии, last/seed", "anchor": "internal/catalog/wave.go:446"},
+      {"text": "Профиль: buildTaste из событий/избранного/плейлистов/дизлайков — правила весов в eventWeight/playlistWeight", "anchor": "internal/catalog/taste.go:155"},
+      {"text": "Пулы кандидатов настроения: explore (embIndex.explore по якорям, только новые артисты) + exploit (топ-артисты, SQL-выборка) + genre + cold", "anchor": "internal/catalog/wave.go:761"},
+      {"text": "Волна по треку: embIndex.neighbors (1000, копии схлопнуты) + пулы артиста seed / похожих артистов / жанра", "anchor": "internal/catalog/wave.go:836"},
+      {"text": "Скоринг в Go и розыгрыш: scoreMood/scoreSeeded, доля explore-выдачи, drawIndex (0.72^ранг)", "anchor": "internal/catalog/wave.go:705"}
     ]}
   ]
 }

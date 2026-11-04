@@ -44,6 +44,9 @@ type Store struct {
 	// In-memory KNN index over track_embeddings (see similarity.go).
 	emb     *embIndex
 	embOnce sync.Once
+	// Per-user taste profiles for the wave (see taste.go), short-lived cache.
+	tasteMu sync.Mutex
+	tastes  map[string]*tasteProfile
 }
 
 // RGainEnqueuer — ленивый анализ громкости (metadata.RGainAnalyzer): треки

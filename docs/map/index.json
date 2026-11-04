@@ -8,7 +8,7 @@
     {"path": "android-app", "role": "Kotlin/Compose клиент (телефон + Android TV, две Activity) — android.json"},
     {"path": "containers", "role": "Деплой: podman compose.yml (+compose.gpu.yml — GPU/NVENC через CDI), Containerfile, Caddy, redeploy.sh"},
     {"path": "tools", "role": "autoeq-extract (генерация internal/catalog/data/autoeq.json), madok-ml-analyze (ML-эмбеддинги), mapcheck (валидатор этой карты)"},
-    {"path": "docs", "role": "Операционка: config.md, deployment.md, operations.md, backup-restore.md, db-*.md, upgrade.md, video-redesign-plan.md"},
+    {"path": "docs", "role": "Операционка: config.md, deployment.md, operations.md, backup-restore.md, db-*.md, upgrade.md, video-redesign-plan.md, wave.md (алгоритм волны)"},
     {"path": "prompts", "role": "История этапов 00–16"},
     {"path": "SPEC.md", "role": "Требования продукта, единственный источник истины"},
     {"path": "TODO.md", "role": "Карта этапов, актуальный статус"},
@@ -34,7 +34,8 @@
     {"task": "Оффлайн-кэш / загрузки в клиенте", "see": ["android-app/app/src/main/java/media/madok/app/data/CacheStore.kt", "internal/convert/offline.go"]},
     {"task": "Деплой, контейнеры, бэкапы", "see": ["containers", "docs/deployment.md", "docs/operations.md", "docs/backup-restore.md"]},
     {"task": "Конфиг сервера (env)", "see": ["internal/config/config.go", "docs/config.md"]},
-    {"task": "Обновление APK у пользователей", "see": ["docs/map/android.json", "containers/compose.yml:81", "cmd/server/main.go:262-270"]}
+    {"task": "Обновление APK у пользователей", "see": ["docs/map/android.json", "containers/compose.yml:81", "cmd/server/main.go:262-270"]},
+    {"task": "Рекомендации: волна, волна по треку, похожие треки, профиль вкуса, дубли записей", "see": ["internal/catalog/wave.go", "internal/catalog/taste.go", "internal/catalog/similarity.go", "docs/wave.md"]}
   ],
   "invariants": [
     {"text": "Клиенты парсят JSON с ignoreUnknownKeys — имя поля DTO обязано совпадать с json-тегом Go; расхождение даёт тихо пустое поле (полные списки провод-имён: dtos в android.json и web/src/api/types.ts)", "anchors": ["android-app/app/src/main/java/media/madok/app/data/Models.kt", "web/src/api/types.ts"]},
