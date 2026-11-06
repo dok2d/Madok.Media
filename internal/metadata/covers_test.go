@@ -2,11 +2,48 @@ package metadata
 
 import (
 	"bytes"
+	"encoding/binary"
+	"hash/crc32"
 	"image/color"
+	"strings"
 	"testing"
 
 	"github.com/disintegration/imaging"
 )
+
+// pngHeaderOnly builds the first bytes of a PNG that declares w×h pixels: a
+// valid signature and IHDR chunk, no image data — exactly what a decoder
+// looks at before allocating the frame.
+func pngHeaderOnly(w, h uint32) []byte {
+	var buf bytes.Buffer
+	buf.Write([]byte{0x89, 'P', 'N', 'G', '\r', '\n', 0x1a, '\n'})
+	ihdr := make([]byte, 13)
+	binary.BigEndian.PutUint32(ihdr[0:], w)
+	binary.BigEndian.PutUint32(ihdr[4:], h)
+	ihdr[8], ihdr[9] = 8, 2 // 8-bit RGB
+	chunk := append([]byte("IHDR"), ihdr...)
+	_ = binary.Write(&buf, binary.BigEndian, uint32(13))
+	buf.Write(chunk)
+	_ = binary.Write(&buf, binary.BigEndian, crc32.ChecksumIEEE(chunk))
+	return buf.Bytes()
+}
+
+// A tiny file declaring enormous dimensions must be refused before decoding —
+// PNG/JPEG decoders allocate the whole frame from the header, so this used to
+// be a memory bomb reachable through any cover upload.
+func TestCoverGenerateRejectsHugeImage(t *testing.T) {
+	store, err := NewCoverStore(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	err = store.Generate("bomb", pngHeaderOnly(60000, 60000))
+	if err == nil || !strings.Contains(err.Error(), "too large") {
+		t.Fatalf("Generate(60000x60000 header) error = %v, want a size rejection", err)
+	}
+	if err := checkImageSize(pngHeaderOnly(4000, 6000)); err != nil {
+		t.Fatalf("a 4000x6000 poster must pass the size check: %v", err)
+	}
+}
 
 // A missing variant must fall back to the requested size or LARGER before
 // ever considering smaller files — an upscaled 128px fallback for a 512px

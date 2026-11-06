@@ -207,9 +207,17 @@ func setVorbis(cmt *flacvorbis.MetaDataBlockVorbisComment, key, value string) {
 	_ = cmt.Add(key, value)
 }
 
+// backupFile keeps a copy of the ORIGINAL under backupDir, mirroring the
+// file's own path (basenames like «01 - Intro.mp3» collide across albums). An
+// existing backup is never overwritten: the first copy is the untouched
+// original, later writes would only save our own previous edit.
 func backupFile(path, backupDir string) error {
-	dst := filepath.Join(backupDir, filepath.Base(path))
-	if err := os.MkdirAll(backupDir, 0o755); err != nil {
+	rel := strings.TrimPrefix(filepath.ToSlash(filepath.Clean(path)), "/")
+	dst := filepath.Join(backupDir, filepath.FromSlash(rel))
+	if _, err := os.Stat(dst); err == nil {
+		return nil
+	}
+	if err := os.MkdirAll(filepath.Dir(dst), 0o755); err != nil {
 		return err
 	}
 	in, err := os.Open(path)

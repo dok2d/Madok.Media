@@ -392,6 +392,10 @@ func main() {
 	jobQueue.Start(cleanupCtx)
 	if cfg.MetadataEnabled && coverStore != nil {
 		enricher := metadata.NewEnricher(appDB.Pool(), log, coverStore, cfg.TMDBAPIKey, cfg.TagBackupDir)
+		enricher.SetTagWrite(cfg.TagWriteAutoGenre)
+		if cfg.TagWriteAutoGenre && cfg.TagBackupDir == "" {
+			log.Warn("TAGWRITE_AUTO_GENRE is on but TAGWRITE_BACKUP_DIR is empty — genre write-back stays disabled")
+		}
 		jobQueue.Register(jobs.KindEnrich, func(ctx context.Context, _ *jobs.Job) error {
 			return enricher.RunOnce(ctx)
 		})

@@ -44,6 +44,18 @@ func splitArtists(raw string, noSplit map[string]bool) []string {
 	return dedupeKeepOrder(out)
 }
 
+// artistDelimRe matches any moderate delimiter (longer forms first, so " vs. "
+// wins over " vs "). It tokenises a tag into segments and the delimiters
+// between them, so a no-split name that itself contains delimiters («Simon &
+// Garfunkel» inside «Simon & Garfunkel, Bob Dylan») can be re-joined.
+var artistDelimRe = func() *regexp.Regexp {
+	parts := make([]string, len(artistDelims))
+	for i, d := range artistDelims {
+		parts[i] = regexp.QuoteMeta(d)
+	}
+	return regexp.MustCompile(strings.Join(parts, "|"))
+}()
+
 func splitDelims(s string, noSplit map[string]bool) []string {
 	s = strings.TrimSpace(s)
 	if s == "" {
@@ -52,18 +64,43 @@ func splitDelims(s string, noSplit map[string]bool) []string {
 	if noSplit[strings.ToLower(s)] {
 		return []string{s}
 	}
-	repl := s
-	for _, d := range artistDelims {
-		repl = strings.ReplaceAll(repl, d, "\x00")
-	}
-	if !strings.Contains(repl, "\x00") {
+	idx := artistDelimRe.FindAllStringIndex(s, -1)
+	if len(idx) == 0 {
 		return []string{s}
 	}
-	var out []string
-	for _, p := range strings.Split(repl, "\x00") {
-		if p = strings.TrimSpace(p); p != "" {
-			out = append(out, p)
+	// segs[i] is the text before delims[i]; the last segment has no delimiter.
+	var segs, delims []string
+	last := 0
+	for _, m := range idx {
+		segs = append(segs, s[last:m[0]])
+		delims = append(delims, s[m[0]:m[1]])
+		last = m[1]
+	}
+	segs = append(segs, s[last:])
+	joined := func(i, j int) string {
+		var b strings.Builder
+		for k := i; k <= j; k++ {
+			b.WriteString(segs[k])
+			if k < j {
+				b.WriteString(delims[k])
+			}
 		}
+		return strings.TrimSpace(b.String())
+	}
+	var out []string
+	for i := 0; i < len(segs); {
+		// Longest run of segments whose original text is a protected name.
+		take := 1
+		for j := len(segs) - 1; j > i; j-- {
+			if noSplit[strings.ToLower(joined(i, j))] {
+				take = j - i + 1
+				break
+			}
+		}
+		if name := joined(i, i+take-1); name != "" {
+			out = append(out, name)
+		}
+		i += take
 	}
 	return out
 }

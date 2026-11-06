@@ -48,11 +48,13 @@
     // last session. Followers mirror the leader's live state (see crosstab.ts).
     engine.initCrosstab();
     void engine.restoreSession();
-    // Last.fm web-auth callback returns to "/" with ?token=...
-    const token = new URLSearchParams(window.location.search).get('token');
+    // Last.fm web-auth callback returns to "/?lfm_state=…&token=…"; the state
+    // proves this browser started the flow (the server rejects a bare token).
+    const params = new URLSearchParams(window.location.search);
+    const token = params.get('token');
     if (token) {
       try {
-        await api.post('/users/me/lastfm/session', { token });
+        await api.post('/users/me/lastfm/session', { token, state: params.get('lfm_state') ?? '' });
       } catch {
         /* ignore */
       }

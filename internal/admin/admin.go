@@ -223,6 +223,15 @@ func (s *Store) patchTrack(ctx context.Context, id string, e TrackEdit) error {
 	if err != nil {
 		return err
 	}
+	// Artist pages list tracks through track_artists (migration 000022): a
+	// corrected primary artist must be mirrored there or the track vanishes
+	// from the artist's page while still being counted.
+	if artistID != nil {
+		_, _ = s.pool.Exec(ctx, `DELETE FROM track_artists WHERE track_id=$1`, id)
+		_, _ = s.pool.Exec(ctx,
+			`INSERT INTO track_artists (track_id, artist_id, position) VALUES ($1,$2,0) ON CONFLICT DO NOTHING`,
+			id, *artistID)
+	}
 
 	// Conservative tag-write to the file (best-effort; unsupported formats ignored).
 	if metadata.SupportsTagWrite(filepath.FromSlash(path)) {

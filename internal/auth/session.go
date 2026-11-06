@@ -107,6 +107,20 @@ func (s *SessionStore) Delete(ctx context.Context, token string) error {
 	return nil
 }
 
+// DeleteByUser revokes every session of a user — after a password reset or a
+// deactivation the old cookies/bearer tokens must stop working at once.
+func (s *SessionStore) DeleteByUser(ctx context.Context, userID string) (int64, error) {
+	result, err := s.pool.Exec(ctx, `DELETE FROM sessions WHERE user_id = $1`, userID)
+	if err != nil {
+		return 0, fmt.Errorf("delete user sessions: %w", err)
+	}
+	if n := result.RowsAffected(); n > 0 {
+		s.log.Info("user sessions revoked", "user_id", userID, "count", n)
+		return n, nil
+	}
+	return 0, nil
+}
+
 // CleanupExpired deletes all sessions that have passed their expiration time.
 func (s *SessionStore) CleanupExpired(ctx context.Context) (int64, error) {
 	result, err := s.pool.Exec(

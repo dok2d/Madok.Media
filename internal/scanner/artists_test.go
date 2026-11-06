@@ -5,6 +5,30 @@ import (
 	"testing"
 )
 
+// A protected name must survive even when it is only PART of a longer credit
+// list — «Simon & Garfunkel, Bob Dylan» used to be split into three artists.
+func TestSplitArtistsKeepsNoSplitInsideList(t *testing.T) {
+	noSplit := map[string]bool{
+		"simon & garfunkel":  true,
+		"earth, wind & fire": true,
+	}
+	cases := []struct {
+		in   string
+		want []string
+	}{
+		{"Simon & Garfunkel, Bob Dylan", []string{"Simon & Garfunkel", "Bob Dylan"}},
+		{"Bob Dylan, Earth, Wind & Fire", []string{"Bob Dylan", "Earth, Wind & Fire"}},
+		{"Earth, Wind & Fire & Simon & Garfunkel", []string{"Earth, Wind & Fire", "Simon & Garfunkel"}},
+		{"Daft Punk, Justice", []string{"Daft Punk", "Justice"}},
+		{"Nirvana", []string{"Nirvana"}},
+	}
+	for _, c := range cases {
+		if got := splitArtists(c.in, noSplit); !reflect.DeepEqual(got, c.want) {
+			t.Errorf("splitArtists(%q) = %v, want %v", c.in, got, c.want)
+		}
+	}
+}
+
 func TestSplitArtists(t *testing.T) {
 	noSplit := map[string]bool{
 		"earth, wind & fire":     true,

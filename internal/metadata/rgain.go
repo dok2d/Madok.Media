@@ -8,9 +8,15 @@ import (
 	"regexp"
 	"strconv"
 	"sync"
+	"time"
 
 	"github.com/jackc/pgx/v5/pgxpool"
 )
+
+// rgainFailedTTL — how long a track whose analysis failed is left alone before
+// another attempt; without it every playlist open re-decoded the same broken
+// files in full.
+const rgainFailedTTL = 24 * time.Hour
 
 // RGainAnalyzer fills missing track ReplayGain using ffmpeg's ebur128 filter —
 // no optional analyzers required (ffmpeg is already a runtime dependency).
@@ -31,6 +37,7 @@ type RGainAnalyzer struct {
 
 	mu        sync.Mutex
 	queued    map[string]bool
+	failed    map[string]time.Time // track id → last failed attempt
 	ch        chan string
 	startOnce sync.Once
 }
@@ -43,6 +50,7 @@ func NewRGainAnalyzer(pool *pgxpool.Pool, log *slog.Logger, workers int) *RGainA
 	return &RGainAnalyzer{
 		pool: pool, log: log, ffmpeg: "ffmpeg", workers: workers,
 		queued: map[string]bool{},
+		failed: map[string]time.Time{},
 		// Буфер с запасом на несколько больших плейлистов; переполнение не
 		// теряет данные — трек снова встанет в очередь при следующем
 		// открытии плейлиста.
@@ -70,6 +78,9 @@ func (a *RGainAnalyzer) EnqueueIDs(ids []string) {
 	for _, id := range ids {
 		if id == "" || a.queued[id] {
 			continue
+		}
+		if t, ok := a.failed[id]; ok && time.Since(t) < rgainFailedTTL {
+			continue // a recently failed file is not re-decoded on every open
 		}
 		select {
 		case a.ch <- id:
@@ -104,6 +115,14 @@ func (a *RGainAnalyzer) processID(id string) {
 	}
 	if err := a.analyze(ctx, p); err != nil {
 		a.log.Warn("replaygain analysis failed", "path", p.path, "error", err)
+		a.mu.Lock()
+		for k, t := range a.failed { // keep the map bounded
+			if time.Since(t) >= rgainFailedTTL {
+				delete(a.failed, k)
+			}
+		}
+		a.failed[id] = time.Now()
+		a.mu.Unlock()
 	}
 }
 

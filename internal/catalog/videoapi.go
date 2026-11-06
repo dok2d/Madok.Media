@@ -313,8 +313,13 @@ func (s *Store) getItem(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	tracks, _ := s.itemAudioTracks(ctx, id)
-	// Adjacent items in the same container, for next/prev (auto-advance).
+	// Adjacent items in the same section/container, for next/prev (auto-advance).
+	// A section flagged «shuffle» (clips) advances to a random, preferably
+	// unwatched item instead of the alphabetical neighbour.
 	next := s.adjacentItem(ctx, id, true)
+	if rnd, ok := s.shuffledNext(ctx, id, userID(r)); ok {
+		next = rnd
+	}
 	prev := s.adjacentItem(ctx, id, false)
 	crumbs := s.containerBreadcrumb(ctx, v.ContainerID)
 	out := map[string]interface{}{
@@ -467,8 +472,11 @@ func (s *Store) itemAudioTracks(ctx context.Context, itemID string) ([]VideoAudi
 	return out, nil
 }
 
-// adjacentItem returns the next/previous item id within the same container
-// (ordered by ordinal,title); "" when there is none.
+// adjacentItem returns the next/previous item id within the same section,
+// container and franchise (ordered by ordinal,title); "" when there is none.
+// Loose items (no container) of DIFFERENT sections share container_id = NULL,
+// so without the section/franchise filter the last clip auto-advanced into an
+// alphabetically adjacent movie.
 func (s *Store) adjacentItem(ctx context.Context, id string, next bool) string {
 	cmp, order := "<", "DESC"
 	if next {
@@ -476,11 +484,36 @@ func (s *Store) adjacentItem(ctx context.Context, id string, next bool) string {
 	}
 	var out string
 	_ = s.pool.QueryRow(ctx, `
-		WITH cur AS (SELECT container_id, ordinal, title FROM video_item WHERE id=$1)
+		WITH cur AS (SELECT section_id, container_id, franchise_id, ordinal, title FROM video_item WHERE id=$1)
 		SELECT vi.id FROM video_item vi, cur
-		WHERE vi.deleted_at IS NULL
+		WHERE vi.deleted_at IS NULL AND vi.id <> $1
+		  AND vi.section_id IS NOT DISTINCT FROM cur.section_id
 		  AND vi.container_id IS NOT DISTINCT FROM cur.container_id
+		  AND vi.franchise_id IS NOT DISTINCT FROM cur.franchise_id
 		  AND (vi.ordinal, vi.title) `+cmp+` (cur.ordinal, cur.title)
 		ORDER BY (vi.ordinal, vi.title) `+order+` LIMIT 1`, id).Scan(&out)
 	return out
+}
+
+// shuffledNext honours the section's «shuffle» flag (admin → Разделы): a random
+// other item of the same section/container, unwatched by this user when any
+// is left. ok=false when the section is not shuffled or nothing else exists.
+func (s *Store) shuffledNext(ctx context.Context, id, uid string) (string, bool) {
+	var shuffle bool
+	if err := s.pool.QueryRow(ctx, `
+		SELECT COALESCE(se.shuffle, false) FROM video_item vi
+		LEFT JOIN sections se ON se.id = vi.section_id
+		WHERE vi.id = $1`, id).Scan(&shuffle); err != nil || !shuffle {
+		return "", false
+	}
+	var out string
+	err := s.pool.QueryRow(ctx, `
+		WITH cur AS (SELECT section_id, container_id FROM video_item WHERE id=$1)
+		SELECT vi.id FROM video_item vi, cur
+		WHERE vi.deleted_at IS NULL AND vi.id <> $1
+		  AND vi.section_id IS NOT DISTINCT FROM cur.section_id
+		  AND vi.container_id IS NOT DISTINCT FROM cur.container_id
+		ORDER BY EXISTS (SELECT 1 FROM watched_items w WHERE w.user_id = $2 AND w.item_id = vi.id), random()
+		LIMIT 1`, id, uid).Scan(&out)
+	return out, err == nil && out != ""
 }

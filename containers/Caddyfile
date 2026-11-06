@@ -35,6 +35,9 @@
 		# clients see a short delay, not an error.
 		lb_try_duration 15s
 		lb_try_interval 500ms
+		# Caddy strips untrusted X-Forwarded-* but passes X-Real-IP through:
+		# overwrite it with the real peer so a client can never pick its own IP.
+		header_up X-Real-IP {remote_host}
 	}
 }
 
@@ -50,5 +53,6 @@
 	reverse_proxy app:8080 {
 		lb_try_duration 15s
 		lb_try_interval 500ms
+		header_up X-Real-IP {remote_host}
 	}
 }

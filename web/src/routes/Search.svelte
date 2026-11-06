@@ -120,6 +120,9 @@
     }, 300);
   }
   $: hasResults = Object.values(results).some((v) => (v as unknown[])?.length);
+  // Запрос в любых двойных кавычках (в т.ч. типографских “…”) → сервер ищет
+  // точную фразу без учёта регистра; показываем это явно.
+  $: exactMode = /^["“”„‟«»].+["“”„‟«»]$/.test(q.trim());
   function initial(name: string): string {
     return (name || '?').trim().charAt(0).toUpperCase();
   }
@@ -140,6 +143,9 @@
   </div>
 </div>
 <input class="searchbox" type="search" placeholder="Треки, альбомы, исполнители, видео… (в «кавычках» — точное совпадение)" bind:this={searchEl} bind:value={input} on:input={onInput} />
+{#if exactMode}
+  <p class="alltip">Точная фраза: порядок слов сохраняется, регистр не учитывается</p>
+{/if}
 {#if typ}
   <p class="alltip"><a href={'#/search?q=' + encodeURIComponent(q)}>← Все группы</a> · показаны все результаты группы</p>
 {/if}

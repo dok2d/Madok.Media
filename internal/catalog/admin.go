@@ -288,8 +288,10 @@ func (s *Store) adminEditTrack(w http.ResponseWriter, r *http.Request) {
 	if req.Genre != "" {
 		var gid string
 		if err := s.pool.QueryRow(ctx,
+			// The unique index is on lower(name) (migration 000039): a plain (name)
+			// conflict target matches no constraint and fails every genre edit.
 			`INSERT INTO genres (name) VALUES ($1)
-			 ON CONFLICT (name) DO UPDATE SET name=EXCLUDED.name RETURNING id`, req.Genre).Scan(&gid); err != nil {
+			 ON CONFLICT (lower(name)) DO UPDATE SET name=genres.name RETURNING id`, req.Genre).Scan(&gid); err != nil {
 			writeErr(w, http.StatusInternalServerError, "db_error", err.Error())
 			return
 		}

@@ -75,7 +75,9 @@ func (s *Store) unfavoriteRadio(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]string{"status": "ok"})
 }
 
-// addRadio lets any authenticated user add a station to the shared list.
+// addRadio adds a station to the shared list. Mounted under the ADMIN routes
+// (AdminRoutes): the server later fetches the stream URL, so only an admin may
+// register one.
 func (s *Store) addRadio(w http.ResponseWriter, r *http.Request) {
 	var req struct {
 		Name      string `json:"name"`

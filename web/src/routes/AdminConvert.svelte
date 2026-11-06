@@ -278,38 +278,6 @@
 {#if error}<p class="err">{error}</p>{/if}
 {#if notice}<p class="notice">{notice}</p>{/if}
 
-{#if jobs.length}
-  <h2>Очередь</h2>
-  <div class="jobs">
-    {#each jobs as j (j.id)}
-      <div class="job card">
-        <div class="jrow">
-          <span class="jtitle">{j.title || j.src_path}</span>
-          <span class="jstatus {j.status}">{statusLabel[j.status] ?? j.status}</span>
-          {#if j.status === 'queued' || j.status === 'running'}
-            <button class="jcancel" title="Отменить" on:click={() => cancelJob(j.id)}><Icon name="x" size={14} /></button>
-          {/if}
-        </div>
-        {#if j.status === 'running' || j.status === 'queued'}
-          <div class="bar"><div class="fill" style={`width:${Math.round(j.progress * 100)}%`}></div></div>
-          <div class="jmeta muted">{Math.round(j.progress * 100)}%{#if j.src_bytes} · исходник {fmtBytes(j.src_bytes)}{/if}</div>
-        {:else if j.status === 'done'}
-          <div class="jmeta muted">
-            {fmtBytes(j.src_bytes)} → {fmtBytes(j.out_bytes)}
-            {#if j.src_bytes && j.out_bytes}({Math.round((1 - j.out_bytes / j.src_bytes) * 100)}% экономии){/if}
-          </div>
-        {:else if j.error}
-          <div class="jerr">{j.error.split('\n')[0]}</div>
-          <button class="loglink" on:click={() => (expandedLog = expandedLog === j.id ? '' : j.id)}>
-            {expandedLog === j.id ? 'скрыть лог' : 'показать лог'}
-          </button>
-          {#if expandedLog === j.id}<pre class="log">{j.error}{'\n'}{j.log_tail}</pre>{/if}
-        {/if}
-      </div>
-    {/each}
-  </div>
-{/if}
-
 <div class="panes">
   <!-- ── ЛЕВАЯ ПАНЕЛЬ: ИСТОЧНИК ─────────────────────────────── -->
   <section class="pane">
@@ -575,6 +543,40 @@
         <button on:click={() => (dlgOpen = false)}>Отмена</button>
       </div>
     </div>
+  </div>
+{/if}
+
+<!-- Очередь — ПОСЛЕ основного управления (источник, назначение, параметры):
+     список заданий растёт и не должен отодвигать элементы управления. -->
+{#if jobs.length}
+  <h2>Очередь</h2>
+  <div class="jobs">
+    {#each jobs as j (j.id)}
+      <div class="job card">
+        <div class="jrow">
+          <span class="jtitle">{j.title || j.src_path}</span>
+          <span class="jstatus {j.status}">{statusLabel[j.status] ?? j.status}</span>
+          {#if j.status === 'queued' || j.status === 'running'}
+            <button class="jcancel" title="Отменить" on:click={() => cancelJob(j.id)}><Icon name="x" size={14} /></button>
+          {/if}
+        </div>
+        {#if j.status === 'running' || j.status === 'queued'}
+          <div class="bar"><div class="fill" style={`width:${Math.round(j.progress * 100)}%`}></div></div>
+          <div class="jmeta muted">{Math.round(j.progress * 100)}%{#if j.src_bytes} · исходник {fmtBytes(j.src_bytes)}{/if}</div>
+        {:else if j.status === 'done'}
+          <div class="jmeta muted">
+            {fmtBytes(j.src_bytes)} → {fmtBytes(j.out_bytes)}
+            {#if j.src_bytes && j.out_bytes}({Math.round((1 - j.out_bytes / j.src_bytes) * 100)}% экономии){/if}
+          </div>
+        {:else if j.error}
+          <div class="jerr">{j.error.split('\n')[0]}</div>
+          <button class="loglink" on:click={() => (expandedLog = expandedLog === j.id ? '' : j.id)}>
+            {expandedLog === j.id ? 'скрыть лог' : 'показать лог'}
+          </button>
+          {#if expandedLog === j.id}<pre class="log">{j.error}{'\n'}{j.log_tail}</pre>{/if}
+        {/if}
+      </div>
+    {/each}
   </div>
 {/if}
 

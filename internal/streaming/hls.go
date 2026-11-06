@@ -228,40 +228,49 @@ func maxSegOnDisk(dir string) int {
 func (m *HLSManager) ensureVod(id, srcPath string, audio, seg int) (string, <-chan struct{}, error) {
 	variant := fmt.Sprintf("a%d-vod", audio)
 	key := id + "/" + variant
-	m.mu.Lock()
-	defer m.mu.Unlock()
 	dir := filepath.Join(m.baseDir, id, variant)
-	if sess, ok := m.sessions[key]; ok {
-		sess.lastAccess = time.Now()
-		head := maxSegOnDisk(dir)
-		alive := true
-		select {
-		case <-sess.done:
-			alive = false
-		default:
+	for {
+		m.mu.Lock()
+		if sess, ok := m.sessions[key]; ok {
+			sess.lastAccess = time.Now()
+			head := maxSegOnDisk(dir)
+			alive := true
+			select {
+			case <-sess.done:
+				alive = false
+			default:
+			}
+			// Уже покрыт: сегмент готов, или живой ffmpeg скоро до него дойдёт.
+			if seg <= head || (alive && seg >= sess.firstSeg && seg <= head+4) {
+				m.mu.Unlock()
+				return dir, sess.done, nil
+			}
+			// Перезапуск с другого места: старый пакер гасим ВНЕ мьютекса —
+			// stopSession ждёт выхода ffmpeg до 3 с, и под замком это стопорило
+			// все HLS-запросы всех зрителей на время одной перемотки.
+			delete(m.sessions, key)
+			m.mu.Unlock()
+			stopSession(sess)
+			continue // перепроверка: за это время пакер мог поднять другой запрос
 		}
-		// Уже покрыт: сегмент готов, или живой ffmpeg скоро до него дойдёт.
-		if seg <= head || (alive && seg >= sess.firstSeg && seg <= head+4) {
-			return dir, sess.done, nil
-		}
-		stopSession(sess)
-		delete(m.sessions, key)
-	} else {
 		m.evictVariantsLocked(id)
+		if err := os.MkdirAll(dir, 0o755); err != nil {
+			m.mu.Unlock()
+			return "", nil, fmt.Errorf("create hls dir: %w", err)
+		}
+		ctx, cancel := context.WithCancel(context.Background())
+		cmd := hlsFFmpegSeg(ctx, srcPath, dir, variant+"/", audio, 0, seg, true)
+		if err := cmd.Start(); err != nil {
+			cancel()
+			m.mu.Unlock()
+			return "", nil, fmt.Errorf("start ffmpeg hls: %w", err)
+		}
+		done := make(chan struct{})
+		go func() { _ = cmd.Wait(); close(done) }()
+		m.sessions[key] = &hlsSession{id: id, dir: dir, cancel: cancel, done: done, lastAccess: time.Now(), firstSeg: seg}
+		m.mu.Unlock()
+		return dir, done, nil
 	}
-	if err := os.MkdirAll(dir, 0o755); err != nil {
-		return "", nil, fmt.Errorf("create hls dir: %w", err)
-	}
-	ctx, cancel := context.WithCancel(context.Background())
-	cmd := hlsFFmpegSeg(ctx, srcPath, dir, variant+"/", audio, 0, seg, true)
-	if err := cmd.Start(); err != nil {
-		cancel()
-		return "", nil, fmt.Errorf("start ffmpeg hls: %w", err)
-	}
-	done := make(chan struct{})
-	go func() { _ = cmd.Wait(); close(done) }()
-	m.sessions[key] = &hlsSession{id: id, dir: dir, cancel: cancel, done: done, lastAccess: time.Now(), firstSeg: seg}
-	return dir, done, nil
 }
 
 // evictVariantsLocked drops the least-recently-used variants of id down to the
@@ -361,6 +370,9 @@ func (m *HLSManager) touch(key string) {
 
 // remove drops every variant session of the given media id.
 func (m *HLSManager) remove(id string) {
+	if !mediaIDDir.MatchString(id) {
+		return // a path under baseDir is derived from the id: UUIDs only
+	}
 	var stale []*hlsSession
 	m.mu.Lock()
 	for key, sess := range m.sessions {

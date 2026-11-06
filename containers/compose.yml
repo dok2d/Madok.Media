@@ -45,12 +45,20 @@ services:
       # never ship a short placeholder that would crash-loop the container.
       SESSION_COOKIE_SECRET: "${SESSION_COOKIE_SECRET:-}"
       SESSION_COOKIE_SECURE: "${SESSION_COOKIE_SECURE:-true}"
-      TLS_TRUSTED_PROXIES: "${TLS_TRUSTED_PROXIES:-172.16.0.0/12,10.0.0.0/8,192.168.0.0/16}"
+      # Only the container networks (Caddy lives there). The LAN range must NOT
+      # be here: a trusted client IP makes the app fall through to the
+      # client-supplied X-Real-IP and collapses every LAN client into one.
+      TLS_TRUSTED_PROXIES: "${TLS_TRUSTED_PROXIES:-172.16.0.0/12,10.0.0.0/8}"
       CORS_ALLOWED_ORIGINS: "${CORS_ALLOWED_ORIGINS:-}"
       BOOTSTRAP_ADMIN_USERNAME: "${BOOTSTRAP_ADMIN_USERNAME:-}"
       BOOTSTRAP_ADMIN_PASSWORD: "${BOOTSTRAP_ADMIN_PASSWORD:-}"
       LOG_FORMAT: "${LOG_FORMAT:-json}"
       METADATA_ENABLED: "${METADATA_ENABLED:-true}"
+      # Запись тегов В ФАЙЛЫ медиатеки: автоматический жанр из MusicBrainz —
+      # только по явному включению и только с резервной копией оригинала
+      # (том tag_backups ниже). Админские правки тоже бэкапятся туда.
+      TAGWRITE_AUTO_GENRE: "${TAGWRITE_AUTO_GENRE:-false}"
+      TAGWRITE_BACKUP_DIR: "${TAGWRITE_BACKUP_DIR:-/var/backups/tags}"
       INOTIFY_ENABLED: "${INOTIFY_ENABLED:-false}"
       TMDB_API_KEY: "${TMDB_API_KEY:-}"
       LASTFM_API_KEY: "${LASTFM_API_KEY:-}"
@@ -84,6 +92,11 @@ services:
       # died with every container recreate and were regenerated from scratch.
       - cache_thumbs:/var/cache/thumbnails
       - tmp_hls:/tmp/hls
+      # Результаты оффлайн-конвертации для телефона (≤16 заданий на пользователя,
+      # TTL 24 ч): отдельный том, а не слой контейнера; чистится при старте.
+      - tmp_offline:/tmp/madok-offline
+      # Оригиналы файлов перед записью тегов (см. TAGWRITE_* выше).
+      - tag_backups:/var/backups/tags
       # pg_dump sidecar output, surfaced in the admin "Backups" UI. Writable so
       # the admin can also UPLOAD a dump (e.g. migrated from another server);
       # the app itself never deletes or restores anything here.
@@ -168,3 +181,5 @@ volumes:
   cache_covers:
   cache_thumbs:
   tmp_hls:
+  tmp_offline:
+  tag_backups:

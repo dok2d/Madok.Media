@@ -46,6 +46,10 @@ type Config struct {
 	TMDBAPIKey       string        `mapstructure:"tmdb_api_key"`
 	MetadataInterval time.Duration `mapstructure:"metadata_interval"`
 	MetadataEnabled  bool          `mapstructure:"metadata_enabled"`
+	// TagWriteAutoGenre lets the background enricher write the MusicBrainz genre
+	// INTO library files. Off by default: the match is a fuzzy limit=1 guess and
+	// originals are sacred; it also requires TagBackupDir.
+	TagWriteAutoGenre bool `mapstructure:"tagwrite_auto_genre"`
 
 	// Streaming (stage 06).
 	HLSDir         string        `mapstructure:"hls_dir"`
@@ -108,6 +112,7 @@ func Load() *Config {
 		TMDBAPIKey:       envOr("TMDB_API_KEY", ""),
 		MetadataInterval: parseDuration(envOr("METADATA_INTERVAL", "6h")),
 		MetadataEnabled:  os.Getenv("METADATA_ENABLED") == "true",
+		TagWriteAutoGenre: os.Getenv("TAGWRITE_AUTO_GENRE") == "true",
 
 		HLSDir:         envOr("HLS_DIR", "/tmp/hls"),
 		ThumbnailsDir:  envOr("THUMBNAILS_DIR", "/var/cache/thumbnails"),

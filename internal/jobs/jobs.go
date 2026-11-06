@@ -102,11 +102,16 @@ func (q *Queue) Enqueue(kind Kind, path string, kinds []string) (*Job, error) {
 	}
 	q.mu.Lock()
 	defer q.mu.Unlock()
-	if q.running != nil && q.running.Kind == kind && q.running.Path == path {
+	// Identity includes the kinds filter: «scan audio» and «scan video» with an
+	// empty path are different jobs, not a double click.
+	same := func(j *Job) bool {
+		return j.Kind == kind && j.Path == path && strings.Join(j.Kinds, ",") == strings.Join(kinds, ",")
+	}
+	if q.running != nil && same(q.running) {
 		return q.running, nil
 	}
 	for _, j := range q.pending {
-		if j.Kind == kind && j.Path == path {
+		if same(j) {
 			return j, nil
 		}
 	}
@@ -161,9 +166,17 @@ type Snapshot struct {
 func (q *Queue) Snapshot() Snapshot {
 	q.mu.Lock()
 	defer q.mu.Unlock()
+	// Copies, not pointers: the HTTP handler JSON-encodes the snapshot without
+	// the lock while run() mutates Status/StartedAt of the job it just popped.
 	s := Snapshot{Pending: make([]*Job, len(q.pending)), History: make([]*Job, len(q.history))}
-	copy(s.Pending, q.pending)
-	copy(s.History, q.history)
+	for i, j := range q.pending {
+		c := *j
+		s.Pending[i] = &c
+	}
+	for i, j := range q.history {
+		c := *j
+		s.History[i] = &c
+	}
 	if q.running != nil {
 		r := *q.running
 		s.Running = &r

@@ -29,4 +29,4 @@
 
 ## Правило ведения
 
-Актуализация обязательна — CONTEXT.md, «Жёсткие правила → Актуализация карты проекта». Проверка свежести числами: маршруты `grep -c 'r\.\(Get\|Post\|Put\|Patch\|Delete\)' cmd/server/main.go internal/*/handler.go internal/*/admin.go` (~230), миграции `ls migrations | tail -2` (последняя 000055), web-маршруты `web/src/routes.ts`, android-экраны `NavHost` в `ui/MainActivity.kt`.
+Актуализация обязательна — CONTEXT.md, «Жёсткие правила → Актуализация карты проекта». Проверка свежести числами: маршруты `grep -c 'r\.\(Get\|Post\|Put\|Patch\|Delete\)' cmd/server/main.go internal/*/handler.go internal/*/admin.go` (~230), миграции `ls migrations | tail -2` (последняя 000056), web-маршруты `web/src/routes.ts`, android-экраны `NavHost` в `ui/MainActivity.kt`.

@@ -17,6 +17,13 @@ export class ApiError extends Error {
 
 const BASE = '/api/v1';
 
+// Registered by the auth store (which imports this module, so the dependency
+// cannot point the other way): invoked on every 401 that triggers a redirect.
+let unauthorizedHandler: (() => void) | null = null;
+export function setUnauthorizedHandler(fn: () => void): void {
+  unauthorizedHandler = fn;
+}
+
 type Options = {
   method?: string;
   body?: unknown;
@@ -52,6 +59,10 @@ export async function request<T>(path: string, opts: Options = {}): Promise<T> {
   });
 
   if (resp.status === 401 && redirectOn401) {
+    // Drop the stale user BEFORE redirecting: the route guard treats a
+    // non-null user on /login as "logged in" and bounces back to /music, whose
+    // first request 401s again — an endless loop until a hard reload.
+    unauthorizedHandler?.();
     if (!window.location.hash.startsWith('#/login')) {
       window.location.hash = '#/login';
     }

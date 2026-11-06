@@ -55,10 +55,15 @@ func TrustedRealIP(trustedCIDRs []string) func(http.Handler) http.Handler {
 }
 
 // realFromHeaders returns the rightmost X-Forwarded-For entry that is not itself
-// a trusted proxy (the real client), or X-Real-IP as a fallback.
+// a trusted proxy (the real client). When every entry is trusted (a LAN client
+// behind a proxy whose CIDR list covers the LAN) the leftmost entry — the one
+// the proxy recorded as the connecting client — is used. X-Real-IP is consulted
+// only when there is no usable X-Forwarded-For at all: proxies pass that header
+// through from the client untouched, so it must never override X-Forwarded-For.
 func realFromHeaders(r *http.Request, trusted func(net.IP) bool) string {
 	if xff := r.Header.Get("X-Forwarded-For"); xff != "" {
 		parts := strings.Split(xff, ",")
+		leftmost := ""
 		for i := len(parts) - 1; i >= 0; i-- {
 			s := strings.TrimSpace(parts[i])
 			ip := net.ParseIP(s)
@@ -68,6 +73,10 @@ func realFromHeaders(r *http.Request, trusted func(net.IP) bool) string {
 			if !trusted(ip) {
 				return s
 			}
+			leftmost = s
+		}
+		if leftmost != "" {
+			return leftmost
 		}
 	}
 	if xr := strings.TrimSpace(r.Header.Get("X-Real-IP")); xr != "" && net.ParseIP(xr) != nil {

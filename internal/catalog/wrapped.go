@@ -82,6 +82,42 @@ func activeWrappedWindows(t time.Time) []wrappedWindow {
 	return out
 }
 
+// latestSeasonWindow is the most recently COMPLETED season at t. Seasons end
+// on the 1st of March/June/September/December; the recap page shows the last
+// finished one all year round, while the home banner (activeWrappedWindows)
+// stays limited to the announcement windows.
+func latestSeasonWindow(t time.Time) wrappedWindow {
+	loc := t.Location()
+	var end time.Time
+	for _, bm := range []time.Month{time.December, time.September, time.June, time.March} {
+		if cand := time.Date(t.Year(), bm, 1, 0, 0, 0, 0, loc); !cand.After(t) {
+			end = cand
+			break
+		}
+	}
+	if end.IsZero() { // January–February: the season that ended on December 1st
+		end = time.Date(t.Year()-1, time.December, 1, 0, 0, 0, 0, loc)
+	}
+	return wrappedWindow{
+		kind:  "season",
+		label: fmt.Sprintf("Итоги %s %d", seasonNames[end.Month()], end.Year()),
+		start: time.Date(end.Year(), end.Month()-3, 1, 0, 0, 0, 0, loc),
+		end:   end,
+	}
+}
+
+// pageWindows returns what the «Итоги» page offers at t: the announcement
+// windows plus — when no seasonal window is open — the latest completed season.
+func pageWindows(t time.Time) []wrappedWindow {
+	out := activeWrappedWindows(t)
+	for _, w := range out {
+		if w.kind == "season" {
+			return out
+		}
+	}
+	return append(out, latestSeasonWindow(t))
+}
+
 // buildWrapped aggregates one recap window for the user.
 func (s *Store) buildWrapped(ctx context.Context, uid string, wnd wrappedWindow) (*Wrapped, error) {
 	w := &Wrapped{Kind: wnd.kind, Label: wnd.label, PeriodStart: wnd.start, PeriodEnd: wnd.end}
@@ -195,11 +231,12 @@ func (s *Store) buildWrapped(ctx context.Context, uid string, wnd wrappedWindow)
 	return w, nil
 }
 
-// GET /api/v1/music/wrapped — the recaps currently in their visibility window.
+// GET /api/v1/music/wrapped — the recaps in their announcement window plus the
+// latest completed season (always available on the page).
 func (s *Store) getWrapped(w http.ResponseWriter, r *http.Request) {
 	uid := userID(r)
 	out := map[string]interface{}{"year": nil, "season": nil}
-	for _, wnd := range activeWrappedWindows(time.Now()) {
+	for _, wnd := range pageWindows(time.Now()) {
 		wr, err := s.buildWrapped(r.Context(), uid, wnd)
 		if err != nil {
 			writeErr(w, http.StatusInternalServerError, "db_error", err.Error())
@@ -222,7 +259,7 @@ func (s *Store) saveWrapped(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var wnd *wrappedWindow
-	for _, cand := range activeWrappedWindows(time.Now()) {
+	for _, cand := range pageWindows(time.Now()) {
 		if cand.kind == req.Kind {
 			c := cand
 			wnd = &c

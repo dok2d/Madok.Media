@@ -71,28 +71,29 @@
 </nav>
 
 {#if error}<p class="err">{error}</p>{/if}
-{#if d}
-  <div class="card statcard">
-    <table class="stats">
-      <tbody>
-        {#each statGroups as g (g.title)}
-          <tr class="ghead"><th colspan="2">{g.title}</th></tr>
-          {#each g.rows as row (row.key)}
-            <tr>
-              <td class="lblcell">
-                {#if row.href}<a href={row.href}>{row.label}</a>{:else}{row.label}{/if}
-                {#if row.hint}<span class="hintline muted">{row.hint}</span>{/if}
-              </td>
-              <td class="val" class:warnval={row.warn && d[row.key] > 0} class:okval={row.warn && d[row.key] === 0}>
-                {fmtNum(d[row.key])}
-              </td>
-            </tr>
-          {/each}
+<!-- The card is part of the page shell: labels render at once and the numbers
+     fill reserved slots when the dashboard answers — nothing below it moves
+     (no layout shift). -->
+<div class="card statcard" aria-busy={!d}>
+  <table class="stats">
+    <tbody>
+      {#each statGroups as g (g.title)}
+        <tr class="ghead"><th colspan="2">{g.title}</th></tr>
+        {#each g.rows as row (row.key)}
+          <tr>
+            <td class="lblcell">
+              {#if row.href}<a href={row.href}>{row.label}</a>{:else}{row.label}{/if}
+              {#if row.hint}<span class="hintline muted">{row.hint}</span>{/if}
+            </td>
+            <td class="val" class:warnval={d && row.warn && d[row.key] > 0} class:okval={d && row.warn && d[row.key] === 0}>
+              {#if d}{fmtNum(d[row.key])}{:else}<span class="skeleton numph" aria-hidden="true"></span>{/if}
+            </td>
+          </tr>
         {/each}
-      </tbody>
-    </table>
-  </div>
-{/if}
+      {/each}
+    </tbody>
+  </table>
+</div>
 
 
 
@@ -120,6 +121,15 @@
   .statcard {
     max-width: 560px;
     padding: var(--space-2) var(--space-3);
+  }
+  /* Placeholder the width/height of a typical number, so the row keeps its
+     size while the dashboard loads. */
+  .numph {
+    display: inline-block;
+    width: 3.5em;
+    height: 1em;
+    vertical-align: middle;
+    border-radius: var(--radius-sm, 4px);
   }
   .stats {
     width: 100%;

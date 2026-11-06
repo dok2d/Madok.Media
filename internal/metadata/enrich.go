@@ -21,9 +21,14 @@ type Enricher struct {
 	tmdb      *external.TMDB
 	covers    *CoverStore
 	backupDir string
+	tagWrite  bool // write the matched genre into files (opt-in, needs backupDir)
 	batch     int
 	httpc     *http.Client
 }
+
+// SetTagWrite enables writing the MusicBrainz genre back into library files.
+// Even when enabled nothing is written unless a backup directory is set.
+func (e *Enricher) SetTagWrite(enabled bool) { e.tagWrite = enabled }
 
 func NewEnricher(pool *pgxpool.Pool, log *slog.Logger, covers *CoverStore, tmdbKey, backupDir string) *Enricher {
 	cache := external.NewCache(pool)
@@ -106,8 +111,10 @@ func (e *Enricher) enrichTracks(ctx context.Context) error {
 			if gid, err := e.upsertGenre(ctx, res.Genre); err == nil && gid != nil {
 				_, _ = e.pool.Exec(ctx, `UPDATE tracks SET genre_id = $1, updated_at = now() WHERE id = $2`, *gid, r.id)
 			}
-			// Conservative write-back: genre only.
-			if SupportsTagWrite(r.path) {
+			// Conservative write-back: genre only, opt-in (TAGWRITE_AUTO_GENRE) and
+			// never without a backup of the original — the lookup is a fuzzy
+			// limit=1 guess that must not silently rewrite a user's files.
+			if e.tagWrite && e.backupDir != "" && SupportsTagWrite(r.path) {
 				if err := WriteTags(r.path, Tags{Genre: res.Genre}, e.backupDir); err != nil {
 					e.log.Debug("tag-write genre failed", "track", r.id, "error", err)
 				}

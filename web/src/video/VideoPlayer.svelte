@@ -43,6 +43,7 @@
   let itemMode: 'raw' | 'hls' | null = null;
   $: effMode = itemMode ?? mode;
   let unsupported = ''; // устройство не покажет этот файл — объясняем почему
+  let loadError = ''; // play-url/метаданные не загрузились — показываем, не чёрный экран
   let hls: HlsJs | null = null;
 
   let playing = false;
@@ -175,9 +176,17 @@
     hover = null;
     itemMode = null;
     unsupported = '';
+    loadError = '';
     playOnLoad = true; // continue watching the next item automatically
-    await loadData();
-    switching = false;
+    try {
+      await loadData();
+    } catch (e) {
+      // A failed play-url (missing file, 5xx) used to leave switching=true
+      // forever: no resume saves, no error, a black box.
+      loadError = (e as Error).message || 'Не удалось загрузить видео';
+    } finally {
+      switching = false;
+    }
   }
 
   function resumePlayback() {
@@ -550,7 +559,7 @@
   onMount(() => {
     hotkeyContext.set('video');
     loadedMediaId = mediaId;
-    loadData();
+    loadData().catch((e) => (loadError = (e as Error).message || 'Не удалось загрузить видео'));
     // YouTube-equivalent keyboard shortcuts.
     offs = [
       register('video', 'Space', togglePlay),
@@ -703,6 +712,12 @@
     <div class="resume">
       <div class="resume-box card unsupported">
         <p>{unsupported}</p>
+      </div>
+    </div>
+  {:else if loadError}
+    <div class="resume">
+      <div class="resume-box card unsupported">
+        <p>Не удалось открыть видео: {loadError}</p>
       </div>
     </div>
   {/if}

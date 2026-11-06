@@ -1,10 +1,17 @@
 import { clearSwr } from '../lib/swr';
 import { writable } from 'svelte/store';
-import { api } from '../api/client';
+import { api, setUnauthorizedHandler } from '../api/client';
 import type { User } from '../api/types';
 
 export const user = writable<User | null>(null);
 export const authReady = writable(false);
+
+// An expired/revoked session: forget the user (so the route guard lets the
+// login page render) and the account-scoped page snapshots.
+setUnauthorizedHandler(() => {
+  clearSwr();
+  user.set(null);
+});
 // Bumped after an avatar upload/removal so <img> URLs bust the browser cache.
 export const avatarVersion = writable(0);
 

@@ -270,6 +270,10 @@ type resetPasswordRequest struct {
 	NewPassword string `json:"new_password"`
 }
 
+// msgPasswordTooShort derives from MinPasswordLength so the message can never
+// drift from the rule again (it used to say 12 while the check was 8).
+var msgPasswordTooShort = fmt.Sprintf("password must be at least %d characters", MinPasswordLength)
+
 // ── HTTP Handlers ──────────────────────────────────────────────────
 
 // Login handles POST /api/v1/auth/login.
@@ -338,7 +342,7 @@ func (h *Handler) Register(w http.ResponseWriter, r *http.Request) {
 
 	// Validate password length
 	if !ValidatePassword(req.Password) {
-		writeError(w, http.StatusUnprocessableEntity, "validation_error", "password must be at least 12 characters")
+		writeError(w, http.StatusUnprocessableEntity, "validation_error", msgPasswordTooShort)
 		return
 	}
 
@@ -615,7 +619,7 @@ func (h *Handler) CreateUser(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if !ValidatePassword(req.Password) {
-		writeError(w, http.StatusUnprocessableEntity, "validation_error", "password must be at least 12 characters")
+		writeError(w, http.StatusUnprocessableEntity, "validation_error", msgPasswordTooShort)
 		return
 	}
 	if req.Role == "" {
@@ -752,6 +756,7 @@ func (h *Handler) AnonymizeUser(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	_, _ = h.sessionStore.DeleteByUser(r.Context(), id)
 	h.log.Info("user anonymized", "user_id", id)
 	writeJSON(w, http.StatusOK, map[string]string{"message": "user anonymized"})
 }
@@ -762,12 +767,15 @@ func (h *Handler) ResetPassword(w http.ResponseWriter, r *http.Request) {
 
 	var req resetPasswordRequest
 	if err := json.NewDecoder(r.Body).Decode(&req); err == nil && req.NewPassword != "" {
-		if len(req.NewPassword) < 12 {
-			writeError(w, http.StatusUnprocessableEntity, "validation_error", "password must be at least 12 characters")
+		if !ValidatePassword(req.NewPassword) {
+			writeError(w, http.StatusUnprocessableEntity, "validation_error", msgPasswordTooShort)
 			return
 		}
 		hashed, _ := Hash(req.NewPassword)
 		_ = h.userStore.SetPasswordHash(r.Context(), id, hashed)
+		// A reset means the old credentials are compromised or lost — every
+		// existing session of the account is revoked along with the password.
+		_, _ = h.sessionStore.DeleteByUser(r.Context(), id)
 		writeJSON(w, http.StatusOK, map[string]interface{}{
 			"new_password": req.NewPassword,
 		})
@@ -777,6 +785,7 @@ func (h *Handler) ResetPassword(w http.ResponseWriter, r *http.Request) {
 	password := generateRandomPassword()
 	hashed, _ := Hash(password)
 	_ = h.userStore.SetPasswordHash(r.Context(), id, hashed)
+	_, _ = h.sessionStore.DeleteByUser(r.Context(), id)
 
 	writeJSON(w, http.StatusOK, map[string]interface{}{
 		"user_id":      id,

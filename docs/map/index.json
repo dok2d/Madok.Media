@@ -46,7 +46,7 @@
     {"text": "Android release собирается без R8: isMinifyEnabled = false (минификация ломает kotlinx.serialization DTO)", "anchors": ["android-app/app/build.gradle.kts"]},
     {"text": "Resume видео пишется POST, не PUT (сервер отвечает 405 на PUT)", "anchors": ["android-app/app/src/main/java/media/madok/app/data/Repository.kt"]},
     {"text": "Эквалайзер — три независимые реализации с общим контрактом «10 полос 31…16000 Гц»; правка кривых/пресетов затрагивает две-три сразу", "anchors": ["web/src/audio/engine.ts", "android-app/app/src/main/java/media/madok/app/playback/EqManager.kt", "internal/catalog/autoeq.go"]},
-    {"text": "internal/sessions и internal/users — пустые каталоги, весь код в internal/auth", "anchors": ["internal/auth"]},
+    {"text": "Каталогов internal/sessions и internal/users (из схемы в CONTEXT.md) в репозитории нет — сессии, пользователи, инвайты и настройки целиком в internal/auth", "anchors": ["internal/auth"]},
     {"text": "NVENC существует в контейнере app только при поднятии с оверлеем compose.gpu.yml (CDI-инжект); без него оффлайн-конвертация уходит в CPU-фолбэк", "anchors": ["containers/compose.gpu.yml", "internal/convert/offline.go:301"]},
     {"text": "Корневой файл server — скомпилированный ELF-бинарь (gitignore), НЕ пакет; пакета server/ в репозитории нет", "anchors": [".gitignore"]}
   ]

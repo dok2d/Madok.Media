@@ -52,7 +52,7 @@ func (s *Store) duplicateSummary(ctx context.Context) (dupSummary, error) {
 			       (array_agg(size ORDER BY size DESC NULLS LAST, bitrate DESC NULLS LAST, created_at, id))[1] AS keeper_size
 			FROM tracks
 			WHERE deleted_at IS NULL AND hash_head IS NOT NULL
-			GROUP BY hash_head HAVING count(*) > 1
+			GROUP BY hash_head, size HAVING count(*) > 1
 		) g`).Scan(&sum.Groups, &sum.ExtraTracks, &sum.ExtraBytes)
 	return sum, err
 }
@@ -61,15 +61,15 @@ func (s *Store) duplicateSummary(ctx context.Context) (dupSummary, error) {
 func (s *Store) listDuplicateGroups(ctx context.Context, limit, offset int) ([]DupGroup, error) {
 	rows, err := s.pool.Query(ctx, `
 		WITH page AS (
-			SELECT hash_head FROM tracks
+			SELECT hash_head, size FROM tracks
 			WHERE deleted_at IS NULL AND hash_head IS NOT NULL
-			GROUP BY hash_head HAVING count(*) > 1
-			ORDER BY count(*) DESC, hash_head
+			GROUP BY hash_head, size HAVING count(*) > 1
+			ORDER BY count(*) DESC, hash_head, size
 			LIMIT $1 OFFSET $2
 		)
 		SELECT encode(t.hash_head, 'hex'), t.id, t.path, t.title, ar.name, t.bitrate, t.size, t.created_at
 		FROM tracks t
-		JOIN page p ON p.hash_head = t.hash_head
+		JOIN page p ON p.hash_head = t.hash_head AND p.size = t.size
 		LEFT JOIN artists ar ON ar.id = t.artist_id
 		WHERE t.deleted_at IS NULL
 		ORDER BY t.hash_head, t.size DESC NULLS LAST, t.bitrate DESC NULLS LAST, t.created_at, t.id`, limit, offset)
@@ -180,7 +180,7 @@ func (s *Store) CleanupDuplicates(ctx context.Context, hashes []string) (cleaned
 			FROM tracks
 			WHERE deleted_at IS NULL AND hash_head IS NOT NULL
 			  AND ($1::text[] IS NULL OR encode(hash_head, 'hex') = ANY($1))
-			WINDOW w AS (PARTITION BY hash_head ORDER BY size DESC NULLS LAST, bitrate DESC NULLS LAST, created_at, id)
+			WINDOW w AS (PARTITION BY hash_head, size ORDER BY bitrate DESC NULLS LAST, created_at, id)
 		) x WHERE rn > 1`, hs); err != nil {
 		return 0, 0, nil, err
 	}

@@ -8,6 +8,16 @@ import (
 	"testing"
 )
 
+// Апостроф внутри одиночных кавычек ffmpeg не экранирует: «Ocean's Eleven»
+// раньше превращался в «Ocean\s Eleven» и вшивание субтитров падало.
+func TestEscapeFilterPath(t *testing.T) {
+	got := escapeFilterPath(`/m/Ocean's 11: [a],b\c.mkv`)
+	want := `/m/Ocean'\\\''s 11\: \[a\]\,b\\c.mkv`
+	if got != want {
+		t.Fatalf("escapeFilterPath = %s, want %s", got, want)
+	}
+}
+
 // makeSource собирает MKV «как из торрента»: h264-видео, дорожка ac3 (rus,
 // непроигрываемая браузером) + aac (eng), текстовые субтитры.
 func makeSource(t *testing.T, dir string) string {

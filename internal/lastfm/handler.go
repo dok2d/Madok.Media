@@ -45,7 +45,10 @@ func (s *Service) handleAuthURL(w http.ResponseWriter, r *http.Request) {
 	if r.Header.Get("X-Forwarded-Proto") == "http" || r.TLS == nil && r.Header.Get("X-Forwarded-Proto") == "" {
 		scheme = "http"
 	}
-	callback := scheme + "://" + r.Host + "/"
+	// Last.fm appends &token=… to the callback, keeping its own query: the
+	// state rides along and is verified when the SPA posts the token back.
+	state := s.newAuthState(uid(r))
+	callback := scheme + "://" + r.Host + "/?lfm_state=" + state
 	writeJSON(w, http.StatusOK, map[string]string{"url": s.client.AuthURL(callback)})
 }
 
@@ -56,9 +59,14 @@ func (s *Service) handleSession(w http.ResponseWriter, r *http.Request) {
 	}
 	var req struct {
 		Token string `json:"token"`
+		State string `json:"state"`
 	}
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil || req.Token == "" {
 		writeErr(w, http.StatusBadRequest, "invalid_request", "token required")
+		return
+	}
+	if !s.consumeAuthState(uid(r), req.State) {
+		writeErr(w, http.StatusForbidden, "state_mismatch", "Last.fm authorization was not started from this account; retry the connect button")
 		return
 	}
 	sk, err := s.client.GetSession(r.Context(), req.Token)

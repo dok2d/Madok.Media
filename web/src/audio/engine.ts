@@ -51,6 +51,7 @@ class AudioEngine {
   private prefetchedId = ''; // id трека на idle-деке: индекс мог остаться тем же
   // после мутации очереди (playNext/move/remove) — тогда играл бы СТАРЫЙ трек
   private prefetchedAt = 0; // ms timestamp the idle deck's src was (re)loaded
+  private prefetchPending = ''; // track id whose play-url is being resolved for the idle deck
   private waveFetching = false; // wave next-pick request in flight (tail prefetch)
   private crossfading = false;
   // plain-режим: Web Audio недоступен/сломан (ТВ-браузеры) — деградация:
@@ -114,9 +115,15 @@ class AudioEngine {
       if (s.queue.length > 0) putAudioResume(s.queue, s.activeIndex, s.position, true);
     };
     window.addEventListener('beforeunload', flush);
+    window.addEventListener('pagehide', flush); // mobile browsers skip beforeunload
     document.addEventListener('visibilitychange', () => {
       if (document.visibilityState === 'hidden') {
-        flush();
+        // Hidden ≠ closed: audio keeps playing in the background, so only the
+        // resume point is persisted. Completing the listening event here turned
+        // every tab switch / screen lock into a truncated event — which the taste
+        // profile reads as a «wave skip» — plus a second event for the same play.
+        const s = get(player);
+        if (!s.radio && s.queue.length > 0) putAudioResume(s.queue, s.activeIndex, s.position, true);
       } else if (crosstab.amOwner() && get(player).isPlaying && !get(player).radio) {
         // Came back to the foreground (TV wake / tab focus): the context may have
         // been suspended and the element paused — bring both back. flush() closed
@@ -222,16 +229,20 @@ class AudioEngine {
     return true;
   }
 
-  // Transport must not be runnable via the command channel — defense in depth
-  // against any stray/echoed message re-starting audio on a second tab.
-  private static remoteDeny = new Set([
-    'play', 'pause', 'togglePlay', 'seek', 'seekBy', 'next', 'previous',
-    'playQueue', 'playWave', 'playRadio', 'setActiveIndex', 'playHere',
+  // Only the data commands that forwardIfRemote actually sends may run on the
+  // owner tab — an allowlist, not a denylist: every other method (transport,
+  // loaders, restoreSession, …) stays unreachable through the channel, so a
+  // stray/echoed message can never start audio on a second tab.
+  private static remoteAllow = new Set([
+    'appendToQueue', 'changeVolume', 'clearQueue', 'cycleRepeat', 'dislike', 'like',
+    'moveInQueue', 'playNextInQueue', 'removeAt', 'setAutoPlaySimilar',
+    'setCrossfadeSeconds', 'setEq', 'setEqBand', 'setPlaybackMode', 'setRepeat',
+    'setReplayGainMode', 'setVolume', 'stopWave', 'toggleMute', 'toggleShuffle',
   ]);
 
   // applyCommand runs a forwarded data command on the owning tab.
   applyCommand(cmd: string, args: unknown[]): void {
-    if (AudioEngine.remoteDeny.has(cmd)) return;
+    if (!AudioEngine.remoteAllow.has(cmd)) return;
     const fn = (this as unknown as Record<string, (...a: unknown[]) => unknown>)[cmd];
     if (typeof fn === 'function') void fn.apply(this, args);
   }
@@ -1385,18 +1396,34 @@ class AudioEngine {
     // Ре-резолв не только при смене ИНДЕКСА, но и когда по тому же индексу
     // теперь ДРУГОЙ трек (очередь мутировала) или токен протух.
     if (upcoming !== this.prefetched || upcomingId !== this.prefetchedId || stale) {
-      this.prefetched = upcoming;
-      this.prefetchedId = upcomingId;
-      this.prefetchedAt = Date.now();
-      void this.resolveURL(upcomingId).then((url) => {
-        // Пока резолвили — очередь могла снова измениться: кладём на деку,
-        // только если этот трек всё ещё следующий.
-        const now = get(player);
-        if (now.queue[this.upcomingIndex(now)]?.id !== upcomingId) return;
-        const idle = this.idleDeck();
-        idle.el.src = url;
-        idle.el.load();
-      });
+      if (this.prefetchPending === upcomingId) return; // resolve already in flight
+      // Bookkeeping is committed only once the URL resolved AND the idle deck
+      // really holds this track. Committing first left prefetched/prefetchedId
+      // pointing at a deck that still had the previous track when the resolve
+      // failed or was slow — onEnded then swapped to the wrong audio.
+      this.prefetched = -1;
+      this.prefetchedId = '';
+      this.prefetchPending = upcomingId;
+      this.resolveURL(upcomingId)
+        .then((url) => {
+          if (this.prefetchPending !== upcomingId) return;
+          this.prefetchPending = '';
+          // Пока резолвили — очередь могла снова измениться: кладём на деку,
+          // только если этот трек всё ещё следующий.
+          const now = get(player);
+          const idx = this.upcomingIndex(now);
+          if (now.queue[idx]?.id !== upcomingId) return;
+          const idle = this.idleDeck();
+          idle.el.src = url;
+          idle.el.load();
+          this.prefetched = idx;
+          this.prefetchedId = upcomingId;
+          this.prefetchedAt = Date.now();
+        })
+        .catch(() => {
+          if (this.prefetchPending === upcomingId) this.prefetchPending = '';
+          // onEnded falls back to a plain load of the next track.
+        });
       return;
     }
 

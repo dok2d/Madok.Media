@@ -126,7 +126,10 @@ func tagFor(route string) string {
 
 func isPublic(route string) bool {
 	switch {
-	case strings.HasPrefix(route, "/api/v1/auth/"),
+	// Only login/register are public under /auth; logout and /auth/me need a
+	// session like everything else.
+	case route == "/api/v1/auth/login",
+		route == "/api/v1/auth/register",
 		route == "/api/v1/openapi.json",
 		route == "/api/v1/docs",
 		strings.HasPrefix(route, "/api/v1/swagger/"),

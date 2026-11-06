@@ -24,7 +24,12 @@ type Watcher struct {
 
 	mu     sync.Mutex
 	timers map[string]*time.Timer
+	// sem bounds concurrent per-file indexing (one ffprobe each): a bulk copy
+	// fires one debounce timer per file and used to spawn them all at once.
+	sem chan struct{}
 }
+
+const watcherConcurrency = 4
 
 // StartWatcher initialises inotify watches on the media roots and processes
 // events in the background until ctx is cancelled or the engine stops.
@@ -45,6 +50,7 @@ func (e *Engine) StartWatcher(ctx context.Context) error {
 		log:      e.log,
 		debounce: debounce,
 		timers:   make(map[string]*time.Timer),
+		sem:      make(chan struct{}, watcherConcurrency),
 	}
 
 	for _, root := range []string{e.cfg.AudioRoot, e.cfg.VideoRoot} {
@@ -130,6 +136,12 @@ func (w *Watcher) schedule(ctx context.Context, path string) {
 		w.mu.Lock()
 		delete(w.timers, path)
 		w.mu.Unlock()
+		select {
+		case w.sem <- struct{}{}:
+			defer func() { <-w.sem }()
+		case <-ctx.Done():
+			return
+		}
 		if err := w.engine.ScanPath(ctx, path); err != nil {
 			w.log.Warn("inotify process failed", "path", path, "error", err)
 		}

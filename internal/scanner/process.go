@@ -41,7 +41,10 @@ func (e *Engine) processAudio(ctx context.Context, fi *FileInfo, incremental boo
 	case err == pgx.ErrNoRows:
 		// New file — hash it (rename detection + storage).
 		fi.HashHead = computeHashHead(fi.Path)
-		if id, table, ok := e.detectRename(ctx, fi.HashHead); ok {
+		// Only a TRACK row may be a renamed copy of an audio file; the hash covers
+		// just the first MiB, so a video row with the same head must not be
+		// re-pointed at an audio file (the video path checks its table likewise).
+		if id, table, ok := e.detectRename(ctx, fi.HashHead); ok && table == "tracks" {
 			fi.Action = ActionRenamed
 			return e.handleRename(ctx, table, id, fi)
 		}

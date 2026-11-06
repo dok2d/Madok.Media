@@ -2,7 +2,10 @@ package lastfm
 
 import (
 	"context"
+	"crypto/rand"
+	"encoding/hex"
 	"log/slog"
+	"sync"
 	"time"
 
 	"github.com/jackc/pgx/v5/pgxpool"
@@ -10,15 +13,59 @@ import (
 
 const maxRetries = 20
 
+// authStateTTL bounds how long an issued web-auth state stays valid.
+const authStateTTL = 15 * time.Minute
+
+type authState struct {
+	nonce   string
+	expires time.Time
+}
+
 type Service struct {
 	pool   *pgxpool.Pool
 	log    *slog.Logger
 	client *Client
 	secret string
+
+	// Pending web-auth flows: user id → state issued with the auth URL. The
+	// callback must present the same state, so a token pushed into someone
+	// else's browser (a crafted ?token= link) cannot bind a foreign Last.fm
+	// account to their profile.
+	authMu     sync.Mutex
+	authStates map[string]authState
 }
 
 func NewService(pool *pgxpool.Pool, log *slog.Logger, client *Client, secret string) *Service {
-	return &Service{pool: pool, log: log, client: client, secret: secret}
+	return &Service{pool: pool, log: log, client: client, secret: secret, authStates: map[string]authState{}}
+}
+
+// newAuthState issues a fresh state for the user's web-auth flow.
+func (s *Service) newAuthState(uid string) string {
+	b := make([]byte, 16)
+	_, _ = rand.Read(b)
+	st := hex.EncodeToString(b)
+	s.authMu.Lock()
+	defer s.authMu.Unlock()
+	for u, a := range s.authStates {
+		if time.Now().After(a.expires) {
+			delete(s.authStates, u)
+		}
+	}
+	s.authStates[uid] = authState{nonce: st, expires: time.Now().Add(authStateTTL)}
+	return st
+}
+
+// consumeAuthState checks the callback's state against the one issued for the
+// user and invalidates it (single use).
+func (s *Service) consumeAuthState(uid, state string) bool {
+	s.authMu.Lock()
+	defer s.authMu.Unlock()
+	a, ok := s.authStates[uid]
+	if !ok || state == "" || a.nonce != state || time.Now().After(a.expires) {
+		return false
+	}
+	delete(s.authStates, uid)
+	return true
 }
 
 func (s *Service) Enabled() bool { return s.client.Enabled() }

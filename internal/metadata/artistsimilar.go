@@ -31,7 +31,12 @@ type ArtistSimilar struct {
 
 	mu       sync.Mutex
 	inFlight map[string]bool // artist id → fetch running
+	// sem caps fetches running at once across ALL artists: single-flight per
+	// artist alone let a page-flipping user fan out one Deezer pair per artist.
+	sem chan struct{}
 }
+
+const similarFetchConcurrency = 2
 
 func NewArtistSimilar(pool *pgxpool.Pool, log *slog.Logger) *ArtistSimilar {
 	return &ArtistSimilar{
@@ -39,6 +44,7 @@ func NewArtistSimilar(pool *pgxpool.Pool, log *slog.Logger) *ArtistSimilar {
 		log:      log,
 		client:   &http.Client{Timeout: 10 * time.Second},
 		inFlight: map[string]bool{},
+		sem:      make(chan struct{}, similarFetchConcurrency),
 	}
 }
 
@@ -59,6 +65,12 @@ func (a *ArtistSimilar) FetchAsync(artistID, name string) {
 			delete(a.inFlight, artistID)
 			a.mu.Unlock()
 		}()
+		select {
+		case a.sem <- struct{}{}:
+			defer func() { <-a.sem }()
+		default:
+			return // enough fetches in flight — this artist retries on its next page view
+		}
 		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 		defer cancel()
 		if err := a.fetchOne(ctx, artistID, name); err != nil {

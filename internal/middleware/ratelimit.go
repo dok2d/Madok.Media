@@ -118,7 +118,11 @@ func (rl *RateLimiter) AllowAPIRequest(ip string) bool {
 	}
 	tb.last = now
 
-	return tb.tokens >= 1
+	if tb.tokens < 1 {
+		return false
+	}
+	tb.tokens-- // the request consumes a token — without this the limit never triggered
+	return true
 }
 
 // sweepLocked drops buckets idle long enough to be fully refilled — otherwise

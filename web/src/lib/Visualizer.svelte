@@ -270,7 +270,8 @@
       } else if (e.key === 'ArrowUp' || e.key === 'ArrowDown') {
         // Вертикальные стрелки на экране визуализатора — громкость.
         swallow();
-        engine.changeVolume(e.key === 'ArrowUp' ? 0.05 : -0.05);
+        // Громкость в сторе — шкала 0..120, не 0..1: шаг 5 ед. (как ±5 % в плеере).
+        engine.changeVolume(e.key === 'ArrowUp' ? 5 : -5);
       }
     };
     window.addEventListener('keydown', onKey, true);

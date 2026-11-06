@@ -5,6 +5,21 @@ import (
 	"time"
 )
 
+// A bare id in a stream URL is accepted only as a UUID: it reaches SQL and (for
+// HLS) a filesystem path under HLS_DIR.
+func TestMediaIDRe(t *testing.T) {
+	for _, ok := range []string{"11111111-1111-1111-1111-111111111111", "ABCDEF01-2345-6789-abcd-ef0123456789"} {
+		if !mediaIDRe.MatchString(ok) {
+			t.Errorf("%q must be accepted", ok)
+		}
+	}
+	for _, bad := range []string{"", ".", "..", "x", "11111111-1111-1111-1111-11111111111", "../../backups", "a-1-vod"} {
+		if mediaIDRe.MatchString(bad) {
+			t.Errorf("%q must be rejected", bad)
+		}
+	}
+}
+
 func TestTokenIDRecoversExpired(t *testing.T) {
 	const secret, kind, id = "s3cr3t", "video", "11111111-1111-1111-1111-111111111111"
 	// An EXPIRED token must fail verifyToken but still yield its id via tokenID

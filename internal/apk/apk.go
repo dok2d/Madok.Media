@@ -177,6 +177,9 @@ func parseStringPool(c []byte) []string {
 			}
 			out[i] = string(c[q : q+bl])
 		} else {
+			if p+2 > len(c) {
+				continue // length word past the end of the pool
+			}
 			l := u16(p)
 			q := p + 2
 			if l&0x8000 != 0 { // длинная строка: 32-битная длина

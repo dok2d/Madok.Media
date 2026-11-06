@@ -87,6 +87,9 @@ func (s *Store) offlineInit() {
 	s.ojOnce.Do(func() {
 		s.ojobs = map[string]*offlineJob{}
 		s.ojCh = make(chan string, 64)
+		// Задания живут в памяти, а каталог — том (переживает пересоздание
+		// контейнера): файлы прошлого запуска никому не принадлежат — убираем.
+		_ = os.RemoveAll(offlineDir())
 		_ = os.MkdirAll(offlineDir(), 0o755)
 		go s.offlineWorker()
 		go s.offlineJanitor()

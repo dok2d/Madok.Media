@@ -68,7 +68,11 @@ echo "==> Образ app: $(podman images --format '{{.Repository}}:{{.Tag}} (с
 echo "==> Пересоздание контейнера app…"
 podman stop -t 15 madok-media_app_1 >/dev/null 2>&1 || true
 podman rm madok-media_app_1 >/dev/null 2>&1 || true
-podman-compose $COMPOSE up -d app
+# podman-compose печатает полную команду `podman run` со ВСЕМИ значениями -e,
+# то есть с паролем БД, секретом сессий и паролем bootstrap-админа — и они
+# оседали в терминале и в логах редеплоя. Маскируем значения секретных ключей.
+podman-compose $COMPOSE up -d app 2>&1 | sed -E \
+  's/(-e [A-Za-z_]*(SECRET|PASS|PASSWORD|KEY|TOKEN)[A-Za-z_]*=)[^ ]+/\1***/g; s#(postgres://[^:/]+:)[^@]+@#\1***@#g'
 
 echo "==> Готово. db / proxy / backup не перезапускались."
 echo "    Статус:  podman ps --format '{{.Names}}\t{{.Status}}'"

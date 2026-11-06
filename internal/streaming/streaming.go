@@ -10,6 +10,8 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"regexp"
+	"strings"
 	"time"
 
 	"github.com/dok/madok-media/internal/download"
@@ -85,8 +87,13 @@ func (s *Store) Routes(r chi.Router) {
 
 // ── Authorization helpers ──────────────────────────────────────────
 
+// mediaIDRe is the only shape a media id may have (UUID): the value reaches SQL
+// and, for HLS, a filesystem path under HLS_DIR, so nothing else is accepted —
+// neither as a bare id nor inside a play-url request.
+var mediaIDRe = regexp.MustCompile(`^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$`)
+
 // resolveID returns the media id from a path param that is either a signed
-// token (preferred) or a raw id accompanied by a valid session.
+// token (preferred) or a raw UUID accompanied by a valid session.
 func (s *Store) resolveID(r *http.Request, kind, param string) (string, bool) {
 	tok := chi.URLParam(r, param)
 	if id, ok := verifyToken(s.secret, kind, tok); ok {
@@ -94,11 +101,14 @@ func (s *Store) resolveID(r *http.Request, kind, param string) (string, bool) {
 	}
 	if _, ok := s.auth.Authenticate(r); ok {
 		// Token may be expired but the live session authorizes the request, so
-		// recover the real id from it; otherwise treat the param as a bare id.
+		// recover the real id from it; otherwise accept the param as a bare id
+		// only when it is a UUID.
 		if id, ok := tokenID(s.secret, kind, tok); ok {
 			return id, true
 		}
-		return tok, true
+		if mediaIDRe.MatchString(tok) {
+			return strings.ToLower(tok), true
+		}
 	}
 	return "", false
 }
@@ -130,6 +140,10 @@ func (s *Store) audioPlayURL(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	id := chi.URLParam(r, "id")
+	if !mediaIDRe.MatchString(id) {
+		writeErr(w, http.StatusNotFound, "not_found", "track not found")
+		return
+	}
 	exp := time.Now().Add(s.tokenTTL)
 	tok := signToken(s.secret, "audio", id, exp)
 	// mime файла — клиенту для DLNA-метаданных (обязан совпасть с Content-Type).
@@ -153,6 +167,10 @@ func (s *Store) videoPlayURL(w http.ResponseWriter, r *http.Request) {
 	}
 	mtype := chi.URLParam(r, "media_type")
 	id := chi.URLParam(r, "id")
+	if !mediaIDRe.MatchString(id) {
+		writeErr(w, http.StatusNotFound, "not_found", "video not found")
+		return
+	}
 	exp := time.Now().Add(s.tokenTTL)
 	tok := signToken(s.secret, "video", id, exp)
 	// Build the scrubbing sprite in the background, in parallel with playback, so

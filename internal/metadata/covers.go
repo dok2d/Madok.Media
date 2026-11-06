@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"crypto/sha1"
 	"fmt"
+	"image"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -56,7 +57,31 @@ func (c *CoverStore) legacyPath(id string, size int) string {
 // Generate decodes src and writes aspect-preserving JPEGs bounded by every
 // CoverSize (no upscaling): squares stay square, posters stay 2:3, frames 16:9
 // — the UI's object-fit does the framing without a baked-in crop.
+// Decoders allocate the whole frame from the header before reading a single
+// pixel, so a tiny file declaring huge dimensions is a memory bomb; the header
+// is checked first and anything beyond a sane poster/backdrop is rejected.
+const (
+	maxCoverSide   = 16384
+	maxCoverPixels = 50_000_000
+)
+
+// checkImageSize validates the declared dimensions of an encoded image.
+func checkImageSize(src []byte) error {
+	cfg, _, err := image.DecodeConfig(bytes.NewReader(src))
+	if err != nil {
+		return fmt.Errorf("decode cover image: %w", err)
+	}
+	if cfg.Width <= 0 || cfg.Height <= 0 || cfg.Width > maxCoverSide || cfg.Height > maxCoverSide ||
+		cfg.Width*cfg.Height > maxCoverPixels {
+		return fmt.Errorf("cover image too large: %dx%d", cfg.Width, cfg.Height)
+	}
+	return nil
+}
+
 func (c *CoverStore) Generate(id string, src []byte) error {
+	if err := checkImageSize(src); err != nil {
+		return err
+	}
 	img, err := imaging.Decode(bytes.NewReader(src), imaging.AutoOrientation(true))
 	if err != nil {
 		return fmt.Errorf("decode cover image: %w", err)

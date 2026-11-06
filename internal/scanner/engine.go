@@ -767,6 +767,9 @@ func walkWithEmptyFilter(rootPath string, log *slog.Logger) ([]*FileInfo, error)
 			if err != nil {
 				continue // file vanished between readdir and stat
 			}
+			if !info.Mode().IsRegular() {
+				continue // FIFO/socket/device: os.Open on a pipe blocks the worker forever
+			}
 			files = append(files, &FileInfo{
 				Path:  full,
 				Size:  info.Size(),

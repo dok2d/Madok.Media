@@ -3,6 +3,7 @@ package scanner
 import (
 	"context"
 	"fmt"
+	"os"
 	"path/filepath"
 )
 
@@ -36,6 +37,12 @@ func (e *Engine) ReassignPath(ctx context.Context, dir string) error {
 		if sec == nil || sec.domain != "video" {
 			// No longer in a video section → hide it.
 			_, _ = e.pool.Exec(ctx, `UPDATE video_item SET deleted_at = now(), updated_at = now() WHERE id = $1`, v.id)
+			continue
+		}
+		// The query includes soft-deleted rows so an item hidden by a previous
+		// section change can come back — but never one whose FILE is gone: that
+		// row was hidden by the scanner and would reappear as a dead entry.
+		if _, serr := os.Stat(filepath.FromSlash(v.path)); serr != nil {
 			continue
 		}
 		pv := ParseVideo(sec.parser, v.path, sec.path)

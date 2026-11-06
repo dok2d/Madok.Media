@@ -131,7 +131,7 @@ func (h *httpClient) getJSON(ctx context.Context, url string, headers map[string
 		if err != nil {
 			lastErr = err
 		} else {
-			body, _ := io.ReadAll(resp.Body)
+			body, _ := io.ReadAll(io.LimitReader(resp.Body, 8<<20)) // JSON APIs; never slurp an unbounded body
 			resp.Body.Close()
 			switch {
 			case resp.StatusCode == http.StatusOK:

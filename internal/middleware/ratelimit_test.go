@@ -102,3 +102,22 @@ func TestRemoveFailedLogin(t *testing.T) {
 		t.Error("Should not be locked on first attempt after reset")
 	}
 }
+
+// The global API limit must actually consume tokens: the old implementation
+// refilled the bucket and compared, but never decremented, so no request was
+// ever refused.
+func TestAllowAPIRequestConsumesTokens(t *testing.T) {
+	rl := NewRateLimiter(testLogger, 5, 3, 4, 3, time.Minute*15) // 4 API requests per minute
+	for i := 0; i < 4; i++ {
+		if !rl.AllowAPIRequest("10.0.0.1") {
+			t.Fatalf("request %d should be allowed", i+1)
+		}
+	}
+	if rl.AllowAPIRequest("10.0.0.1") {
+		t.Fatal("5th request within the window should be rate limited")
+	}
+	// Another IP has its own bucket.
+	if !rl.AllowAPIRequest("10.0.0.2") {
+		t.Fatal("other IP should not be affected")
+	}
+}
