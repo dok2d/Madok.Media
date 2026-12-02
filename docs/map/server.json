@@ -79,7 +79,8 @@
     {"text": "internal/db читает свои env-переменные пула напрямую, мимо config.Config", "anchors": ["internal/db/db.go:159-168"]},
     {"text": "SESSION_COOKIE_SECRET используется и для HMAC стриминг-токенов, и для шифрования Last.fm-токенов", "anchors": ["internal/config/config.go", "internal/streaming/token.go", "internal/lastfm/crypto.go"]},
     {"text": "Все ~213 маршрутов монтируются на один корневой chi-роутер полными путями (без Mount/Route)", "anchors": ["cmd/server/main.go:115-301"]},
-    {"text": "Скоринг волны — чистые функции Go (scoreMood/scoreSeeded/buildTaste) с юнит-тестами; SQL только отдаёт пулы кандидатов. Копии одной записи (embIndex dup-группы) — одна сущность для similar/exclude/skip", "anchors": ["internal/catalog/wave.go:343", "internal/catalog/similarity.go:190", "internal/catalog/wave_test.go"]}
+    {"text": "Скоринг волны — чистые функции Go (scoreMood/scoreSeeded/buildTaste) с юнит-тестами; SQL только отдаёт пулы кандидатов. Копии одной записи (embIndex dup-группы) — одна сущность для similar/exclude/skip", "anchors": ["internal/catalog/wave.go:343", "internal/catalog/similarity.go:190", "internal/catalog/wave_test.go"]},
+    {"text": "Автоматический скан отключён намеренно: engine.runLoop без стартового прохода и тикера, SCAN_INTERVAL читается конфигом, но не применяется; индексация — только по команде админа или через inotify; лог «media scanner started» и .env плановый скан не обещают", "anchors": ["internal/scanner/engine.go:244", "cmd/server/main.go:560-561"]}
   ],
   "routes": [
     {"group": "health+metrics", "prefixes": ["/healthz", "/readyz", "/startup", "/metrics"], "count": 4, "anchor": "cmd/server/main.go:143-146", "access": "mixed"},
@@ -134,7 +135,7 @@
   ],
   "flows": [
     {"id": "scan", "title": "Сканирование медиа", "steps": [
-      {"text": "Старт: scanner.Engine — периодически по SCAN_INTERVAL, опционально inotify StartWatcher; ручной запуск через очередь jobs (kinds scan/refresh_meta)", "anchor": "cmd/server/main.go:518-551"},
+      {"text": "Старт: автоматический скан отключён (runLoop без стартового прохода и тикера); индексация — командой админа (очередь jobs: scan/refresh_meta) или inotify StartWatcher", "anchor": "cmd/server/main.go:518-551"},
       {"text": "Обход корней: engine.runScan → на каждый файл processFile", "anchor": "internal/scanner/engine.go:527"},
       {"text": "Извлечение: ExtractAudioTags (:170) / ExtractVideoInfo (:357) — ffprobe/теги", "anchor": "internal/scanner/metadata.go:170"},
       {"text": "Запись: insertNewTrack/updateTrack или indexVideoItem + апсерт artists/albums/genres, track_artists", "anchor": "internal/scanner/videoindex.go:99"},

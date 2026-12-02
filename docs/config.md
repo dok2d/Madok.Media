@@ -14,9 +14,9 @@
 | `SHUTDOWN_TIMEOUT` | `30s` | Таймаут graceful-shutdown (Go duration). |
 | `MEDIA_AUDIO_ROOT` | `/opt/media/audio` | Корневая директория аудио-библиотеки внутри контейнера. |
 | `MEDIA_VIDEO_ROOT` | `/opt/media/video` | Корневая директория видео-библиотеки внутри контейнера. |
-| `SCAN_INTERVAL` | `1h` | Интервал периодического сканирования медиа-директорий. Формат: Go duration (`30m`, `1h`, `6h`). |
+| `SCAN_INTERVAL` | `1h` | Считывается, но не применяется: автоматический периодический скан отключён намеренно (`internal/scanner/engine.go`, `runLoop`) — скан запускается вручную из админки или задачей очереди. |
 | `SCAN_WORKERS` | `runtime.NumCPU()` | Число воркеров параллельной обработки файлов при сканировании. |
-| `INOTIFY_ENABLED` | `false` | `true` — включить inotify-наблюдение за медиа-корнями для near-real-time обновлений (работает только на локальных ФС; для сетевых ФС бесполезно, остаётся периодический скан). |
+| `INOTIFY_ENABLED` | `false` | `true` — включить inotify-наблюдение за медиа-корнями для near-real-time обновлений (работает только на локальных ФС; для сетевых ФС бесполезно; остаётся ручной скан из админки). |
 | `METADATA_ENABLED` | `false` (бинарь) / `true` (compose.yml) | `true` — включить фоновый BPM-анализ и обогащение из внешних API (этап 04). |
 | `METADATA_INTERVAL` | `6h` | Интервал фонового цикла метаданных (Go duration). |
 | `AUBIOTRACK_BIN` | `aubiotrack` (бинарь и compose.yml; в образе — из `aubio-tools`) | Бинарь aubio beat tracker для BPM. Нужен также `ffmpeg`; если любой из них не найден — BPM тихо пропускается. |

@@ -107,7 +107,7 @@
     {"from": "src/routes/Queue.svelte", "to": "stores/player, audio/engine, audio/crosstab (без API)", "kind": "uses"},
     {"from": "src/routes/Search.svelte", "to": "/search; audio/engine, lib/medianode", "kind": "uses"},
     {"from": "src/routes/Profile.svelte", "to": "/users/me/avatar, /users/me/lastfm/*, /users/me/settings; stores auth/theme/scrub/device/player", "kind": "uses"},
-    {"from": "src/routes/ItemDetail.svelte", "to": "/items/:id, /admin/*; video/VideoPlayer (внутри api/history, stores/hotkeys, пауза музыки через audio/engine)", "kind": "uses"},
+    {"from": "src/routes/ItemDetail.svelte", "to": "/items/:id, /admin/*; video/VideoPlayer (внутри api/history, stores/hotkeys; громкость и mute через audio/engine)", "kind": "uses"},
     {"from": "src/routes/PlaylistDetail.svelte", "to": "/playlists/:id + download/freeze/like/share; audio/engine", "kind": "uses"},
     {"from": "src/routes/AdminScanner.svelte", "to": "/admin/scan/*, /admin/jobs*, /admin/failed-files*, статусы bpm/artist-images", "kind": "uses"},
     {"from": "src/App.svelte", "to": "stores/auth bootstrap, theme, hotkeys, device; audio/engine attach/initCrosstab/restoreSession", "kind": "uses"}

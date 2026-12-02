@@ -11,7 +11,7 @@ Self-hosted стриминговый сервис для аудио- и виде
 | Раздел | Статус | Примечание |
 |---|---|---|
 | §3 API-first | реализовано с отклонением | REST `/api/v1` — `cmd/server/main.go`; cookie + Bearer — `internal/auth/handler.go`; OpenAPI и Swagger — `internal/openapi/*`. Спека строится из живого дерева chi, не через swaggo. |
-| §4 Структура медиа и сканер | реализовано с отклонением | Скан, инкремент по mtime, `.empty`, rename по `hash_head`, failed-files, inotify — `internal/scanner/*`. Resume не продолжает: `scan_state` пишется, но `loadResumedState` не вызывается. Парсер шире `Series/sNN/EE.ext`. |
+| §4 Структура медиа и сканер | реализовано с отклонением | Скан, инкремент по mtime, `.empty`, rename по `hash_head`, failed-files, inotify — `internal/scanner/*`. Resume не продолжает: `scan_state` пишется, но `loadResumedState` не вызывается. Парсер шире `Series/sNN/EE.ext`. Периодический скан отключён (`engine.go` `runLoop`). |
 | §5 Метаданные | реализовано с отклонением | ffprobe/теги/главы — `internal/scanner/metadata.go`; обложки 128/512/1024 — `metadata/covers.go`; кэш API и backoff — `metadata/external`. BPM — aubiotrack, tag-write — mp3/flac, внешние источники — MB/TMDB (+Deezer/TVMaze). |
 | §6 Last.fm | реализовано | Правило 30 с / 50% / 4 мин — `internal/lastfm/client.go`; now playing и offline-очередь — `service.go`, миграция `000016`; токен AES-GCM — `crypto.go`. |
 | §7 Авторизация | реализовано | bcrypt cost 12 — `internal/auth/password.go`; сессии в БД, HttpOnly/Secure cookie, Bearer — `session.go`, `handler.go`; инвайты 48 ч и роли — `invite.go`; rate limit — `internal/middleware/ratelimit.go`. |
@@ -50,6 +50,7 @@ Self-hosted стриминговый сервис для аудио- и виде
 - YAML-конфигурация: `internal/config/config.go` читает только env.
 - `pg_basebackup`: только упомянут в `docs/{backup-restore,db-maintenance}.md` как возможное расширение, в коде отсутствует.
 - Продолжение прерванного скана с сохранённого места — см. выше.
+- **Периодическое сканирование по расписанию (§4.1):** отключено намеренно — `runLoop` не делает ни стартового прохода, ни тикера (`internal/scanner/engine.go:244`); индексация только по команде администратора или через inotify; `SCAN_INTERVAL` читается, но не применяется.
 - ETag/If-None-Match для статики SPA: только `Cache-Control` — `internal/webui/webui.go`.
 
 ### Сделано сверх SPEC
