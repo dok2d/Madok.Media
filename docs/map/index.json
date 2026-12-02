@@ -3,7 +3,7 @@
   "nodes": [
     {"path": "cmd/server", "role": "Composition root: весь роутер, воркеры, CLI bootstrap-admin", "anchors": ["cmd/server/main.go"]},
     {"path": "internal", "role": "20+ пакетов сервера — таблица и граф в server.json"},
-    {"path": "migrations", "role": "55 пар up/down, авто-применение при старте; источник истины по схеме БД"},
+    {"path": "migrations", "role": "56 пар up/down, авто-применение при старте; источник истины по схеме БД"},
     {"path": "web", "role": "Svelte 4 + Vite SPA; билд web/dist раздаёт Go-сервер — web.json"},
     {"path": "android-app", "role": "Kotlin/Compose клиент (телефон + Android TV, две Activity) — android.json"},
     {"path": "containers", "role": "Деплой: podman compose.yml (+compose.gpu.yml — GPU/NVENC через CDI), Containerfile, Caddy, redeploy.sh"},
@@ -16,7 +16,8 @@
     {"path": "Makefile", "role": "make build = web-билд + go build; make test; make test-integration; make map-check"},
     {"path": "madok.apk", "role": "Собранный APK, кладётся в корень вручную коммитом; сервер раздаёт через /app/madok-media.apk"},
     {"path": "1.md", "role": "Список жалоб на мобильный UX"},
-    {"path": "design-audit.md", "role": "Аудит дизайна (внедрён)"}
+    {"path": "design-audit.md", "role": "Аудит дизайна (внедрён)"},
+    {"path": "README.md", "role": "Продающее описание проекта: суть, возможности, быстрый старт, конфигурация, разработка — для выбирающих домашний медиасервер и контрибьюторов"}
   ],
   "tasks": [
     {"task": "Новый/изменённый API-endpoint", "see": ["docs/map/server.json", "cmd/server/main.go:115-301"]},

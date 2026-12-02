@@ -4,24 +4,27 @@
 
 ## Документация проекта
 
+- `README.md` — лицо проекта для людей: возможности, быстрый старт, ссылки на подробные документы.
 - `docs/map/*.json` — **карта проекта для агентов** (машинный формат, схема в `docs/map/README.md`): «задача → куда смотреть» и инварианты — `index.json`, домены — `server.json`/`web.json`/`android.json`. Читать ПЕРЕД поиском по коду; актуализация **обязательна** и проверяется валидатором `make map-check` (см. «Жёсткие правила → Актуализация карты проекта»).
-- `SPEC.md` — единственный источник истины по требованиям продукта. Если что-то не упомянуто в SPEC — спросить, не додумывать.
-- `TODO.md` — карта этапов, актуальный статус.
-- `prompts/NN-*.md` — детали конкретного этапа.
+- `docs/wave.md` — алгоритм «Моей волны»: профиль вкуса, пулы кандидатов, скоринг, доля исследования.
+- `SPEC.md` — исходные требования этапов 00–16 плюс раздел «0. Статус реализации (2026-12)». Если что-то не упомянуто в SPEC — спросить, не додумывать; сделанное сверх SPEC описано в `docs/map/` и `README.md`.
+- `TODO.md` — карта этапов и статус после них, включая скоуп v2.
+- `prompts/NN-*.md` — история этапов 00–16; новые задачи там не ведутся.
 
 ## Стек проекта (зафиксирован)
 
-- **Язык**: Go.
-- **БД**: PostgreSQL (фиксированная версия в Containerfile).
-- **Драйвер БД**: `pgx` / `pgxpool`.
-- **Миграции**: `golang-migrate` (либо `goose` — выбрать одно и придерживаться).
+- **Язык**: Go 1.23 (модуль `github.com/dok/madok-media`).
+- **БД**: PostgreSQL 16.4, debian-образ (не alpine): glibc-локаль `en_US.utf8`/UTF8 нужна для русского FTS; расширение `pg_trgm`; месячные партиции `listening_events` (`internal/db/partitions.go`).
+- **Драйвер БД**: `pgx` v5 / `pgxpool`.
+- **Миграции**: `golang-migrate` v4.18.1 (Makefile; авто-применение при старте), 56 пар up/down в `migrations/`.
 - **HTTP-роутер**: `github.com/go-chi/chi/v5` (зафиксировано на этапе 00).
 - **OpenAPI**: спека генерируется из живого дерева маршрутов chi при первом запросе к `/api/v1/openapi.json` (`internal/openapi/generate.go`) — структурная (пути/методы/параметры/auth), всегда актуальна. Swaggo не используется: аннотирование 150+ хендлеров признано нецелесообразным против авто-обхода роутера.
 - **Логгер**: `slog` из стандартной библиотеки Go 1.21+ (зафиксировано на этапе 00).
-- **Контейнеризация**: podman.
-- **Reverse proxy**: Caddy или nginx (выбрать).
-- **Frontend SPA**: Svelte (выбрано на этапе 00 как лёгкий фреймворк с минимальным рантаймом).
-- **CLI-зависимости в контейнере приложения**: ffmpeg, taglib, essentia (`essentia_streaming_extractor_music`).
+- **Контейнеризация**: podman + podman-compose (`containers/compose.yml`; оверлей `compose.gpu.yml` — проброс GPU для NVENC).
+- **Reverse proxy**: Caddy 2.8.4 (`containers/Caddyfile`): TLS (`tls internal`), security headers; CSP отправляет только приложение.
+- **Frontend SPA**: Svelte 4 + Vite 5 + TypeScript (`web/package.json`; hls.js, Butterchurn, svelte-spa-router).
+- **Зависимости в контейнере приложения**: ffmpeg/ffprobe, aubio-tools (`aubiotrack` — BPM), postgresql-client (pg_dump), mesa-vulkan-drivers (программный Vulkan для HDR→SDR); tag-write — на чистом Go, taglib не требуется. Опционально Essentia и MusiCNN-анализатор `tools/madok-ml-analyze` (build-arg `ANALYZERS=none|essentia|full`).
+- **Android-клиент**: Kotlin 2.0.20 + Jetpack Compose (BOM 2024.09.02) + Media3 1.4.1, minSdk 26 (`android-app/gradle/libs.versions.toml`, `android-app/app/build.gradle.kts`); отдельный git-репозиторий в каталоге `android-app/` (в `.gitignore` этого репо, без remote), карта — `docs/map/android.json`, собранный APK коммитится в корень как `madok.apk`.
 
 ## Жёсткие правила
 
@@ -30,10 +33,10 @@
 **ВСЕ версии всех зависимостей должны быть зафиксированы**:
 - Версия Go в `go.mod` (например, `go 1.22.3`).
 - Все Go-модули с точными версиями (без `latest`, без диапазонов).
-- Базовые образы контейнеров с конкретным тегом (например, `postgres:16.4-alpine`, а не `postgres:16-alpine` или `postgres:latest`).
+- Базовые образы контейнеров с конкретным тегом (например, `postgres:16.4`, а не `postgres:16` или `postgres:latest`).
 - Системные пакеты в Containerfile — через apt pinning или сборка из source с фиксированным коммитом.
 - npm-пакеты фронтенда — через `package-lock.json` (committed в репозиторий).
-- CLI-утилиты (ffmpeg, essentia, taglib) — фиксированная версия, документируется в Containerfile.
+- CLI-утилиты (ffmpeg, aubio, essentia) — фиксированная версия, документируется в Containerfile.
 
 ### Архитектурные принципы
 
@@ -59,6 +62,7 @@
 
 - Правка кода, меняющая структуру, **не считается завершённой**, пока карта не отражает изменение. Структурные изменения — это: новый/удалённый/переименованный пакет или ключевой файл; новый/изменённый API-маршрут; миграция БД (новая таблица/владелец); новый экран/маршрут web или Android; новое DTO или изменение провод-имён полей; изменение графа зависимостей, compose/деплоя или потоков (flows).
 - **Формат карты машинный и закрытый** (схема — `docs/map/README.md`): только типизированные записи (nodes/edges/flows/invariants/tasks/routes/tables/dtos/screens/stores) с обязательными якорями в код. Валидатор `make map-check` (входит в `make test`) отклоняет неизвестные поля, многострочный/сверхлимитный текст и якоря на несуществующие файлы/строки — прозе, симптомам и инструкциям в карте физически негде жить. Не влезает в схему → это не карта: правила → CONTEXT.md, «как сделать» и диагностика → `docs/*.md`, требования → SPEC.md.
+- **Карта ссылается на `android-app/`**: `mapcheck` резолвит путь/якорь сначала относительно `base` из json-файла (для `android.json` — `android-app/app/src/main/java/media/madok/app`), затем от корня репозитория; поэтому `make map-check` (а значит и `make test`) требует наличия каталога `android-app/` в корне репозитория (он в `.gitignore`, в свежем клоне отсутствует) — без него все узлы, якоря и задачи `docs/map/android.json` и `index.json` не проходят проверку.
 - Куда писать: в json того домена, которого касается правка; сквозные задачи и инварианты — в `index.json`.
 - Если правка вскрыла, что карта врёт (валидатор молчит, но факт устарел — например, сместился смысл роли или потока) — исправить сразу, даже если расхождение не связано с текущей задачей.
 - Чисто локальные правки (тело функции, фикс бага без смены сигнатур/маршрутов/схемы, стили) обновления карты не требуют.
@@ -107,35 +111,47 @@
 ```
 .
 ├── cmd/
-│   └── server/main.go             # точка входа
+│   └── server/                    # composition root: конфиг → БД → сторы → chi → воркеры → shutdown; CLI bootstrap-admin
 ├── internal/
-│   ├── auth/                      # авторизация
-│   ├── catalog/                   # каталог, поиск
-│   ├── config/                    # конфигурация
-│   ├── db/                        # подключение, миграции
-│   ├── lastfm/                    # скробблинг
-│   ├── metadata/                  # извлечение и обогащение тегов
-│   ├── playlists/                 # обычные и smart плейлисты
-│   ├── scanner/                   # сканер /opt/media
-│   ├── sessions/                  # межсессионное состояние
-│   ├── streaming/                 # аудио/видео стриминг
-│   ├── users/                     # управление пользователями
-│   └── ...
-├── migrations/                    # SQL-миграции
-├── web/                           # фронтенд SPA
-├── containers/
-│   ├── Containerfile              # приложение
-│   ├── compose.yml                # оркестрация
-│   └── Caddyfile                  # reverse proxy
-├── docs/
-│   ├── api.md                     # ссылка на /api/v1/openapi.json
-│   ├── config.md                  # все env vars
-│   └── deployment.md              # как развернуть
+│   ├── admin/                     # админ-дашборд, failed-files, бэкапы
+│   ├── apk/                       # versionCode/versionName из madok.apk
+│   ├── auth/                      # пользователи, сессии, инвайты, роли, настройки
+│   ├── catalog/                   # read-API музыки/видео, поиск, секции, волна, радио, AutoEq, админ-CRUD
+│   ├── config/                    # конфиг из env и его валидация
+│   ├── convert/                   # конвертер видео и оффлайн-конвертация для клиента
+│   ├── db/                        # pgxpool, авто-миграции, месячные партиции
+│   ├── download/                  # отдача медиа файлом или zip
+│   ├── handler/                   # health (/healthz, /readyz, /startup)
+│   ├── hdr/                       # HDR/Dolby Vision → SDR для превью
+│   ├── history/                   # история, resume-позиции, хук скробблинга
+│   ├── jobs/                      # in-process очередь обслуживающих задач
+│   ├── lastfm/                    # Last.fm: авторизация, scrobble, ретраи
+│   ├── logging/                   # slog и request-логи
+│   ├── metadata/                  # BPM, ReplayGain, Essentia, эмбеддинги, обогащение, обложки
+│   │   └── external/              # клиенты MusicBrainz/TMDB с кэшем
+│   ├── metrics/                   # Prometheus-метрики и /metrics
+│   ├── middleware/                # rate limit, CORS, CSRF, security headers
+│   ├── openapi/                   # openapi.json из дерева chi + Swagger UI
+│   ├── playlists/                 # плейлисты, шаринг, импорт/экспорт
+│   │   └── smart/                 # правила smart-плейлистов → SQL
+│   ├── scanner/                   # обход медиа-корней, теги, upsert, watcher
+│   ├── streaming/                 # аудио/видео, HLS, подписанные URL
+│   └── webui/                     # статика SPA с fallback на index.html
+├── migrations/                    # 56 пар up/down, авто-применение при старте
+├── web/                           # Svelte SPA (Vite)
+├── containers/                    # compose.yml, compose.gpu.yml, Containerfile(.essentia), Caddyfile, .env.example, postgres/, backup/, redeploy.sh
+├── tools/                         # autoeq-extract, madok-ml-analyze, mapcheck
+├── docs/                          # эксплуатация, схемы, алгоритмы; карта — docs/map/
+├── prompts/                       # история этапов 00–16
+├── android-app/                   # Android-клиент (отдельный git-репозиторий, в .gitignore)
+├── madok.apk                      # собранный APK клиента
+├── Makefile
 ├── go.mod
 ├── go.sum
-├── package.json
-├── package-lock.json
+├── README.md
 ├── SPEC.md
+├── CONTEXT.md
 ├── TODO.md
-└── CONTEXT.md
+├── 1.md                           # черновик замечаний по UX
+└── design-audit.md
 ```

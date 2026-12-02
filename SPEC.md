@@ -4,6 +4,79 @@
 
 Self-hosted стриминговый сервис для аудио- и видеоконтента с современным веб-интерфейсом. Сервис периодически сканирует локальные директории с медиа, хранит метаданные в БД и обеспечивает воспроизведение через persistent-плеер. Поддерживает несколько пользователей.
 
+## 0. Статус реализации (2026-12)
+
+Этапы 00–16 (`TODO.md`) закрыты; чекбоксы разделов 1–23 ниже — исходный список приёмки и построчно не перепроверялись. Сверка по разделам — в таблице, изменённые решения и сделанное сверх SPEC — ниже. Нумерация «0» выбрана, чтобы не ломать ссылки «§N» по тексту.
+
+| Раздел | Статус | Примечание |
+|---|---|---|
+| §3 API-first | реализовано с отклонением | REST `/api/v1` — `cmd/server/main.go`; cookie + Bearer — `internal/auth/handler.go`; OpenAPI и Swagger — `internal/openapi/*`. Спека строится из живого дерева chi, не через swaggo. |
+| §4 Структура медиа и сканер | реализовано с отклонением | Скан, инкремент по mtime, `.empty`, rename по `hash_head`, failed-files, inotify — `internal/scanner/*`. Resume не продолжает: `scan_state` пишется, но `loadResumedState` не вызывается. Парсер шире `Series/sNN/EE.ext`. |
+| §5 Метаданные | реализовано с отклонением | ffprobe/теги/главы — `internal/scanner/metadata.go`; обложки 128/512/1024 — `metadata/covers.go`; кэш API и backoff — `metadata/external`. BPM — aubiotrack, tag-write — mp3/flac, внешние источники — MB/TMDB (+Deezer/TVMaze). |
+| §6 Last.fm | реализовано | Правило 30 с / 50% / 4 мин — `internal/lastfm/client.go`; now playing и offline-очередь — `service.go`, миграция `000016`; токен AES-GCM — `crypto.go`. |
+| §7 Авторизация | реализовано | bcrypt cost 12 — `internal/auth/password.go`; сессии в БД, HttpOnly/Secure cookie, Bearer — `session.go`, `handler.go`; инвайты 48 ч и роли — `invite.go`; rate limit — `internal/middleware/ratelimit.go`. |
+| §8 Веб-интерфейс | реализовано | SPA и persistent `<audio>` — `web/src/App.svelte`, `audio/engine.ts`; темы light/dark/system — `stores/theme.ts`; i18n отсутствует осознанно. |
+| §9 Каталог и поиск | реализовано с отклонением | FTS `russian`+`simple`, GIN, `pg_trgm`, автодополнение — `migrations/000011`, `internal/catalog/search.go`. Жанр/год — фильтры списков (`Albums`/`Tracks`), не результаты поиска; отдельного представления «по годам» нет. |
+| §10 Плеер | реализовано | gapless/кроссфейд, EQ 10 полос, ReplayGain, Media Session — `web/src/audio/{engine,volume,replaygain}.ts`, `lib/Player.svelte`; дизлайк из плеера — `engine.ts`. |
+| §11 Очередь | реализовано с отклонением | Очередь, append, «после текущего», очистка — `audio/engine.ts`; drag-порядок — `routes/Queue.svelte`. В вебе нет прыжка двойным кликом и «сохранить очередь плейлистом» (есть в Android — `QueueScreen.kt`). |
+| §12 Шкала громкости | реализовано | Шкала 0…120, EQ-дельта вне 1…100, колесо — `audio/volume.ts`, `onWheelVolume` в `lib/Player.svelte`; пропорции EQ сохраняются (`computeEffectiveEq`). |
+| §13 Сессии и история | реализовано | Состояние в БД + localStorage, отчёты раз в 5 с и на `beforeunload` — `engine.ts`; resume/history — `internal/history`, `web/src/api/history.ts`; месячные партиции — `internal/db/partitions.go`. |
+| §14 Плейлисты | реализовано с отклонением | CRUD, порядок, обложки, freeze, smart, импорт/экспорт — `internal/playlists/*`, `routes/{Playlists,PlaylistDetail,SmartBuilder}.svelte`. Шаринг адресный (`playlist_shares.shared_with_user_id`), не ссылка всем авторизованным. |
+| §15 Управление вне фокуса | реализовано с отклонением | Media Session и media keys — `engine.ts:updateMediaSession`; колесо без фокуса — `lib/Player.svelte`. `Space` ловится только в фокусе вкладки, вне её — media keys. |
+| §16 Видео | реализовано с отклонением | raw/HLS, главы, дорожки, субтитры, превью — `internal/streaming/*`, `web/src/video/*`. Модель — `video_item`/`video_container` (000029/000031); легаси movies/series и их экраны живы. |
+| §17 UX и хоткеи | реализовано с отклонением | Хоткеи — `stores/hotkeys.ts`, `Player.svelte`, `VideoPlayer.svelte`. В аудио Shift+←/→ = seek ±30 с, next/prev = Ctrl+←/→; Notifications API нет; Now Playing — mobile-sheet/Android. |
+| §18 Безопасность | реализовано | HTTPS/HSTS/CSP — `containers/Caddyfile`, `middleware/secure.go`; CORS/CSRF — `middleware/http.go`; stream-URL с HMAC TTL — `streaming/token.go`; AES-GCM токена Last.fm — `lastfm/crypto.go`. |
+| §19 Производительность | реализовано с отклонением | pgxpool и индексы — `internal/db/db.go`, `migrations`; pre-fetch 10 с — `engine.ts`; ETag только у обложек (`metadata/covers.go`), у SPA — `Cache-Control` (`webui.go`); HTTP/2 — только на `:443` Caddy. |
+| §20 Операционное | реализовано с отклонением | JSON-логи, `/healthz`, `/readyz`, `/metrics`, graceful shutdown — `cmd/server`, `internal/{logging,handler,metrics}`; golang-migrate и pg_dump-sidecar — `internal/db/db.go`, `admin/backups.go`. YAML-конфига нет — только env (`internal/config/config.go`); `pg_basebackup` нет. |
+
+### Отклонения от решений §21
+
+- **OpenAPI**: спека генерируется обходом живого дерева chi, а не `swaggo/swag` — `internal/openapi/generate.go`.
+- **Конфиг**: YAML не реализован, только env; `docs/config.md` фиксирует это как план.
+- **Модель видео**: единая `video_item`/`video_container` вместо раздельных movies/series — `migrations/000029`, `000031`, `docs/video-redesign-plan.md`; легаси-таблицы и маршруты `/movies`, `/series` ещё используются (`internal/catalog/video.go`).
+- **BPM**: считает `aubiotrack`, Essentia — дескрипторы; уже заполненный BPM повторно не проверяется (`WHERE bpm IS NULL`) — `internal/metadata/bpm.go`, `essentia.go`.
+- **Tag-write**: не `go-taglib`, а `bogem/id3v2` + `go-flac`; поддержаны только `.mp3` и `.flac` — `internal/metadata/tagwrite.go`.
+- **Внешние API**: MusicBrainz и TMDB плюс keyless Deezer (портреты) и TVMaze (постеры контейнеров); Discogs, fanart.tv, TheAudioDB, TVDB, OMDb не подключены; внешние тексты и биографии не подкачиваются — `internal/metadata/{external,artistimages,containercovers}.go`.
+- **Шаринг плейлистов**: доступ выдаётся конкретным пользователям (`playlist_shares`), а не ссылкой всем авторизованным — `internal/playlists/playlists.go`.
+- **Парсер сериалов**: кроме `Series/sNN/EE.ext` понимает `SxxEyy`, `1x05`, `ep/серия N`, lenient-режим — `internal/scanner/parser.go`.
+- **Монтирование и версии**: пути `/opt/media/{audio,video}` совпадают, но хостовые задаются `MEDIA_*_HOST`; образы фиксированы тегами (go 1.23.4, node 20.18.0, postgres 16.4) без digest — `containers/compose.yml`, `containers/Containerfile`.
+- **Resume скана**: `scan_state` пишется, но `loadResumedState` нигде не вызывается — рестарт запускает новый скан (инкрементальный пропустит неизменённое), а не продолжает с сохранённой позиции — `internal/scanner/scan_state.go`, `engine.go`.
+- **Хоткеи**: Shift+←/→ в аудио — перемотка ±30 с, переключение треков — Ctrl+←/→ — `web/src/lib/Player.svelte`.
+- **Поиск**: фильтры по типу (группы) есть, по жанру и году в результатах поиска — нет — `web/src/routes/Search.svelte`.
+
+### Не реализовано / не найдено
+
+- Notifications API при смене трека: в `web/src` обращений к `Notification` нет; в Android — системное media-уведомление Media3 (`playback/PlaybackService.kt`).
+- YAML-конфигурация: `internal/config/config.go` читает только env.
+- `pg_basebackup`: только упомянут в `docs/{backup-restore,db-maintenance}.md` как возможное расширение, в коде отсутствует.
+- Продолжение прерванного скана с сохранённого места — см. выше.
+- ETag/If-None-Match для статики SPA: только `Cache-Control` — `internal/webui/webui.go`.
+
+### Сделано сверх SPEC
+
+- Шаблоны разделов `flat/movie/series/channel` и web-каналы — `internal/scanner/videoparse.go`, `internal/catalog/{sections,video}.go`, `web/src/routes/{AdminSections,WebChannels,WebChannel}.svelte`.
+- Интернет-радио — `internal/catalog/radio.go`, `web/src/routes/Radio.svelte`.
+- Плейлист дня — `internal/catalog/musichome.go`, миграция `000023`.
+- «Итоги» года/сезона — `internal/catalog/wrapped.go`, `web/src/routes/Wrapped.svelte`.
+- Эквалайзер с AutoEq — `internal/catalog/autoeq.go`, `tools/autoeq-extract`, `web/src/lib/Player.svelte`.
+- «Моя волна», волна по треку, похожие треки — `internal/catalog/{wave,taste,similarity}.go`, `docs/wave.md`, маршруты `/wave/next`, `/tracks/{id}/similar`.
+- MusiCNN-эмбеддинги — `internal/metadata/mlembed.go`, `tools/madok-ml-analyze`, миграция `000055`.
+- HDR/Dolby Vision — `internal/hdr`, `web/src/video/caps.ts`, `android-app/.../playback/DvSupport.kt`.
+- Админ-конвертер и оффлайн-конвертация — `internal/convert/{convert,offline,handler}.go`.
+- Android-клиент: телефон + TV, LAN-пульт, «звук в наушниках», Cast/DLNA — `docs/map/android.json`, `core/{RemoteControlServer,RemoteControlClient,HeadphoneSync,Dlna}.kt`.
+- Prometheus-метрики — `internal/metrics/metrics.go`; админ-бэкапы — `internal/admin/backups.go`; раздача APK — `internal/apk/apk.go`, `/app/madok-media.apk`, `/app/version`.
+
+### Скоуп v2 (§22)
+
+- **Нативный клиент — сделан**: Android для телефона и Android TV, две Activity — `android-app/app/src/main/java/media/madok/app/ui/MainActivity.kt`, `.../ui/screens/VideoPlayerActivity.kt`; APK — `/app/madok-media.apk`.
+- **Оффлайн-режим — сделан**: кэш и загрузки — `android-app/.../data/CacheStore.kt`, `playback/DownloadService.kt`; серверная оффлайн-конвертация — `internal/convert/offline.go` (`/video/offline-jobs`).
+- **Рекомендательная система — сделана** в виде волны/похожих треков: `internal/catalog/{wave,taste,similarity}.go`.
+- **Synced lyrics — не сделаны**: `/api/v1/tracks/{id}/lyrics` отдаёт только `{"lyrics": "<текст>"}` (`internal/catalog/music.go`), веб показывает `<pre>` (`web/src/lib/Player.svelte`), Android — диалог с текстом (`ui/screens/NowPlayingSheet.kt`); разбора LRC и таймкодов нет.
+
+### §23
+
+- Вопрос об UX smart- и обычных плейлистов решён в коде: единый список с маркером (`sparkles` при `is_smart`, бейдж «общий») — `web/src/routes/Playlists.svelte`.
+
 ## 2. Стек, развёртывание, точки монтирования
 
 - **Язык**: Go.

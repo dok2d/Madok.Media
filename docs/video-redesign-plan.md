@@ -1,5 +1,13 @@
 # План: единая модель ВИДЕО на разделах-шаблонах
 
+## Статус (2026-12)
+- **A — сделано с расхождением:** таблицы `video_container`/`video_item`/`video_streams`/`video_item_chapters`/`watched_items`, `sections.parser` и FK-cascade — `migrations/000029_video_items.up.sql`; `is_builtin` не удалён, а обнулён (`migrations/000032_drop_builtin_section.up.sql`), `content_type` остался и используется для музыки (`internal/catalog/sections.go`, `web/src/api/types.ts`).
+- **B — сделано, легаси не снесено:** парсеры `flat|movie|series|channel` — `internal/scanner/videoparse.go` (+`videoparse_test.go`), конвейер `indexVideoItem` — `internal/scanner/videoindex.go`; старые `insertMovie`/`webChannel` с эвристикой `youtube/` остались в `internal/scanner/process.go`.
+- **C — сделано:** «Переместить» = точечный in-place re-parse `ReassignPath`/`ReassignPathAsync` (`internal/scanner/reassign.go`) с фоновым прогрессом; вызывается из `internal/catalog/sections.go` (PUT `/api/v1/admin/section-dir`).
+- **D — сделано, старые маршруты живы:** `/api/v1/sections`, `/api/v1/containers/{id}`, `/api/v1/items/{id}` — `internal/catalog/handler.go`; `/api/v1/movies`, `/api/v1/series`, `/api/v1/web/*` там же не удалены, стриминг по-прежнему по `media_type/{id}` (`internal/streaming/streaming.go`).
+- **E — сделано, старые страницы живы:** `SectionView`/`ContainerView`/`ItemDetail`, `AdminSections` есть; поле называется `auto_advance` (не `autoplay`), `display_type` — `grid|list|tiles|table_preview` (не `table`); `Movies`/`SeriesList`/`WebChannels`/`MusicVideos` остаются в `web/src/routes.ts`.
+- **F — частично:** данные перенесены `migrations/000031_migrate_video_data.up.sql` (авто-разделы «Фильмы»/«Клипы»/«Web»/«Сериалы»), но `movies/series/seasons/episodes/video_tracks/video_chapters` не удалены; фактические имена — `video_streams` и `video_item_chapters` (в плане — `video_streams`/`video_chapters`).
+
 ## Context
 Сейчас видео описано **двумя параллельными моделями**: захардкоженные категории
 (`movies` с флагами `is_web`/`is_music_video`/`web_channel`, отдельные

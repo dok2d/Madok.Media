@@ -23,10 +23,12 @@
 | `screens` | `route`, `file`, `role` | экраны/страницы клиентов |
 | `stores` | `name`, `file`, `role` | сторы состояния |
 
+Дополнительно валидируются: `domain` = имя файла (`index`/`server`/`web`/`android`), `edge.kind` ∈ import/calls/uses/reads/serves, `route.access` ∈ public/auth/admin/token-or-session/mixed; лимиты полей: `title` потока ≤90, `group`/`prefix` ≤60/90, `table.name`/`owner` ≤63/160, `dto.name`/`note` ≤80/160, `screen.route` ≤120, `store.name` ≤80, `edge.from`/`to` ≤160/220; `migration` — существующий 6-значный номер.
+
 ## Чтение
 
 Агенту: читать JSON напрямую. Выборки: `jq '.tasks[] | select(.task | test("API"))' docs/map/index.json`; `jq '.dtos[] | select(.name=="Track")' docs/map/android.json`.
 
 ## Правило ведения
 
-Актуализация обязательна — CONTEXT.md, «Жёсткие правила → Актуализация карты проекта». Проверка свежести числами: маршруты `grep -c 'r\.\(Get\|Post\|Put\|Patch\|Delete\)' cmd/server/main.go internal/*/handler.go internal/*/admin.go` (~230), миграции `ls migrations | tail -2` (последняя 000056), web-маршруты `web/src/routes.ts`, android-экраны `NavHost` в `ui/MainActivity.kt`.
+Актуализация обязательна — CONTEXT.md, «Жёсткие правила → Актуализация карты проекта». Проверка свежести числами: маршруты `grep -c 'r\.\(Get\|Post\|Put\|Patch\|Delete\)' cmd/server/main.go internal/*/handler.go internal/*/admin.go` (~213), миграции `ls migrations | tail -2` (последняя 000056), web-маршруты `web/src/routes.ts`, android-экраны `NavHost` в `ui/MainActivity.kt`.

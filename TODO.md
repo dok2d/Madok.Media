@@ -57,6 +57,26 @@
 | 15 | Админ-панель: пользователи, инвайты, failed-files | `prompts/15-admin-panel.md` | ☑ |
 | 16 | Операционное: бэкап, метрики, логи, production-конфиг | `prompts/16-operations.md` | ☑ |
 
+## Статус на 2026-12
+
+### Скоуп v2 (SPEC §22)
+
+- **Нативный мобильный клиент — сделан**: Android-приложение для телефона и Android TV (`android-app/app/src/main/java/media/madok/app/ui/MainActivity.kt`, LEANBACK_LAUNCHER в `android-app/app/src/main/AndroidManifest.xml`), APK публикуется в корне репозитория (`madok.apk`); исходники — в отдельном репозитории `android-app/` (в `.gitignore`), карта — `docs/map/android.json`.
+- **Оффлайн-режим — сделан**: оффлайн-кэш и загрузки в клиенте — `android-app/app/src/main/java/media/madok/app/data/CacheStore.kt`; оффлайн-конвертация видео на сервере — `internal/convert/offline.go`.
+- **Рекомендательная система — сделана** в виде «Моей волны», волны по треку и похожих треков: `internal/catalog/wave.go`, `internal/catalog/taste.go`, `internal/catalog/similarity.go`; алгоритм — `docs/wave.md`.
+- **Synced lyrics — не сделаны**: `/api/v1/tracks/{id}/lyrics` отдаёт только обычный текст из тегов, `{"lyrics": "..."}` (`internal/catalog/music.go`); веб-плеер показывает его без таймкодов в `<pre>` (`web/src/lib/Player.svelte`), сканер сохраняет только unsynced-текст (`internal/scanner/metadata.go`).
+
+### Хронология после этапов
+
+- Android-клиент: телефон → Android TV, LAN-пульт (телефон ↔ ТВ), «звук в наушниках», Cast/DLNA, оффлайн-кэш, эквалайзер/AutoEq.
+- Dolby Vision/HDR в вебе и клиенте; превью в SDR — `internal/hdr/`.
+- Волна на эмбеддингах — `internal/catalog/wave.go`, `internal/catalog/similarity.go`.
+- Аудиты безопасности и корректности 2026-11 (сервер, web-движок, клиент), после них — регулярные сборки APK (v3.5.x).
+
+### Бэклог
+
+Новый бэклог в этом файле не ведётся. Черновик замечаний по UX — `1.md`; статус по его пунктам не сверялся.
+
 ## Принципы выполнения
 
 1. **Один этап = одна логически завершённая поставка**. Не начинать следующий этап, пока критерии приёмки текущего не выполнены.

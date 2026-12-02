@@ -78,7 +78,7 @@
     {"text": "catalog получает metadata через сеттеры SetCovers/SetSimilarFetcher/SetReindexer — цикла нет", "anchors": ["cmd/server/main.go:199-202", "cmd/server/main.go:525"]},
     {"text": "internal/db читает свои env-переменные пула напрямую, мимо config.Config", "anchors": ["internal/db/db.go:159-168"]},
     {"text": "SESSION_COOKIE_SECRET используется и для HMAC стриминг-токенов, и для шифрования Last.fm-токенов", "anchors": ["internal/config/config.go", "internal/streaming/token.go", "internal/lastfm/crypto.go"]},
-    {"text": "Все ~230 маршрутов монтируются на один корневой chi-роутер полными путями (без Mount/Route)", "anchors": ["cmd/server/main.go:115-301"]},
+    {"text": "Все ~213 маршрутов монтируются на один корневой chi-роутер полными путями (без Mount/Route)", "anchors": ["cmd/server/main.go:115-301"]},
     {"text": "Скоринг волны — чистые функции Go (scoreMood/scoreSeeded/buildTaste) с юнит-тестами; SQL только отдаёт пулы кандидатов. Копии одной записи (embIndex dup-группы) — одна сущность для similar/exclude/skip", "anchors": ["internal/catalog/wave.go:343", "internal/catalog/similarity.go:190", "internal/catalog/wave_test.go"]}
   ],
   "routes": [

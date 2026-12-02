@@ -7,7 +7,7 @@
     {"path": "core/ServerManager.kt", "role": "Адреса в DataStore, placeholder-хост madok.internal; failoverInterceptor: повтор по адресам при IOException/502/503/504, в подтверждённом оффлайне — мгновенный fail-fast; Bearer только своим хостам"},
     {"path": "core/ApiClient.kt", "role": "get/post/put/patchNoResult/deleteNoResult/raw, префикс /api/v1, разбор {error:{code,message}} → ApiException; login() читает токен из Set-Cookie: session"},
     {"path": "core/RemoteControlServer.kt", "role": "HTTP-сервер пульта на ТВ (MiniHttp, свой пул ≤12, FIXED_PORT 40123): /ping, /pair (всегда подтверждение на ТВ), /auth, /r/state|sync|flashes|crash, POST /r/command — Bearer-сессия, иначе 401"},
-    {"path": "core/RemoteControlClient.kt", "role": "Телефон: connect() — /auth (ТВ доказывает ключ до отправки чего-либо) или пейринг; токен сессии в Authorization, 401 → новый /auth; not_paired → ключ стёрт, пульт отключается"},
+    {"path": "core/RemoteControlClient.kt", "role": "Телефон: connect() — /auth (ТВ доказывает ключ до отправки чего-либо) или пейринг; токен сессии в Authorization, 401 → новый /auth; not_paired → ТВ отозван, ключ оставлен (ответ не аутентифицирован), пейринг перезапишет"},
     {"path": "core/RemoteAuth.kt", "role": "Ключ пульта на каждый телефон (256 бит); proof ТВ и токен сессии — HMAC с разными метками; RemoteSessions: сессии в памяти ТВ, TTL, лимит на телефон, гаснут при смене/отзыве ключа"},
     {"path": "core/RemoteCommand.kt", "role": "Команды пульта: parse() проверяет типы JSON, клампит числа (speed 0.25–3, seek ≥0), id по белому списку; невалидное → 400, исполнение на ТВ в try/catch"},
     {"path": "core/MiniHttp.kt", "role": "HTTP/1.1 для LAN-серверов (пульт, LocalStreamServer): лимиты строки/заголовков/тела, дедлайн запроса; BoundedPool — свой пул потоков с лимитом, сверх него 503"},
@@ -169,7 +169,7 @@
       {"text": "Пейринг: POST /pair {phone_id,phone_name} — всегда диалог на ТВ ≤35 с (кулдаун 5 с) → свой 256-битный ключ телефону; старый ТВ без /auth распознаётся пробой", "anchor": "core/RemoteControlClient.kt"},
       {"text": "Проверка ТВ: POST /auth {phone_id,nonce} → {nonce,proof}; телефон сверяет proof до отправки чего-либо, дальше токен сессии в Authorization", "anchor": "core/RemoteAuth.kt"},
       {"text": "Сессия: GET /r/state|sync|flashes|crash; POST /r/command (RemoteCommand.parse); открытый видеоплеер перехватывает транспорт через remoteBridge", "anchor": "ui/screens/VideoPlayerActivity.kt"},
-      {"text": "Отзыв: «Отозвать доступ» на ТВ стирает ключ телефона → сессии гаснут → /auth not_paired → телефон стирает ключ и отключается", "anchor": "core/Settings.kt"},
+      {"text": "Отзыв: «Отозвать доступ» на ТВ стирает ключ телефона → сессии гаснут → /auth not_paired → телефон помечает ТВ отозванным и отключается; ключ не стирает (ответ не аутентифицирован), забывает только «Забыть телевизор»", "anchor": "core/Settings.kt"},
       {"text": "UI телефона: RemoteTvBanner (MainActivity), RemotePicker, VideoRemoteSheet", "anchor": "ui/components/RemotePicker.kt"}
     ]},
     {"id": "apk-update", "title": "Доставка обновления APK пользователям", "steps": [
