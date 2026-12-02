@@ -34,7 +34,7 @@
     {"task": "Оффлайн-кэш / загрузки в клиенте", "see": ["android-app/app/src/main/java/media/madok/app/data/CacheStore.kt", "internal/convert/offline.go"]},
     {"task": "Деплой, контейнеры, бэкапы", "see": ["containers", "docs/deployment.md", "docs/operations.md", "docs/backup-restore.md"]},
     {"task": "Конфиг сервера (env)", "see": ["internal/config/config.go", "docs/config.md"]},
-    {"task": "Обновление APK у пользователей", "see": ["docs/map/android.json", "containers/compose.yml:81", "cmd/server/main.go:262-270"]},
+    {"task": "Обновление APK у пользователей", "see": ["docs/map/android.json", "containers/compose.yml:89", "cmd/server/main.go:262-270"]},
     {"task": "Рекомендации: волна, волна по треку, похожие треки, профиль вкуса, дубли записей", "see": ["internal/catalog/wave.go", "internal/catalog/taste.go", "internal/catalog/similarity.go", "docs/wave.md"]}
   ],
   "invariants": [

@@ -7,7 +7,7 @@
 // and carries each track's ReplayGain.
 
 import { get } from 'svelte/store';
-import { api } from '../api/client';
+import { api, ApiError } from '../api/client';
 import type { Track } from '../api/types';
 import { player, persistVolume, persistSettings, EQ_BANDS, type PlayerState, type WaveMood } from '../stores/player';
 import { masterGain, computeEffectiveEq, clampVolume } from './volume';
@@ -28,6 +28,11 @@ interface Deck {
   // тогда громкость/RG/кроссфейд идут через el.volume.
   src: MediaElementAudioSourceNode | null;
   gain: GainNode | null; // RG × fade
+  // id трека, чей URL стоит в el.src ('' — дека пуста или ждёт play-url).
+  // Стор переключается на новый трек РАНЬШЕ, чем приходит его ссылка; всё,
+  // что зовёт el.play(), обязано сверяться с этим полем — иначе под новым
+  // названием поднимается предыдущий трек (инцидент 2026-11-08).
+  trackId: string;
 }
 
 // (1) In "gapless" mode a very short equal-base fade bridges the inherent
@@ -77,6 +82,9 @@ class AudioEngine {
   // перематывал бы следующий (запоздавший fetch last-position).
   private pendingSeekSeq = -1;
   private loadSeq = 0; // guards loadActive against out-of-order URL resolutions
+  // Номер загрузки (loadSeq), чей play-url ещё резолвится; -1 — ничего не
+  // грузится. Пока ≥ 0, play() лишь фиксирует намерение: loadActive доиграет.
+  private loadingSeq = -1;
   private lastResumeQueue: Track[] | null = null; // queue ref of the last resume PUT
   private lastResumePut = 0; // ms timestamp of the last resume PUT
 
@@ -99,6 +107,9 @@ class AudioEngine {
       // ACTIVE deck is paused while we still intend to play, resume it.
       el.addEventListener('pause', () => {
         if (el !== this.activeDeck()?.el) return; // ignore the idle deck during swaps
+        // Естественный конец трека тоже даёт pause (перед ended): «resume»
+        // здесь перемотал бы доигранный трек на 0 и запустил заново.
+        if (el.ended) return;
         const s = get(player);
         if (s.isPlaying && !s.radio) void this.resumePlayback();
       });
@@ -132,7 +143,9 @@ class AudioEngine {
         // "recovering" here would start a parallel audio stream.
         void this.resumePlayback();
         const t = currentTrack();
-        if (t && !this.eventID) {
+        // Только когда дека реально держит текущий трек: во время загрузки
+        // иначе открывалось событие для трека, который ещё даже не запрошен.
+        if (t && !this.eventID && this.activeDeckCurrent()) {
           startListening(t.id)
             .then((id) => (this.eventID = id))
             .catch(() => {});
@@ -152,7 +165,18 @@ class AudioEngine {
       // OWNER-ONLY: a mirror tab has isPlaying mirrored from the owning tab and
       // a deck preloaded by restoreSession — "recovering" that pause was the
       // root cause of two tabs playing at once.
-      if (!crosstab.amOwner() || !el || !s.isPlaying || s.radio || el.ended || el.seeking) {
+      // Дека не держит текущий трек (play-url ещё в пути или загрузка
+      // сорвалась): el.play() здесь поднял бы ПРЕДЫДУЩИЙ трек под новым
+      // названием — ждём loadActive, ничего не трогаем.
+      if (
+        !crosstab.amOwner() ||
+        !el ||
+        !s.isPlaying ||
+        s.radio ||
+        !this.activeDeckCurrent() ||
+        el.ended ||
+        el.seeking
+      ) {
         lastPos = el?.currentTime ?? 0;
         stalls = 0;
         return;
@@ -187,13 +211,19 @@ class AudioEngine {
   private async resumePlayback(): Promise<void> {
     const s = get(player);
     if (!crosstab.amOwner() || !s.isPlaying || s.radio) return;
+    const deck = this.activeDeck();
+    // Не «resume», а подмена: на деке ещё предыдущий трек (идёт/сорвалась
+    // загрузка) либо трек доигран — play() запустил бы не то или с нуля.
+    if (!deck || !this.activeDeckCurrent() || deck.el.ended) return;
     try {
       await this.ctx?.resume();
     } catch {
       /* ignore */
     }
+    // Пока ждали контекст, могла начаться новая загрузка — перепроверяем.
+    if (deck !== this.activeDeck() || !this.activeDeckCurrent() || deck.el.ended) return;
     try {
-      await this.activeDeck()?.el.play();
+      await deck.el.play();
     } catch {
       /* needs a gesture / still backgrounded */
     }
@@ -413,7 +443,7 @@ class AudioEngine {
       const gain = this.ctx.createGain();
       src.connect(gain);
       gain.connect(this.eq[0]);
-      this.decks.push({ el, src, gain });
+      this.decks.push({ el, src, gain, trackId: '' });
     }
     this.applyVolume(get(player).volume);
     this.applyEq(get(player).equalizer, get(player).volume);
@@ -428,8 +458,8 @@ class AudioEngine {
       this.plain = true;
       if (!this.decks.length) {
         this.decks = [
-          { el: this.primary, src: null, gain: null },
-          { el: this.secondary, src: null, gain: null },
+          { el: this.primary, src: null, gain: null, trackId: '' },
+          { el: this.secondary, src: null, gain: null, trackId: '' },
         ];
       }
       this.plainDeckVolume(this.activeDeck(), 1);
@@ -478,6 +508,14 @@ class AudioEngine {
   }
   private idleDeck(): Deck {
     return this.decks[1 - this.active];
+  }
+  // activeDeckCurrent — на активной деке стоит именно текущий трек стора.
+  // false в окне между сменой activeIndex и приходом play-url (и после
+  // сорвавшейся загрузки): тогда el.play() на деке = предыдущий трек.
+  private activeDeckCurrent(): boolean {
+    const d = this.activeDeck();
+    const t = currentTrack();
+    return !!d && !!t && d.trackId === t.id;
   }
 
   // ── Visualizer tap ────────────────────────────────────────────────
@@ -932,6 +970,16 @@ class AudioEngine {
       player.update((s) => ({ ...s, activeIndex: 0 }));
       await this.loadActive(false);
     }
+    if (!currentTrack() || !this.activeDeck()) return;
+    if (!this.activeDeckCurrent()) {
+      // На деке не текущий трек: play-url ещё в пути или загрузка сорвалась.
+      // el.play() поднял бы предыдущий трек под новым названием. Фиксируем
+      // намерение — loadActive по готовности сам вызовет play(); если
+      // загрузки нет, запускаем её заново.
+      player.update((s) => ({ ...s, isPlaying: true }));
+      if (this.loadingSeq < 0) await this.loadActive(true);
+      return;
+    }
     try {
       await this.activeDeck().el.play();
       player.update((s) => ({ ...s, isPlaying: true }));
@@ -978,7 +1026,17 @@ class AudioEngine {
     }
     this.cancelCrossfade(); // seeking away from the tail aborts the hand-off
     const d = this.activeDeck();
-    if (d) d.el.currentTime = Math.max(0, seconds);
+    if (!d) return;
+    if (!this.activeDeckCurrent()) {
+      // Трек ещё грузится, на деке предыдущий — мотать его бессмысленно.
+      // Запоминаем позицию для этой загрузки: onMeta применит её.
+      if (this.loadingSeq >= 0) {
+        this.pendingSeek = Math.max(0, seconds);
+        this.pendingSeekSeq = this.loadingSeq;
+      }
+      return;
+    }
+    d.el.currentTime = Math.max(0, seconds);
   }
 
   seekBy(delta: number): void {
@@ -987,7 +1045,9 @@ class AudioEngine {
       return;
     }
     const d = this.activeDeck();
-    if (d) this.seek(d.el.currentTime + delta);
+    if (!d) return;
+    const base = this.activeDeckCurrent() ? d.el.currentTime : get(player).position;
+    this.seek(base + delta);
   }
 
   async next(): Promise<void> {
@@ -1017,7 +1077,7 @@ class AudioEngine {
     await this.adoptIfRemote();
     const s = get(player);
     // Restart current track if more than 3s in.
-    if (this.activeDeck() && this.activeDeck().el.currentTime > 3) {
+    if (this.activeDeckCurrent() && this.activeDeck().el.currentTime > 3) {
       this.seek(0);
       return;
     }
@@ -1230,25 +1290,47 @@ class AudioEngine {
     this.cancelCrossfade(); // manual jump during a hand-off: silence the idle deck
     this.idleDeck()?.el.pause();
     const t = currentTrack();
-    if (!t) return;
     const deck = this.activeDeck();
+    if (!t || !deck) return;
     const my = ++this.loadSeq;
+    this.loadingSeq = my;
+    // Стор уже показывает новый трек, а дека держит предыдущий, пока не придёт
+    // play-url (на плохой сети — минуты). Снимаем с деки id и гасим её:
+    // play()/resumePlayback()/watchdog видят несоответствие и не поднимают
+    // старый звук под новым названием (инцидент 2026-11-08).
+    deck.trackId = '';
+    deck.el.pause();
+    // isPlaying здесь — намерение: UI и сторожа ориентируются на него, а
+    // loadActive по готовности вызовет play(); пауза во время загрузки снимает.
+    if (autoplay) player.update((s) => ({ ...s, isPlaying: true }));
+    player.update((s) => ({ ...s, position: 0, duration: t.duration_seconds ?? 0 }));
     // pendingSeek, выставленный перед этим вызовом (adopt/restore), принадлежит
     // ИМЕННО этой загрузке; чужой (устаревший) сбрасываем.
     if (this.pendingSeek > 0) this.pendingSeekSeq = my;
     else this.pendingSeekSeq = -1;
-    const url = await this.resolveURL(t.id);
+    const url = await this.resolveURLRetrying(t.id, my);
     // A newer load started while we awaited the URL (rapid next/prev): drop this
     // one, otherwise the late response would put the WRONG track on the deck.
     if (my !== this.loadSeq) return;
+    if (url === null || currentTrack()?.id !== t.id) {
+      this.loadingSeq = -1;
+      if (url === null) {
+        // Ссылку не получили (сеть/сервер): честная пауза на ПОКАЗАННОМ треке —
+        // дека пуста, предыдущий трек не вернётся; «play» повторит загрузку.
+        console.warn('play-url недоступен, трек поставлен на паузу', t.id);
+        player.update((s) => ({ ...s, isPlaying: false }));
+      }
+      return;
+    }
     deck.el.src = url;
     deck.el.load();
+    deck.trackId = t.id;
+    this.loadingSeq = -1;
     this.applyReplayGain();
     this.updateMediaSession(t);
     this.refreshLiked(t.id);
     this.prefetched = -1;
     this.lastResumeQueue = null; // force the next resume PUT to carry the new index
-    player.update((s) => ({ ...s, position: 0 }));
     // Long tracks (audiobooks / podcast episodes) auto-resume where the user
     // left off — the per-track position comes from listening history.
     const dur = t.duration_seconds ?? 0;
@@ -1272,7 +1354,25 @@ class AudioEngine {
         /* best-effort */
       }
     }
-    if (autoplay) await this.play();
+    // Намерение могло смениться за время загрузки (пауза → не играем; play
+    // во время загрузки → играем, даже если autoplay был false).
+    if (get(player).isPlaying) await this.play();
+  }
+
+  // resolveURLRetrying — play-url с повтором при сбоях сети/5xx (три попытки,
+  // 1.5 и 3 с паузы); 4xx (трек удалён, нет прав, 401) не повторяем. null —
+  // не получилось либо загрузка my уже вытеснена более новой.
+  private async resolveURLRetrying(trackID: string, my: number): Promise<string | null> {
+    for (let attempt = 0; ; attempt++) {
+      try {
+        return await this.resolveURL(trackID);
+      } catch (e) {
+        const permanent = e instanceof ApiError && e.status >= 400 && e.status < 500;
+        if (permanent || attempt >= 2 || my !== this.loadSeq) return null;
+        await new Promise((r) => setTimeout(r, 1500 * (attempt + 1)));
+        if (my !== this.loadSeq) return null;
+      }
+    }
   }
 
   private async resolveURL(trackID: string): Promise<string> {
@@ -1321,6 +1421,9 @@ class AudioEngine {
   private onTimeUpdate(el: HTMLAudioElement): void {
     if (!crosstab.amOwner()) return; // mirror tabs drive no audio; ignore stray events
     if (el !== this.activeDeck()?.el) return;
+    // Дека с предыдущим треком во время загрузки нового: её тики не должны
+    // двигать позицию, резюм и префетч нового.
+    if (!this.activeDeckCurrent()) return;
     const pos = el.currentTime;
     player.update((s) => ({ ...s, position: pos }));
     if (get(player).radio) return; // live stream: no prefetch/history/resume
@@ -1416,6 +1519,7 @@ class AudioEngine {
           const idle = this.idleDeck();
           idle.el.src = url;
           idle.el.load();
+          idle.trackId = upcomingId;
           this.prefetched = idx;
           this.prefetchedId = upcomingId;
           this.prefetchedAt = Date.now();
@@ -1478,6 +1582,7 @@ class AudioEngine {
   private onEnded(el: HTMLAudioElement): void {
     if (!crosstab.amOwner()) return;
     if (el !== this.activeDeck()?.el) return;
+    if (!this.activeDeckCurrent()) return; // дека со старым треком — стор уже ушёл дальше
     const s = get(player);
     if (s.repeatMode === 'track') {
       this.seek(0);

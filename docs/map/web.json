@@ -8,12 +8,13 @@
     {"path": "src/api/client.ts", "role": "Обёртка fetch: префикс /api/v1, credentials include, редирект на #/login при 401, ApiError, дедуп одновременных GET, методы get/post/put/patch/del/download"},
     {"path": "src/api/history.ts", "role": "Listening-события и resume: start/progress/completeListening (sendBeacon при выгрузке), get/putAudioResume, get/putVideoResume, markWatched/markWatchedItem"},
     {"path": "src/api/types.ts", "role": "DTO сервера: User, Track, Album, Artist, Genre, Movie, Series, Section, VideoItem, VideoContainer, MediaNode/NodeSet, HomeBlock, ResumeInfo, ListResponse<T>, UserSettings, RadioStation"},
-    {"path": "src/audio/engine.ts", "role": "Синглтон AudioEngine (~1500 строк): Web Audio граф, две <audio>-деки, gapless/crossfade, ReplayGain, EQ, очередь, волна, радио, Media Session, listening-события, resume"},
+    {"path": "src/audio/engine.ts", "role": "Синглтон AudioEngine (~1700 строк): Web Audio граф, две <audio>-деки (Deck.trackId: не играть прежний трек, пока идёт play-url), gapless/crossfade, ReplayGain, EQ, очередь, волна, радио, Media Session, listening, resume"},
     {"path": "src/audio/volume.ts", "role": "Шкала громкости [0..100+N] + сцепка с EQ: masterGain, eqDelta, computeEffectiveEq, clampVolume"},
     {"path": "src/audio/replaygain.ts", "role": "dbToLinear, replayGainLinear — режимы off/track/album с фолбэком между тегами"},
     {"path": "src/audio/queue.ts", "role": "Чистые функции очереди: nextIndex, prevIndex, shuffleRest (шафл только хвоста), restoreOrder"},
     {"path": "src/audio/crosstab.ts", "role": "Синхронизация вкладок через BroadcastChannel («владение по жесту»); remoteOwnerStore"},
     {"path": "src/audio/audio.test.ts", "role": "Тесты volume/replaygain/queue"},
+    {"path": "src/audio/engine.test.ts", "role": "Регрессия на инцидент 2026-11-08: дека с предыдущим треком при зависшем play-url (Deck.trackId/loadingSeq), pause при ended, retry play-url, 4xx → пауза"},
     {"path": "src/video/VideoPlayer.svelte", "role": "Единственный видеоплеер: raw и HLS (hls.js), аудиодорожки/субтитры, скорость 0.25–2, главы, превью таймлайна, фуллскрин, resume/watched, хоткеи контекста video"},
     {"path": "src/video/tracks.ts", "role": "selectAudioTrack по приоритету языков, nextChapterTime/prevChapterTime"},
     {"path": "src/video/thumbnails.ts", "role": "Парсер WebVTT-спрайтов (#xywh=…), thumbAt"},
@@ -82,21 +83,22 @@
   ],
   "flows": [
     {"id": "audio-graph", "title": "Web Audio цепочка (ленивая ensureGraph)", "steps": [
-      {"text": "MediaElementSource(deck.el) → GainNode (ReplayGain × fade кроссфейда) → BiquadFilter[0..9] peaking Q=1.4 (частоты EQ_BANDS) → masterGain → DynamicsCompressor (threshold −1 dB, ratio 20) → destination", "anchor": "src/audio/engine.ts:346-400"},
-      {"text": "Обе деки (primary/secondary) идут в общую EQ-цепочку; радио тем же путём при CORS", "anchor": "src/audio/engine.ts:666-669"},
-      {"text": "Визуализатор — отвод от master: createVisTap/releaseVisTap; потребитель lib/Visualizer.svelte", "anchor": "src/audio/engine.ts:467-473"},
-      {"text": "Применение EQ: setEqBand/setEq → applyEq; эффективные значения computeEffectiveEq из volume.ts; plain-режим (ТВ без Web Audio) — граф не строится, EQ отключён", "anchor": "src/audio/engine.ts:1024-1042"}
+      {"text": "ensureGraph: MediaElementSource(deck.el) → GainNode (ReplayGain × fade) → BiquadFilter[0..9] peaking Q=1.4 (EQ_BANDS) → masterGain → DynamicsCompressor (−1 dB, ratio 20) → destination; без Web Audio — plain-режим", "anchor": "src/audio/engine.ts:397-467"},
+      {"text": "Обе деки (primary/secondary) идут в общую EQ-цепочку; радио тем же путём при CORS, иначе фолбэк вне графа (radioGraphFailed/playRadioFallback)", "anchor": "src/audio/engine.ts:715-781"},
+      {"text": "Визуализатор — отвод от master: createVisTap/releaseVisTap; потребитель lib/Visualizer.svelte", "anchor": "src/audio/engine.ts:526-539"},
+      {"text": "Применение EQ: setEqBand/setEq → applyEq; эффективные значения computeEffectiveEq из volume.ts; plain-режим (ТВ без Web Audio) — EQ отключён", "anchor": "src/audio/engine.ts:1392-1397"}
     ]},
     {"id": "engine-lifecycle", "title": "Якоря жизненного цикла AudioEngine", "steps": [
-      {"text": "attach — подключение <audio>-элементов", "anchor": "src/audio/engine.ts:78"},
-      {"text": "initCrosstab — межвкладочное владение звуком", "anchor": "src/audio/engine.ts:278"},
-      {"text": "restoreSession — восстановление очереди/позиции", "anchor": "src/audio/engine.ts:327"},
-      {"text": "playQueue — запуск очереди", "anchor": "src/audio/engine.ts:484"},
-      {"text": "playWave* — «волна» через POST /wave/next", "anchor": "src/audio/engine.ts:503-543"},
-      {"text": "playRadio + разбор ICY-метаданных", "anchor": "src/audio/engine.ts:608-796"},
-      {"text": "maybePrefetch — предзагрузка следующего трека", "anchor": "src/audio/engine.ts:1307"},
-      {"text": "startCrossfade → onEnded/swapToIdle — кроссфейд и смена дек", "anchor": "src/audio/engine.ts:1376"},
-      {"text": "updateMediaSession — интеграция с Media Session API", "anchor": "src/audio/engine.ts:1487"}
+      {"text": "attach — подключение <audio>-элементов и слушателей (pause не «resume»-ит доигранный трек)", "anchor": "src/audio/engine.ts:93"},
+      {"text": "initCrosstab — межвкладочное владение звуком", "anchor": "src/audio/engine.ts:325"},
+      {"text": "restoreSession — восстановление очереди/позиции", "anchor": "src/audio/engine.ts:374"},
+      {"text": "playQueue — запуск очереди", "anchor": "src/audio/engine.ts:543"},
+      {"text": "playWave/playWaveFromTrack — «волна» через POST /wave/next", "anchor": "src/audio/engine.ts:562-601"},
+      {"text": "playRadio + разбор ICY-метаданных (startRadioMeta)", "anchor": "src/audio/engine.ts:667-839"},
+      {"text": "loadActive — resolves play-url с повтором (resolveURLRetrying), Deck.trackId = трек на деке; activeDeckCurrent — все play() сверяются с ним", "anchor": "src/audio/engine.ts:1283-1391"},
+      {"text": "maybePrefetch — предзагрузка следующего трека", "anchor": "src/audio/engine.ts:1456"},
+      {"text": "startCrossfade → onEnded/swapToIdle — кроссфейд и смена дек", "anchor": "src/audio/engine.ts:1550-1671"},
+      {"text": "updateMediaSession — интеграция с Media Session API", "anchor": "src/audio/engine.ts:1672"}
     ]}
   ],
   "edges": [
